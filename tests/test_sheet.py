@@ -1,0 +1,412 @@
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import numpy as np
+import pytest
+from PySide6.QtCore import QItemSelection, QItemSelectionModel, Qt
+from PySide6.QtWidgets import QApplication
+
+from xyplane import xypfile
+from xyplane.model import Book, Column, Sheet
+from xyplane.ui.commands import CommandButton
+from xyplane.ui.mainwindow import MainWindow
+from xyplane.ui.sheet import HEADER_ROWS, SheetEditor, install
+
+
+@pytest.fixture(scope="session")
+def qapp():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def window(qapp):
+    w = MainWindow()
+    install(w)
+    w.show()
+    yield w
+    w.setWindowModified(False)
+    w.close()
+
+
+@pytest.fixture
+def editor(window):
+    node = window.new_item("book")
+    window.close_item(node)
+    node.sheets[0].columns = [
+        Column("A", np.arange(1.0, 6.0), role="X"),
+        Column("B", np.array([2.0, 4.0, 6.0, 8.0, 10.0])),
+        Column("C", np.array(["a", "b", "c", "d", "e"])),
+    ]
+    widget = window.open_item(node)
+    assert isinstance(widget, SheetEditor)
+    return widget
+
+
+def select(editor, top, left, bottom, right):
+    m = editor.model
+    sm = editor.view.selectionModel()
+    sm.select(QItemSelection(m.index(top, left), m.index(bottom, right)), QItemSelectionModel.ClearAndSelect)
+    sm.setCurrentIndex(m.index(top, left), QItemSelectionModel.NoUpdate)
+
+
+def shown(window, button):
+    window._toolbar.layout().activate()
+    return button.isVisible()
+
+
+def data_row(i):
+    return HEADER_ROWS + i
+
+
+def test_install_registers_editor_commands_menu_toolbar(window):
+    for command_id in ("data.add_sheet", "data.add_column", "data.insert_rows", "data.set_x", "data.set_y",
+                       "data.set_z", "data.set_yerr", "data.set_label", "data.set_values", "data.recalculate"):
+        assert command_id in window.commands
+        assert window.commands.action(command_id) in window.menu("Data").actions()
+    toolbar_actions = [b.defaultAction() for b in window.findChildren(type(window.add_to_toolbar("data.set_x")))]
+    assert window.commands.action("data.set_z") in toolbar_actions
+    assert not window.commands.action("data.set_x").isEnabled()
+    node = window.new_item("book")
+    editor = window.open_item(node)
+    assert editor.editor_kind == "book"
+    assert window.commands.action("data.set_x").isEnabled()
+
+
+def test_book_opens_with_sheet_tabs_and_properties(window):
+    window.new_item("book")
+    editor = window.current_editor()
+    assert editor.tabs.count() == 1 and editor.tabs.tabText(0) == "Sheet1"
+    assert window._properties.widget is editor.panel
+    window.new_item("note")
+    assert window._properties.widget is not editor.panel
+
+
+def test_edit_numeric_and_text_cells(editor):
+    m = editor.model
+    assert m.data(m.index(data_row(0), 0)) == "1"
+    assert m.setData(m.index(data_row(1), 0), "2.5")
+    assert editor.sheet.columns[0].values[1] == 2.5
+    m.setData(m.index(data_row(0), 1), "")
+    assert np.isnan(editor.sheet.columns[1].values[0])
+    m.setData(m.index(data_row(0), 2), "a much longer text")
+    assert editor.sheet.columns[2].values[0] == "a much longer text"
+    # Text in a numeric column turns the column into text.
+    m.setData(m.index(data_row(2), 1), "n/a")
+    col_b = editor.sheet.columns[1]
+    assert not col_b.is_numeric and col_b.values[2] == "n/a" and col_b.values[1] == "4"
+    # Header rows.
+    m.setData(m.index(0, 0), "Strain")
+    m.setData(m.index(1, 0), "%")
+    m.setData(m.index(2, 0), "note")
+    c = editor.sheet.columns[0]
+    assert (c.long_name, c.unit, c.comments) == ("Strain", "%", "note")
+    assert editor.window.isWindowModified()
+
+
+def test_formula_row_calculates_and_shows_errors(editor):
+    m = editor.model
+    m.setData(m.index(3, 1), "A * 2 + 1")
+    b = editor.sheet.columns[1]
+    assert np.allclose(b.values, [3, 5, 7, 9, 11])
+    assert b.id not in editor.errors
+    m.setData(m.index(1, 0), "x")
+    # Editing a source cell recalculates the formula column.
+    m.setData(m.index(data_row(0), 0), "10")
+    assert b.values[0] == 21
+    # Formula columns are locked for cell edits.
+    assert not m.flags(m.index(data_row(0), 1)) & Qt.ItemIsEditable
+    assert m.flags(m.index(3, 1)) & Qt.ItemIsEditable
+    m.setData(m.index(data_row(0), 1), "999")
+    assert b.values[0] == 21
+    # Errors are reported per column.
+    m.setData(m.index(3, 1), "nope(A)")
+    assert editor.errors[b.id] == "unknown function"
+    assert m.data(m.index(3, 1), 8) is not None  # ToolTipRole
+    m.setData(m.index(3, 1), "B")
+    assert editor.errors[b.id] == "circular reference"
+    m.setData(m.index(3, 1), "")
+    assert b.id not in editor.errors
+
+
+def test_formula_error_in_text_column_and_dependency(editor):
+    m = editor.model
+    m.setData(m.index(3, 1), "C + 1")
+    assert "text" in editor.errors[editor.sheet.columns[1].id]
+
+
+def test_undo_redo_cell_formula_and_columns(editor, window):
+    m = editor.model
+    stack = window.undo_stack
+    original = editor.sheet.columns[0].values.copy()
+
+    m.setData(m.index(data_row(0), 0), "99")
+    assert editor.sheet.columns[0].values[0] == 99
+    stack.undo()
+    assert np.array_equal(editor.sheet.columns[0].values, original)
+    stack.redo()
+    assert editor.sheet.columns[0].values[0] == 99
+    stack.undo()
+
+    m.setData(m.index(3, 1), "A * 3")
+    assert editor.sheet.columns[1].values[1] == 6
+    stack.undo()
+    assert editor.sheet.columns[1].formula == "" and editor.sheet.columns[1].values[1] == 4.0
+    assert not editor.errors
+
+    select(editor, 0, 1, 3, 1)
+    assert editor.add_column()
+    assert [c.name for c in editor.sheet.columns] == ["A", "B", "D", "C"]
+    assert editor.model.columnCount() == 4
+    stack.undo()
+    assert [c.name for c in editor.sheet.columns] == ["A", "B", "C"] and editor.model.columnCount() == 3
+    stack.redo()
+    assert editor.model.columnCount() == 4
+
+    select(editor, 0, 2, 0, 2)
+    assert editor.delete_columns()
+    assert [c.name for c in editor.sheet.columns] == ["A", "B", "C"]
+    stack.undo()
+    assert [c.name for c in editor.sheet.columns] == ["A", "B", "D", "C"]
+
+
+def test_noop_edit_pushes_nothing(editor, window):
+    count = window.undo_stack.count()
+    editor.model.setData(editor.model.index(data_row(0), 0), "1")
+    assert window.undo_stack.count() == count
+
+
+def test_rows_insert_delete_paste_copy(editor, window):
+    select(editor, data_row(1), 0, data_row(2), 0)
+    assert editor.insert_rows()
+    assert editor.row_count() == 7
+    assert np.isnan(editor.sheet.columns[0].values[1]) and editor.sheet.columns[0].values[3] == 2
+    assert editor.sheet.columns[2].values[1] == ""
+    window.undo_stack.undo()
+    assert editor.row_count() == 5
+
+    select(editor, data_row(0), 0, data_row(1), 0)
+    assert editor.delete_rows()
+    assert list(editor.sheet.columns[0].values) == [3, 4, 5]
+
+    window.undo_stack.undo()
+    select(editor, data_row(3), 0, data_row(3), 0)
+    assert editor.paste_text("7\t70\tx\ty\n8\t80\tz\tw\n")
+    cols = editor.sheet.columns
+    assert editor.row_count() == 5
+    assert cols[0].values[3] == 7 and cols[0].values[4] == 8
+    assert cols[1].values[3] == 70
+    assert cols[2].values[3] == "x"
+    # The fourth pasted value went into a new column.
+    assert len(cols) == 4 and cols[3].values[3] == "y"
+    assert len(cols[3].values) == editor.row_count()
+
+    select(editor, data_row(0), 0, data_row(1), 1)
+    text = editor.copy_selection()
+    assert text == "1\t2\n2\t4"
+    assert QApplication.clipboard().text() == text
+
+
+def test_paste_into_header_rows_and_formula_row(editor):
+    select(editor, 0, 0, 0, 0)
+    editor.paste_text("Strain\nunit\ncomment\n=A * 2")
+    c = editor.sheet.columns[0]
+    assert (c.long_name, c.unit, c.comments, c.formula) == ("Strain", "unit", "comment", "A * 2")
+    assert c.id in editor.errors  # refers to its own column
+
+
+def test_clear_selection_and_cut(editor):
+    select(editor, data_row(0), 0, data_row(1), 1)
+    editor.cut_selection()
+    assert np.isnan(editor.sheet.columns[0].values[:2]).all()
+    assert QApplication.clipboard().text() == "1\t2\n2\t4"
+
+
+def test_roles_and_properties_panel(editor, window):
+    select(editor, 0, 1, 0, 1)
+    assert editor.panel.name.text() == "B" and editor.panel.role.currentText() == "Y"
+    window.commands.run("data.set_z")
+    assert editor.sheet.columns[1].role == "Z"
+    assert editor.panel.role.currentText() == "Z"
+    window.undo_stack.undo()
+    assert editor.sheet.columns[1].role == "Y"
+
+    editor.panel.unit.setText("MPa")
+    editor.panel.unit.editingFinished.emit()
+    assert editor.sheet.columns[1].unit == "MPa"
+    editor.panel.name.setText("C")
+    editor.panel.name.editingFinished.emit()
+    assert editor.sheet.columns[1].name == "B"  # duplicate name rejected
+    editor.panel.name.setText("Stress")
+    editor.panel.name.editingFinished.emit()
+    assert editor.sheet.columns[1].name == "Stress"
+    editor.panel.format.setCurrentText("Text")
+    editor.panel.format.activated.emit(1)
+    assert not editor.sheet.columns[1].is_numeric
+    editor.panel.format.setCurrentText("Numeric")
+    editor.panel.format.activated.emit(0)
+    assert editor.sheet.columns[1].is_numeric and editor.sheet.columns[1].values[0] == 2
+    editor.panel.decimals.setValue(2)
+    assert editor.model.data(editor.model.index(data_row(0), 1)) == "2.00"
+
+
+def test_decimals_live_on_the_column_and_undo(editor, window):
+    select(editor, 0, 1, 0, 1)
+    editor.panel.decimals.setValue(2)
+    assert editor.sheet.columns[1].decimals == 2
+    assert editor.panel.decimals.value() == 2
+    window.undo_stack.undo()
+    assert editor.sheet.columns[1].decimals is None
+    assert editor.model.data(editor.model.index(data_row(0), 1)) == "2"
+    assert editor.panel.decimals.value() == -1
+    window.undo_stack.redo()
+    assert editor.model.data(editor.model.index(data_row(0), 1)) == "2.00"
+    assert editor.set_decimals(1, 2) is False
+
+
+def test_undo_refreshes_reopened_and_split_editors(editor, window):
+    from xyplane.ui.sheet import refresh_book_editors
+
+    book = editor.book
+    editor.add_column()
+    editor.add_sheet()
+    window.close_item(book)
+    reopened = window.open_item(book)
+    assert reopened is not editor and reopened.tabs.count() == 2
+    window.undo_stack.undo()  # drops the second sheet
+    assert reopened.tabs.count() == 1
+    assert reopened.model.shape == (reopened.model.rowCount(), reopened.model.columnCount())
+    window.undo_stack.undo()  # drops the added column
+    assert reopened.model.columnCount() == 3 == len(book.sheets[0].columns)
+    window.undo_stack.redo()
+    assert reopened.model.columnCount() == 4
+
+    other = SheetEditor(book, window)
+    other.setParent(window)
+    book.sheets[0].columns.pop()
+    refresh_book_editors(window, book)
+    assert other.model.columnCount() == reopened.model.columnCount() == 3
+
+
+def test_edit_in_one_editor_refreshes_the_other(editor, window):
+    other = SheetEditor(editor.book, window)
+    other.setParent(window)
+    editor.model.setData(editor.model.index(data_row(0), 0), "42")
+    assert other.model.data(other.model.index(data_row(0), 0)) == "42"
+
+
+def test_sheet_tabs_add_rename_delete_undo(editor, window):
+    assert editor.add_sheet()
+    assert editor.tabs.count() == 2 and editor.sheet_index == 1 and editor.sheet.name == "Sheet2"
+    assert editor.model.columnCount() == 2
+    assert editor.rename_sheet(1, "Fit data")
+    assert editor.tabs.tabText(1) == "Fit data"
+    assert not editor.rename_sheet(1, "Sheet1")
+    window.undo_stack.undo()
+    assert editor.tabs.tabText(1) == "Sheet2"
+    window.undo_stack.undo()
+    assert editor.tabs.count() == 1 and editor.sheet_index == 0
+    window.undo_stack.redo()
+    editor.tabs.setCurrentIndex(0)
+    assert editor.sheet.name == "Sheet1" and editor.model.columnCount() == 3
+    assert editor.delete_sheet(0)
+    assert editor.sheet.name == "Sheet2"
+    assert not editor.delete_sheet(0)
+
+
+def test_statistics_in_status_bar(editor, window):
+    select(editor, data_row(0), 1, data_row(4), 1)
+    stats = editor.selection_stats()
+    assert stats["n"] == 5 and stats["mean"] == 6.0
+    assert stats["sd"] == pytest.approx(np.std([2, 4, 6, 8, 10], ddof=1))
+    assert window.statusBar().currentMessage().startswith("Count: 5   Mean: 6   SD: 3.16228")
+    # Text cells and header rows are not counted.
+    select(editor, 0, 0, data_row(1), 2)
+    assert editor.selection_stats()["n"] == 4
+    select(editor, data_row(0), 2, data_row(0), 2)
+    assert editor.selection_stats()["n"] == 0
+    assert window.statusBar().currentMessage() == "Count: 0"
+    select(editor, data_row(0), 0, data_row(0), 0)
+    assert np.isnan(editor.selection_stats()["sd"])
+    assert window.statusBar().currentMessage() == "Count: 1   Mean: 1"
+
+
+def test_selected_columns(editor):
+    book, sheet, cols = editor.selected_columns()
+    assert book is editor.book and sheet is editor.sheet
+    editor.view.clearSelection()
+    editor.view.setCurrentIndex(editor.model.index(0, 0))
+    editor.view.selectionModel().clearSelection()
+    assert [c.name for c in editor.selected_columns()[2]] == ["A", "B", "C"]
+    select(editor, data_row(1), 1, data_row(2), 2)
+    assert [c.name for c in editor.selected_columns()[2]] == ["B", "C"]
+    editor.view.selectColumn(0)
+    assert [c.name for c in editor.selected_columns()[2]] == ["A"]
+    assert editor.selected_columns()[2][0] is editor.sheet.columns[0]
+
+
+def test_roundtrip_through_xyp(window, tmp_path):
+    node = window.new_item("book")
+    window.close_item(node)
+    node.sheets[0].columns = [Column("A", np.arange(1.0, 21.0), role="X"), Column("B", np.arange(20.0)),
+                              Column("C", np.array(["x"] * 20), role="Label")]
+    editor = window.open_item(node)
+    editor.model.setData(editor.model.index(3, 1), "A ^ 2")
+    editor.model.setData(editor.model.index(0, 0), "Strain")
+    editor.add_sheet()
+    path = tmp_path / "book.xyp"
+    assert window.save_project(path)
+    loaded = xypfile.load(path)
+    book = loaded.root.children[0]
+    assert isinstance(book, Book) and [s.name for s in book.sheets] == ["Sheet1", "Sheet2"]
+    a, b, c = book.sheets[0].columns
+    assert a.long_name == "Strain" and b.formula == "A ^ 2" and c.role == "Label"
+    assert np.allclose(b.values, np.arange(1.0, 21.0) ** 2)
+
+    assert window.open_project(path)
+    reopened = window.open_item(window.project.root.children[0])
+    assert isinstance(reopened, SheetEditor)
+    assert reopened.tabs.count() == 2
+    assert reopened.model.data(reopened.model.index(data_row(2), 1)) == "9"
+    assert not reopened.errors
+
+
+def test_empty_book_gets_a_sheet(window):
+    node = window.new_item("book")
+    window.close_item(node)
+    node.sheets.clear()
+    editor = window.open_item(node)
+    assert len(node.sheets) == 1 and editor.model.columnCount() == 2
+    assert isinstance(node.sheets[0], Sheet)
+
+
+def test_book_toolbar_buttons_show_only_on_book_tabs(window):
+    button = next(b for b in window.findChildren(CommandButton)
+                  if b.defaultAction() is window.commands.action("data.set_z"))
+    assert not shown(window, button)
+    node = window.new_item("book")
+    assert shown(window, button)
+    window.new_item("note")
+    assert not shown(window, button)
+    window.open_item(node)
+    assert shown(window, button)
+
+
+def test_closing_a_book_tab_keeps_properties_of_the_other(window):
+    first = window.new_item("book")
+    second = window.new_item("book")
+    ed_first, ed_second = window._open[first.id], window._open[second.id]
+    assert window._properties.widget is ed_second.panel
+    window.close_item(second)
+    assert window._properties.widget is ed_first.panel
+
+
+def test_snapshot_book_keeps_units_and_restores_them(window):
+    from xyplane.ui.sheet import restore_book, snapshot_book
+
+    book = Book("B", [Sheet("S", [Column("A", np.array([1.0, 2.0]), unit="s", long_name="Time")])])
+    snap = snapshot_book(book)
+    col = book.sheets[0].columns[0]
+    col.unit, col.values, book.sheets[0].name = "ms", np.array([9.0]), "T"
+    restore_book(book, snap)
+    assert (col.unit, col.long_name, list(col.values), book.sheets[0].name) == ("s", "Time", [1.0, 2.0], "S")

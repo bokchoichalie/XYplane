@@ -1,0 +1,96 @@
+category,id,ko,file
+Project Tree,Folder,폴더,Folder.svg
+Project Tree,Book,Book,Book.svg
+Project Tree,Graph,그래프,Graph.svg
+Project Tree,Board,보드,Board.svg
+Project Tree,Note,메모,Note.svg
+File,New Project,새 프로젝트,New_Project.svg
+File,Open,열기,Open.svg
+File,Save,저장,Save.svg
+File,Save As,다른 이름으로 저장,Save_As.svg
+File,Import,가져오기,Import.svg
+File,Export Image,그림으로 내보내기,Export_Image.svg
+File,Export Data,데이터 내보내기,Export_Data.svg
+Edit,Undo,실행 취소,Undo.svg
+Edit,Redo,다시 실행,Redo.svg
+Edit,Cut,잘라내기,Cut.svg
+Edit,Copy,복사,Copy.svg
+Edit,Paste,붙여넣기,Paste.svg
+Edit,Delete,삭제,Delete.svg
+Edit,Duplicate,복제,Duplicate.svg
+Edit,Rename,이름 바꾸기,Rename.svg
+Edit,Command Search,명령 검색,Command_Search.svg
+Data,New Book,새 Book,New_Book.svg
+Data,Add Sheet,시트 추가,Add_Sheet.svg
+Data,Add Column,열 추가,Add_Column.svg
+Data,Insert Rows,행 삽입,Insert_Rows.svg
+Data,Set as X,X로 지정,Set_as_X.svg
+Data,Set as Y,Y로 지정,Set_as_Y.svg
+Data,Set as Z,Z로 지정,Set_as_Z.svg
+Data,Set as Y Error,Y 오차로 지정,Set_as_Y_Error.svg
+Data,Set as Label,레이블로 지정,Set_as_Label.svg
+Data,Set Column Values,열 값 계산 F(x),Set_Column_Values.svg
+Data,Recalculate,다시 계산,Recalculate.svg
+Data,Convert Unit,단위 바꾸기,Convert_Unit.svg
+Plot,Plot,그래프 그리기,Plot.svg
+Plot,Add Data,그래프에 데이터 추가,Add_Data.svg
+Plot,Line,선,Line.svg
+Plot,Scatter,점,Scatter.svg
+Plot,Line + Symbol,선 + 점,Line_and_Symbol.svg
+Plot,Column,세로 막대,Column.svg
+Graph Tools,Pointer,선택,Pointer.svg
+Graph Tools,Zoom,확대,Zoom.svg
+Graph Tools,Pan and Scale,이동과 축 배율,Pan_and_Scale.svg
+Graph Tools,Rescale,축 범위 맞춤,Rescale.svg
+Graph Tools,Rescale X,X축 범위 맞춤,Rescale_X.svg
+Graph Tools,Rescale Y,Y축 범위 맞춤,Rescale_Y.svg
+Graph Tools,Data Reader,값 읽기,Data_Reader.svg
+Graph Tools,Select Range,구간 선택,Select_Range.svg
+Graph Tools,Mask Points,점 제외,Mask_Points.svg
+Graph Tools,Unmask Points,점 다시 포함,Unmask_Points.svg
+Graph Tools,Text,글자,Text.svg
+Graph Tools,Line Tool,선 그리기,Line_Tool.svg
+Graph Tools,Arrow,화살표,Arrow.svg
+Graph Tools,Rectangle,사각형,Rectangle.svg
+Graph Tools,Ellipse,타원,Ellipse.svg
+Graph Tools,Legend,범례,Legend.svg
+Graph Tools,Add Right Y Axis,오른쪽 Y축 추가,Add_Right_Y_Axis.svg
+Graph Tools,Inset,작은 그래프 넣기,Inset.svg
+Analyze,Linear Fit,직선 맞춤,Linear_Fit.svg
+Analyze,Nonlinear Fit,곡선 맞춤,Nonlinear_Fit.svg
+Analyze,Statistics,기술 통계,Statistics.svg
+Analyze,Hypothesis Test,가설 검정,Hypothesis_Test.svg
+Analyze,Smooth,평활,Smooth.svg
+Analyze,FFT,FFT,FFT.svg
+Analyze,Integrate,적분,Integrate.svg
+Analyze,Differentiate,미분,Differentiate.svg
+Analyze,Find Peaks,피크 찾기,Find_Peaks.svg
+Analyze,Baseline,기준선,Baseline.svg
+Format,Bold,굵게,Bold.svg
+Format,Italic,기울임,Italic.svg
+Format,Subscript,아래 첨자,Subscript.svg
+Format,Superscript,위 첨자,Superscript.svg
+Format,Greek Symbol,그리스 문자,Greek_Symbol.svg
+Format,Text Color,글자 색,Text_Color.svg
+Format,Line Color,선 색,Line_Color.svg
+Format,Fill Color,채우기 색,Fill_Color.svg
+Format,Line Width,선 굵기,Line_Width.svg
+Format,Line Style,선 모양,Line_Style.svg
+Layout & View,Split Right,오른쪽으로 나누기,Split_Right.svg
+Layout & View,Split Down,아래로 나누기,Split_Down.svg
+Layout & View,Detach Tab,탭 떼어 내기,Detach_Tab.svg
+Layout & View,New Board,새 보드,New_Board.svg
+Layout & View,Fit to Window,화면에 맞추기,Fit_to_Window.svg
+Layout & View,Figure,Figure,Figure.svg
+Layout & View,Align Left,왼쪽 맞춤,Align_Left.svg
+Layout & View,Align Right,오른쪽 맞춤,Align_Right.svg
+Layout & View,Align Top,위 맞춤,Align_Top.svg
+Layout & View,Align Bottom,아래 맞춤,Align_Bottom.svg
+Layout & View,Distribute Horizontally,가로 간격 같게,Distribute_Horizontally.svg
+Layout & View,Distribute Vertically,세로 간격 같게,Distribute_Vertically.svg
+Layout & View,Bring to Front,맨 앞으로,Bring_to_Front.svg
+Layout & View,Send to Back,맨 뒤로,Send_to_Back.svg
+Layout & View,Show Project Tree,프로젝트 트리 보기,Show_Project_Tree.svg
+Layout & View,Show Properties,Properties 보기,Show_Properties.svg
+App,Settings,설정,Settings.svg
+App,Help,도움말,Help.svg

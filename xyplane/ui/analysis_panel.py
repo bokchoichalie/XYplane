@@ -1,0 +1,470 @@
+"""The ANALYSIS panel: the analyses of the current graph or book, and the form of the chosen one.
+
+AnalysisPanel(window, apply, status)   `apply(window, owner, record)` runs and writes a record,
+                                        `status(project, record, index)` gives its state.
+The panel puts itself into window.set_analysis_widget() while a graph or a book is the current editor and takes
+itself out for other editors. Its form edits the record directly (input column ids, parameters), so the record
+always holds the form; Apply writes the result and Revert goes back to the last applied form."""
+
+import copy
+import logging
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+    QListWidgetItem, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
+)
+
+from xyplane.model import Book
+from xyplane.plot.data import ColumnIndex
+from xyplane.ui import theme
+from xyplane.ui.analysis_core import AnalysisError, edit_records, find_record, find_sheet, next_sheet_name, records
+from xyplane.ui.analysis_ops import OPS
+from xyplane.ui.graph import GraphEditor, hub_for
+
+log = logging.getLogger(__name__)
+
+ROW_NUMBER = "(row number)"
+NO_COLUMN = "(none)"
+PLACES = (("columns", "New columns in this sheet"), ("sheet", "New sheet"))
+
+
+def owner_of(editor):
+    """The Graph or Book whose analyses the panel lists for this editor, or None."""
+    if isinstance(editor, GraphEditor):
+        return editor.graph
+    if getattr(editor, "editor_kind", None) == "book" and isinstance(getattr(editor, "book", None), Book):
+        return editor.book
+    return None
+
+
+def _column_label(c):
+    return f"{c.name} ({c.long_name})" if c.long_name else c.name
+
+
+def _fill_checks(widget, items, selected):
+    widget.clear()
+    for value, label in items:
+        item = QListWidgetItem(label)
+        item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+        item.setCheckState(Qt.Checked if value in selected else Qt.Unchecked)
+        item.setData(Qt.UserRole, value)
+        widget.addItem(item)
+    widget.setFixedHeight(min(max(len(items), 1), 5) * 28 + 4)
+
+
+def _checked(widget):
+    return [widget.item(i).data(Qt.UserRole) for i in range(widget.count())
+            if widget.item(i).checkState() == Qt.Checked]
+
+
+def make_widget(field):
+    """The widget that edits one Field, set to its default."""
+    k = field.kind
+    if k == "int":
+        w = QSpinBox()
+        w.setRange(int(field.lo), int(min(field.hi, 2_000_000_000)))
+        w.setKeyboardTracking(False)
+    elif k == "float":
+        w = QDoubleSpinBox()
+        w.setDecimals(field.decimals)
+        w.setRange(field.lo, field.hi)
+        w.setKeyboardTracking(False)
+    elif k == "optfloat":
+        w = QLineEdit()
+        w.setPlaceholderText("Auto")
+    elif k == "choice":
+        w = QComboBox()
+        for value, label in field.choices:
+            w.addItem(label, value)
+    elif k == "bool":
+        w = QCheckBox()
+    elif k == "text":
+        w = QLineEdit()
+    elif k == "multi":
+        w = QListWidget()
+        _fill_checks(w, field.choices, [])
+    else:
+        raise ValueError(f"unknown field kind: {k!r}")
+    if field.tip:
+        w.setToolTip(field.tip)
+    set_widget_value(field, w, list(field.default) if k == "multi" else field.default)
+    return w
+
+
+def set_widget_value(field, w, value):
+    k = field.kind
+    if k in ("int", "float"):
+        w.setValue(value if k == "float" else int(value))
+    elif k == "optfloat":
+        w.setText("" if value is None else str(value))
+    elif k == "choice":
+        w.setCurrentIndex(max(0, w.findData(value)))
+    elif k == "bool":
+        w.setChecked(bool(value))
+    elif k == "text":
+        w.setText(str(value or ""))
+    else:
+        for i in range(w.count()):
+            w.item(i).setCheckState(Qt.Checked if w.item(i).data(Qt.UserRole) in (value or []) else Qt.Unchecked)
+
+
+def read_widget(field, w):
+    k = field.kind
+    if k in ("int", "float"):
+        return w.value()
+    if k == "optfloat":
+        text = w.text().strip()
+        try:
+            return float(text) if text else None
+        except ValueError:
+            raise AnalysisError(f"{field.label} must be a number.") from None
+    if k == "choice":
+        return w.currentData()
+    if k == "bool":
+        return w.isChecked()
+    if k == "text":
+        return w.text()
+    return _checked(w)
+
+
+def _change_signal(field, w):
+    return {"int": "valueChanged", "float": "valueChanged", "optfloat": "textChanged", "choice": "currentIndexChanged",
+            "bool": "toggled", "text": "textChanged", "multi": "itemChanged"}[field.kind], w
+
+
+class AnalysisPanel(QWidget):
+    def __init__(self, window, apply, status):
+        super().__init__()
+        self._window, self._apply, self._status = window, apply, status
+        self.owner = None
+        self.current = None
+        self._loading = False
+        self._busy = False
+        self.fields = {}
+        self.inputs = {}
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(8, 8, 8, 8)
+        root.setSpacing(8)
+        self.list = QListWidget()
+        self.list.currentItemChanged.connect(self._on_item)
+        root.addWidget(self.list)
+        self.hint = QLabel("No analyses yet. Use the Analyze menu.")
+        self.hint.setObjectName("EmptyHint")
+        self.hint.setAlignment(Qt.AlignCenter)
+        self.hint.setWordWrap(True)
+        root.addWidget(self.hint, 1)
+        self._scroll = QScrollArea()
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setFrameShape(QFrame.NoFrame)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self._host = QWidget()
+        self._form = QVBoxLayout(self._host)
+        self._form.setContentsMargins(0, 0, 4, 0)
+        self._form.setSpacing(8)
+        self._scroll.setWidget(self._host)
+        root.addWidget(self._scroll, 1)
+
+        window.undo_stack.indexChanged.connect(self.refresh)
+        hub_for(window).graph_changed.connect(self.refresh)
+        window.current_editor_changed.connect(self.follow_editor)
+        window.project_changed.connect(self.follow_editor)
+
+    # Following the window
+
+    def follow_editor(self, *_):
+        self.set_owner(owner_of(self._window.current_editor()))
+
+    def set_owner(self, owner):
+        if owner is not self.owner:
+            self.owner = owner
+            self.current = None
+        self._window.set_analysis_widget(self if owner is not None else None)
+        self.refresh()
+
+    # Records
+
+    def records(self):
+        return records(self.owner) if self.owner is not None else []
+
+    def record(self, record_id=None):
+        record_id = record_id or self.current
+        return find_record(self.owner, record_id) if self.owner is not None and record_id else None
+
+    def status(self, record):
+        return self._status(self._window.project, record, ColumnIndex(self._window.project))
+
+    def select(self, record_id):
+        """Show the form of this analysis."""
+        self.current = record_id
+        self.refresh()
+
+    def refresh(self, *_):
+        """Show the analyses of the owner again, with their current states, and rebuild the form."""
+        if self._busy:
+            # The panel itself is changing a record. A rebuild now would drop the focus of the field being edited.
+            self._update_states()
+            return
+        recs = self.records()
+        if self.current is None or find_record(self.owner, self.current) is None:
+            self.current = recs[-1]["id"] if recs else None
+        self._loading = True
+        index = ColumnIndex(self._window.project)
+        self.list.clear()
+        for rec in recs:
+            item = QListWidgetItem(f"{rec.get('name', '')}  ·  {self._status(self._window.project, rec, index)}")
+            item.setData(Qt.UserRole, rec["id"])
+            self.list.addItem(item)
+            if rec["id"] == self.current:
+                self.list.setCurrentItem(item)
+        self._loading = False
+        self.list.setFixedHeight(min(len(recs), 4) * 26 + 6)
+        self.hint.setVisible(not recs)
+        self.list.setVisible(bool(recs))
+        self._scroll.setVisible(bool(recs))
+        self._build_form()
+
+    def _on_item(self, item, _previous=None):
+        if self._loading or item is None:
+            return
+        self.current = item.data(Qt.UserRole)
+        self._build_form()
+
+    def _update_states(self):
+        index = ColumnIndex(self._window.project)
+        self._loading = True
+        for i in range(self.list.count()):
+            item = self.list.item(i)
+            rec = self.record(item.data(Qt.UserRole))
+            if rec is not None:
+                item.setText(f"{rec.get('name', '')}  ·  {self._status(self._window.project, rec, index)}")
+        self._loading = False
+
+    # Form
+
+    def _clear_form(self):
+        self._drop_layout(self._form)
+
+    def _drop_layout(self, layout):
+        while layout.count():
+            item = layout.takeAt(0)
+            widget, child = item.widget(), item.layout()
+            if widget is not None:
+                widget.setParent(None)
+                widget.deleteLater()
+            elif child is not None:
+                self._drop_layout(child)
+    def _section(self, title):
+        label = QLabel(title.upper())
+        label.setObjectName("PanelTitle")
+        self._form.addWidget(label)
+        form = QFormLayout()
+        form.setContentsMargins(0, 0, 0, 4)
+        form.setSpacing(8)
+        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        self._form.addLayout(form)
+        return form
+
+    def _build_form(self):
+        self._clear_form()
+        self.fields, self.inputs = {}, {}
+        self.place = self.sheet_name = self.apply_button = self.revert_button = self.error = None
+        rec = self.record()
+        if rec is None:
+            return
+        op = OPS.get(rec.get("op"))
+        title = QLabel(rec.get("name", ""))
+        font = title.font()
+        font.setBold(True)
+        title.setFont(font)
+        self._form.addWidget(title)
+        if op is None:
+            self._form.addWidget(QLabel("This analysis is not available in this version."))
+            self._form.addStretch(1)
+            return
+        project = self._window.project
+        index = ColumnIndex(project)
+        book, sheet = find_sheet(project, rec.get("sheet"))
+        columns = sheet.columns if sheet is not None else []
+        numeric = [c for c in columns if c.is_numeric]
+        self._loading = True
+
+        if op.inputs:
+            form = self._section("Input")
+            for spec in op.inputs:
+                value = rec["inputs"].get(spec.key)
+                if spec.kind == "nums":
+                    w = QListWidget()
+                    _fill_checks(w, [(c.id, _column_label(c)) for c in numeric], value or [])
+                    w.itemChanged.connect(self._on_edit)
+                else:
+                    w = QComboBox()
+                    pool = columns if spec.kind == "any" else numeric
+                    if value is not None and index.by_id.get(value) is None:
+                        w.addItem("(missing column)", value)
+                    if spec.kind in ("x", "opt"):
+                        w.addItem(ROW_NUMBER if spec.kind == "x" else NO_COLUMN, None)
+                    for c in pool:
+                        w.addItem(_column_label(c), c.id)
+                    w.setCurrentIndex(max(0, w.findData(value)))
+                    w.currentIndexChanged.connect(self._on_edit)
+                self.inputs[spec.key] = w
+                form.addRow(spec.label, w)
+
+        if op.fields:
+            self._param_form = form = self._section("Method")
+            for f in op.fields:
+                w = make_widget(f)
+                set_widget_value(f, w, rec["params"].get(f.key, f.default))
+                self.fields[f.key] = (f, w)
+                form.addRow(f.label, w)
+                getattr(w, _change_signal(f, w)[0]).connect(self._on_edit)
+
+        form = self._section("Output")
+        applied = rec.get("applied") is not None
+        self.place = QComboBox()
+        for value, label in PLACES:
+            self.place.addItem(label, value)
+        self.place.setCurrentIndex(max(0, self.place.findData(rec.get("place", "columns"))))
+        self.sheet_name = QLineEdit(rec.get("sheet_name") or "")
+        self.sheet_name.setPlaceholderText(next_sheet_name(book, op.prefix) if book is not None else "")
+        self.sheet_name.setToolTip("Name of the sheet that holds the result")
+        if op.curves:
+            form.addRow("Curves", self.place)
+            self.place.currentIndexChanged.connect(self._on_edit)
+        form.addRow("Result sheet", self.sheet_name)
+        self.sheet_name.textChanged.connect(self._on_edit)
+        # Where the result lives is fixed by the first Apply; a later Apply updates it in place.
+        self.place.setEnabled(not applied)
+        self.sheet_name.setEnabled(not applied)
+
+        self.error = QLabel()
+        self.error.setWordWrap(True)
+        self.error.setStyleSheet(f"color: {theme.ERROR};")
+        self._form.addWidget(self.error)
+        row = QHBoxLayout()
+        self.apply_button = QPushButton("Apply")
+        self.revert_button = QPushButton("Revert")
+        self.remove_button = QPushButton("Remove")
+        self.remove_button.setToolTip("Remove this analysis from the list. Its results stay.")
+        self.apply_button.clicked.connect(self.apply)
+        self.revert_button.clicked.connect(self.revert)
+        self.remove_button.clicked.connect(self.remove)
+        for b in (self.apply_button, self.revert_button, self.remove_button):
+            row.addWidget(b)
+        row.addStretch(1)
+        self._form.addLayout(row)
+        self._form.addStretch(1)
+        self._loading = False
+        self._update_visibility()
+
+    def _update_visibility(self):
+        for f, w in self.fields.values():
+            if f.when is None:
+                continue
+            key, values = f.when
+            try:
+                show = read_widget(*self.fields[key]) in values
+            except AnalysisError:
+                continue
+            w.setVisible(show)
+            label = self._param_form.labelForField(w)
+            if label is not None:
+                label.setVisible(show)
+
+    def _collect(self, op):
+        inputs = {}
+        for spec in op.inputs:
+            w = self.inputs[spec.key]
+            inputs[spec.key] = _checked(w) if spec.kind == "nums" else w.currentData()
+        params = {key: read_widget(f, w) for key, (f, w) in self.fields.items()}
+        return inputs, params
+
+    def _on_edit(self, *_):
+        """Copy the form into the record as one undo step. Returns False when the form has an error; the record
+        then keeps its last good values and the error shows under the form."""
+        if self._loading:
+            return True
+        rec = self.record()
+        op = OPS.get(rec.get("op")) if rec else None
+        if op is None:
+            return False
+        self._update_visibility()
+        try:
+            inputs, params = self._collect(op)
+        except AnalysisError as e:
+            self.error.setText(str(e))
+            return False
+        self.error.setText("")
+        values = {"inputs": inputs, "params": params}
+        if rec.get("applied") is None:
+            values["place"] = self.place.currentData() or "columns"
+            values["sheet_name"] = self.sheet_name.text().strip() or None
+        self._edit(rec["id"], "Edit analysis", lambda r: r.update(copy.deepcopy(values)), key=f"analysis:{rec['id']}")
+        self._update_states()
+        return True
+
+    def _edit(self, record_id, text, change, key=None):
+        """Change one record through the undo stack. The form stays as it is: it is the source of the change."""
+        def on_records(recs):
+            target = next((r for r in recs if r.get("id") == record_id), None)
+            if target is not None:
+                change(target)
+
+        self._busy = True
+        try:
+            return edit_records(self._window, self.owner, text, on_records, key)
+        finally:
+            self._busy = False
+
+    # Buttons
+
+    def apply(self, *_):
+        """Calculate with the form values and write the result. Returns the Outcome, or None after an error."""
+        rec = self.record()
+        if rec is None:
+            return None
+        if not self._on_edit():
+            return None
+        record_id = rec["id"]
+        try:
+            outcome = self._apply(self._window, self.owner, find_record(self.owner, record_id))
+        except Exception as e:
+            if not isinstance(e, ValueError):
+                log.exception("analysis %s failed", rec.get("op"))
+            message = str(e) or type(e).__name__
+            self.refresh()
+            if self.error is not None:
+                self.error.setText(message)
+            return None
+        self.refresh()
+        return outcome
+
+    def revert(self, *_):
+        """Put the last applied form back. An analysis that was never applied goes back to its defaults."""
+        rec = self.record()
+        op = OPS.get(rec.get("op")) if rec else None
+        if op is None:
+            return
+
+        def back(r):
+            applied = r.get("applied")
+            if applied is not None:
+                r["inputs"], r["params"] = copy.deepcopy(applied["inputs"]), copy.deepcopy(applied["params"])
+            else:
+                r["inputs"], r["params"] = copy.deepcopy(r.get("initial", {})), op.resolve({})
+
+        self._edit(rec["id"], "Revert analysis", back)
+        self.refresh()
+
+    def remove(self, *_):
+        """Take the analysis out of the list. The columns and sheets it wrote stay."""
+        rec = self.record()
+        if rec is None:
+            return
+        record_id = rec["id"]
+        edit_records(self._window, self.owner, "Remove analysis",
+                     lambda recs: recs.__setitem__(slice(None), [r for r in recs if r.get("id") != record_id]))
+        self.current = None
+        self.refresh()

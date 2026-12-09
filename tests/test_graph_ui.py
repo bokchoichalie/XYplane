@@ -1,0 +1,714 @@
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("QT_QPA_FONTDIR", "C:/Windows/Fonts")
+
+import numpy as np
+import pytest
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtWidgets import QApplication, QFormLayout, QWidget
+
+from xyplane.model import Book, Column, Folder, Graph, Project, Sheet
+from xyplane.plot import settings as st
+from xyplane.ui import theme
+from xyplane.ui import picker as picker_mod
+from xyplane.ui import properties as props_mod
+from xyplane.ui.graph import GraphEditor, create_graph, install, plot_selected
+from xyplane.ui.commands import CommandButton
+from xyplane.ui.mainwindow import MainWindow
+
+
+@pytest.fixture(scope="session")
+def qapp():
+    app = QApplication.instance() or QApplication([])
+    theme.apply(app)
+    return app
+
+
+class FakeSheetEditor(QWidget):
+    """Stands in for the sheet tab: it only offers selected_columns()."""
+
+    editor_kind = "book"
+
+    def __init__(self, book):
+        super().__init__()
+        self.book = book
+        self.selection = None
+
+    def selected_columns(self):
+        return self.selection
+
+
+@pytest.fixture
+def window(qapp):
+    x = np.linspace(0, 10, 11)
+    sheet = Sheet("Sheet1", [
+        Column("A", x, role="X", long_name="Time", unit="s"),
+        Column("B", x ** 2, role="Y"),
+        Column("C", x * 3, role="Y"),
+        Column("D", np.ones(11), role="YErr"),
+        Column("E", x, role="Z"),
+    ])
+    book = Book("Book1", [sheet])
+    w = MainWindow(Project(Folder("Project", [book])))
+    w.register_editor("book", lambda item, win: FakeSheetEditor(item))
+    install(w)
+    props_mod.clipboard.clear()
+    picker_mod.recent.clear()
+    w.show()
+    w.book, w.sheet = book, sheet
+    yield w
+    w.setWindowModified(False)
+    w.close()
+
+
+def shown(window, button):
+    window._toolbar.layout().activate()
+    return button.isVisible()
+
+
+def graph_with_series(window, *ys, kind="line+symbol"):
+    graph = Graph("G1", {"series": [
+        {"book": "Book1", "sheet": "Sheet1", "x": "A", "y": y, "kind": kind, "style": {}} for y in ys]})
+    window.project.root.children.append(graph)
+    return graph
+
+
+def open_graph(window, graph):
+    return window.open_item(graph)
+
+
+def test_install_adds_editor_commands_and_menu(window):
+    for cid in ("plot.picker", "plot.line", "plot.scatter", "plot.line_symbol", "plot.column", "plot.area",
+                "graph.pointer", "graph.pan_scale", "graph.text", "graph.line", "graph.arrow", "graph.rect",
+                "graph.ellipse", "graph.rescale", "graph.rescale_x", "graph.rescale_y"):
+        assert cid in window.commands
+    texts = [a.text() for a in window.menu("Plot").actions()]
+    assert "Plot\u2026" in texts and "2D" in texts
+    assert not window.commands.get("graph.pointer").is_enabled()
+    graph = graph_with_series(window, "B")
+    ed = open_graph(window, graph)
+    assert isinstance(ed, GraphEditor)
+    assert window.commands.get("graph.pointer").is_enabled()
+    assert window._properties.widget is ed.properties
+    window.open_item(window.book)
+    assert not window.commands.get("graph.pointer").is_enabled()
+
+
+def test_create_graph_sets_series_and_opens_tab(window):
+    sheet = window.sheet
+    graph = create_graph(window, window.book, sheet, [sheet.columns[0], sheet.columns[1], sheet.columns[2], sheet.columns[3]], "scatter")
+    assert isinstance(graph, Graph) and graph in window.project.root.children
+    ser = graph.settings["series"]
+    assert [(s["x"], s["y"], s["kind"]) for s in ser] == [("A", "B", "scatter"), ("A", "C", "scatter")]
+    assert ser[1]["y_err"] == "D" and "y_err" not in ser[0]
+    assert isinstance(window.current_editor(), GraphEditor)
+    assert window.current_editor().graph is graph
+    assert len(window.current_editor().scene.series) == 2
+
+
+def test_create_graph_error_attaches_to_nearest_previous_y(window):
+    sh = window.sheet
+    graph = create_graph(window, window.book, sh, [sh.columns[1], sh.columns[2], sh.columns[3]], "line")
+    ser = graph.settings["series"]
+    assert "y_err" not in ser[0] and ser[1]["y_err"] == "D"
+    assert ser[0]["x"] == "A"  # the sheet's X column is used when the selection has none
+
+
+def test_create_graph_without_y_raises(window):
+    with pytest.raises(ValueError):
+        create_graph(window, window.book, window.sheet, [window.sheet.columns[0]], "line")
+
+
+def test_plot_command_uses_selected_columns_of_current_editor(window):
+    sheet_ed = window.open_item(window.book)
+    window.commands.run("plot.line")
+    assert window.current_editor() is sheet_ed  # nothing selected: nothing created
+    sheet_ed.selection = (window.book, window.sheet, [window.sheet.columns[0], window.sheet.columns[2]])
+    before = len(window.project.root.children)
+    window.commands.run("plot.line_symbol")
+    assert len(window.project.root.children) == before + 1
+    ed = window.current_editor()
+    assert isinstance(ed, GraphEditor)
+    assert [(s["x"], s["y"], s["kind"]) for s in ed.graph.settings["series"]] == [("A", "C", "line+symbol")]
+    sheet_ed.selection = (window.book, window.sheet, [window.sheet.columns[0]])
+    assert plot_selected(window, "line") is None
+
+
+def test_properties_edit_is_undoable_and_merges(window):
+    graph = graph_with_series(window, "B")
+    ed = open_graph(window, graph)
+    stack = window.undo_stack
+    stack.clear()
+    ed.select(("axis", "x"))
+    props = ed.properties
+    assert props.section_names() == ["Scale", "Title", "Ticks", "Labels"]
+    for v in (1.0, 2.0, 3.0):
+        ed.set_value(("layers", 0, "x_range"), [v, 10.0], "Change axis range", key=("range", "x"))
+    assert graph.settings["layers"][0]["x_range"] == [3.0, 10.0]
+    assert stack.count() == 1
+    assert ed.scene.axes["x"].lo == 3.0
+    stack.undo()
+    assert "layers" not in graph.settings or "x_range" not in graph.settings.get("layers", [{}])[0]
+    assert ed.scene.axes["x"].lo == 0.0
+    stack.redo()
+    assert graph.settings["layers"][0]["x_range"] == [3.0, 10.0]
+    assert window.isWindowModified()
+
+
+def test_properties_widgets_write_settings_and_reload(window):
+    graph = graph_with_series(window, "B", "C")
+    ed = open_graph(window, graph)
+    window.undo_stack.clear()
+    ed.select(("series", 1))
+    props = ed.properties
+    assert props.section_names() == ["Plot type", "Data", "Line", "Symbol"]
+    assert ed.properties.selection.currentIndex() == [t for _, t in ed.targets()].index(("series", 1))
+    props.show_section("Line")
+    sec = props.section("Line")
+    width = sec.form.itemAt(1, QFormLayout.ItemRole.FieldRole).widget()
+    width.setValue(2.5)
+    assert graph.settings["series"][1]["style"]["linewidth"] == 2.5
+    ed.set_value(("series", 1, "kind"), "scatter", "Change plot type")
+    assert props.section_names() == ["Plot type", "Data", "Symbol"]
+    window.undo_stack.undo()
+    assert props.section_names() == ["Plot type", "Data", "Line", "Symbol"]
+    ed.select(("axis", "y"))
+    props.show_section("Title")
+    ed.select(("axis", "x"))
+    assert props._last_section["axis"] == "Title"
+
+
+def test_all_targets_build_sections(window):
+    graph = graph_with_series(window, "B")
+    ed = open_graph(window, graph)
+    for kind in st.ANNOTATION_TYPES:
+        ed.add_annotation(kind)
+    for label, target in ed.targets():
+        ed.select(target)
+        ed.view.grab()
+        names = ed.properties.section_names()
+        assert names, label
+        for n in names:
+            ed.properties.show_section(n)
+    ed.select(next(t for l, t in ed.targets() if l == "Text 1"))
+    assert ed.properties.section_names() == ["Text", "Box", "Position"]
+    ed.select(next(t for l, t in ed.targets() if l == "Arrow 1"))
+    assert ed.properties.section_names() == ["Line", "Ends", "Position"]
+    ed.select(next(t for l, t in ed.targets() if l == "Ellipse 1"))
+    assert ed.properties.section_names() == ["Line", "Fill", "Position"]
+
+
+def test_copy_and_paste_graph_format_between_graphs(window):
+    src = graph_with_series(window, "B", "C")
+    src.name = "Source"
+    src.settings["series"][0]["style"] = {"color": "#112233", "linewidth": 2.0}
+    src.settings["series"][1]["style"] = {"color": "#445566"}
+    src.settings["layers"] = [{"x_range": [1, 5], "x_scale": "log10", "x_title": "Secret title"}]
+    src.settings["text"] = {"tick_pt": 12.0}
+    src.settings["page"] = {"width_mm": 150.0}
+    dst = graph_with_series(window, "B", "C", "B")
+    dst.name = "Target"
+    dst.settings["series"][2]["style"] = {"color": "#999999"}
+    dst.settings["layers"] = [{"x_title": "Mine"}]
+
+    ed_src = open_graph(window, src)
+    assert not ed_src.properties.paste.isEnabled()
+    ed_src.properties.copy_style.click()
+    assert ed_src.properties.paste.isEnabled()
+    ed_dst = open_graph(window, dst)
+    assert "Style only from Source" in ed_dst.properties.paste.toolTip()
+    window.undo_stack.clear()
+    ed_dst.properties.paste.click()
+    assert [s["style"] for s in dst.settings["series"]] == [{"color": "#112233", "linewidth": 2.0}, {"color": "#445566"}, {}]
+    assert dst.settings["layers"][0] == {"x_title": "Mine"}
+    assert dst.settings["text"]["tick_pt"] == 12.0 and "width_mm" not in dst.settings.get("page", {})
+    window.undo_stack.undo()
+    assert dst.settings["series"][2]["style"] == {"color": "#999999"}
+
+    open_graph(window, src)
+    ed_src.properties.copy_all.click()
+    open_graph(window, dst)
+    assert "All but data" in ed_dst.properties.paste.toolTip()
+    ed_dst.properties.paste.click()
+    layer = dst.settings["layers"][0]
+    assert layer["x_range"] == [1, 5] and layer["x_scale"] == "log10" and layer["x_title"] == "Mine"
+    assert dst.settings["page"]["width_mm"] == 150.0
+    assert dst.settings["series"][0]["y"] == "B" and dst.settings["series"][1]["y"] == "C"
+
+
+def test_series_style_clipboard_is_separate_from_graph_format(window):
+    g = graph_with_series(window, "B", "C")
+    g.settings["series"][0]["style"] = {"color": "#AA0000", "marker": "circle"}
+    g.settings["series"][0]["kind"] = "scatter"
+    ed = open_graph(window, g)
+    props_mod.copy_graph_format(ed, "style")
+    menu = ed.view.build_context_menu(("series", 0))
+    labels = [a.text() for a in menu.actions()]
+    assert labels == ["Copy Series Style", "Paste Series Style"]
+    assert not menu.actions()[1].isEnabled()
+    menu.actions()[0].trigger()
+    assert props_mod.clipboard.series_style == {"color": "#AA0000", "marker": "circle"}
+    assert props_mod.clipboard.graph_format["scope"] == "style"
+    menu2 = ed.view.build_context_menu(("series", 1))
+    assert menu2.actions()[1].isEnabled()
+    menu2.actions()[1].trigger()
+    assert g.settings["series"][1]["style"] == {"color": "#AA0000", "marker": "circle"}
+    assert g.settings["series"][1]["kind"] == "scatter"
+    window.undo_stack.undo()
+    assert g.settings["series"][1]["style"] == {}
+
+
+def test_annotation_tools_create_move_delete_and_undo(window):
+    g = graph_with_series(window, "B")
+    ed = open_graph(window, g)
+    window.undo_stack.clear()
+    scene = ed.scene
+    f = scene.frame
+    window.commands.run("graph.rect")
+    assert ed.tool == "rect"
+    ed.finish_shape("rect", QPointF(f.left() + 50, f.top() + 200), QPointF(f.left() + 150, f.top() + 260))
+    ann = g.settings["annotations"][0]
+    assert ann["type"] == "rect" and ann["name"] == "Rectangle 1" and ed.tool == "pointer"
+    assert ann["w_mm"] == pytest.approx(100 / st.PT_PER_MM)
+    assert ed.target == ("annot", ann["id"])
+    ed.finish_shape("arrow", QPointF(f.left() + 10, f.bottom() - 10), QPointF(f.left() + 100, f.bottom() - 100))
+    arrow = g.settings["annotations"][1]
+    assert arrow["head_end"] and arrow["x2"] > arrow["x1"] and arrow["y2"] > arrow["y1"]
+    ed.add_annotation("text", x_mm=40.0, y_mm=30.0)
+    assert [a["type"] for a in g.settings["annotations"]] == ["rect", "arrow", "text"]
+    window.undo_stack.undo()
+    assert len(g.settings["annotations"]) == 2
+    window.undo_stack.redo()
+
+    x0 = ann["x_mm"]
+    ed.move_annotation(ann["id"], dict(ann), QPointF(st.PT_PER_MM * 10, 0))
+    assert ed.annotation(ann["id"])["x_mm"] == pytest.approx(x0 + 10)
+    ed.select(("annot", ann["id"]))
+    assert ed.delete_selected()
+    assert [a["type"] for a in g.settings["annotations"]] == ["arrow", "text"]
+    assert ed.target == ("frame",)
+    window.undo_stack.undo()
+    assert len(g.settings["annotations"]) == 3
+
+
+def test_text_annotation_edit_on_graph(window):
+    g = graph_with_series(window, "B")
+    ed = open_graph(window, g)
+    ed.view.resize(600, 450)
+    ann_id = ed.add_annotation("text", x_mm=30.0, y_mm=30.0)
+    edit = ed.view.begin_text_edit(ann_id)
+    assert edit is not None
+    edit.setText("Peak 1")
+    ed.view.end_text_edit(commit=True)
+    assert ed.annotation(ann_id)["text"] == "Peak 1"
+    edit = ed.view.begin_text_edit(ann_id)
+    edit.setText("ignored")
+    edit.cancelled = True
+    ed.view.end_text_edit(commit=True)
+    assert ed.annotation(ann_id)["text"] == "Peak 1"
+
+
+def test_click_selects_targets(window):
+    g = graph_with_series(window, "B")
+    ed = open_graph(window, g)
+    ed.view.resize(800, 600)
+    f = ed.scene.frame
+    from PySide6.QtTest import QTest
+    for pt, target in ((QPointF(f.center().x(), f.bottom() + 40), ("axis", "x")),
+                       (QPointF(f.left() - 40, f.center().y()), ("axis", "y")),
+                       (QPointF(f.center().x(), f.top() + 5), ("frame",))):
+        QTest.mouseClick(ed.view, Qt.LeftButton, Qt.NoModifier, ed.view.to_widget(pt).toPoint())
+        assert ed.target == target
+    s = ed.scene.series[0]
+    j = 5
+    QTest.mouseClick(ed.view, Qt.LeftButton, Qt.NoModifier, ed.view.to_widget(QPointF(s.px[j], s.py[j])).toPoint())
+    assert ed.target == ("series", 0)
+    QTest.mouseClick(ed.view, Qt.LeftButton, Qt.NoModifier, ed.view.to_widget(QPointF(ed.scene.legend.rect.center())).toPoint())
+    assert ed.target == ("legend",)
+    QTest.mouseClick(ed.view, Qt.LeftButton, Qt.NoModifier, QPoint(1, 1))
+    assert not ed.show_selection and ed.target == ("legend",)
+
+
+def test_pan_tool_drag_and_wheel(window):
+    g = graph_with_series(window, "B")
+    ed = open_graph(window, g)
+    ed.view.resize(800, 600)
+    ed.set_tool("pan_scale")
+    from PySide6.QtTest import QTest
+    f = ed.scene.frame
+    a = ed.view.to_widget(f.center()).toPoint()
+    b = a + ed.view.to_widget(QPointF(f.center().x() + f.width() / 10, f.center().y())).toPoint() - a
+    QTest.mousePress(ed.view, Qt.LeftButton, Qt.NoModifier, a)
+    ed.view.mouseMoveEvent(_mouse_event(ed.view, b))
+    QTest.mouseRelease(ed.view, Qt.LeftButton, Qt.NoModifier, b)
+    lo, hi = g.settings["layers"][0]["x_range"]
+    assert (lo, hi) == pytest.approx((-1.0, 9.0), abs=0.2)
+
+    ed.wheel_axis("y", 1, f.center())
+    lo, hi = g.settings["layers"][0]["y_range"]
+    assert hi - lo == pytest.approx((ed.scene.axes["y"].auto[1] - ed.scene.axes["y"].auto[0]) / 1.15, rel=0.05)
+    assert not ed.wheel_axis("y", -60, f.center())  # beyond 100 x the original span
+    window.commands.run("graph.rescale")
+    assert "y_range" not in g.settings["layers"][0] and "x_range" not in g.settings["layers"][0]
+
+
+def _mouse_event(widget, point):
+    from PySide6.QtGui import QMouseEvent
+    return QMouseEvent(QEvent.MouseMove, QPointF(point), widget.mapToGlobal(QPointF(point)), Qt.NoButton,
+                       Qt.LeftButton, Qt.NoModifier)
+
+
+def test_view_zoom_and_pan_keep_page_visible(window):
+    g = graph_with_series(window, "B")
+    ed = open_graph(window, g)
+    ed.view.resize(800, 600)
+    pos = QPointF(400, 300)
+    pt = ed.view.to_page(pos)
+    ed.view.zoom_at(pos, 2.0)
+    assert ed.view.zoom == 2.0
+    assert ed.view.to_page(pos).x() == pytest.approx(pt.x())
+    ed.view.fit_page()
+    assert ed.view.zoom == 1.0
+
+
+def test_imported_graph_opens_and_paints(window):
+    g = Graph("Imported", {"short_name": "Graph1", "series": [
+        {"book": "Book1", "sheet": "Sheet1", "x": "A", "y": "B", "kind": "symbol", "plot_type_id": 201, "layer": 0,
+         "style": {"marker": "circle", "markersize": 7.0, "color": "#FF0000"}},
+        {"book": "Book1", "sheet": "Sheet1", "x": "A", "y": "C", "kind": "line", "plot_type_id": 200, "layer": 0,
+         "y_err": "D", "style": {"dash": "dash", "linewidth": 1.5}}],
+        "layers": [{"x_range": [0.0, 10.0], "y_range": [0.0, 100.0], "x_scale": "linear", "y_scale": "linear"}]})
+    window.project.root.children.append(g)
+    ed = open_graph(window, g)
+    ed.view.resize(600, 450)
+    image = ed.view.grab().toImage()
+    assert image.width() == 600
+    assert [n for n, _ in ed.targets()][-2:] == ["Series 1: B", "Series 2: C"]
+    ed.select(("series", 0))
+    ed.properties.show_section("Symbol")
+    ed.view.grab()
+
+
+def test_empty_graph_opens(window):
+    g = window.new_item("graph")
+    ed = window.current_editor()
+    assert isinstance(ed, GraphEditor) and ed.graph is g
+    ed.view.grab()
+    assert ed.properties.section_names() == ["Frame", "Position"]
+
+
+def test_page_bar_writes_page_size_and_shows_pixels(window):
+    g = graph_with_series(window, "B")
+    ed = open_graph(window, g)
+    bar = ed.page_bar
+    assert "3216" in bar.pixels.text() and "2462" in bar.pixels.text()
+    window.undo_stack.clear()
+    bar.width_mm.setValue(200.0)
+    assert g.settings["page"]["width_mm"] == 200.0
+    bar.format.setCurrentIndex(bar.format.findData("pdf"))
+    assert bar.pixels.text() == "Vector"
+
+
+def test_export_from_editor(window, tmp_path):
+    g = graph_with_series(window, "B")
+    ed = open_graph(window, g)
+    ed.export_dpi = 50
+    ed.export_format = "png"
+    assert ed.export_to(tmp_path / "out.png")
+    assert (tmp_path / "out.png").stat().st_size > 500
+
+
+# Picker
+
+def test_picker_tiles_reasons_and_recent(window):
+    sh = window.sheet
+    ed = window.open_item(window.book)
+    ed.selection = (window.book, sh, [sh.columns[0], sh.columns[1]])
+    window.commands.run("plot.picker")
+    picker = window.plot_picker
+    assert picker.isVisible()
+    assert len(picker_mod.PLOT_TYPES) == 44
+    assert {t.icon for t in picker_mod.PLOT_TYPES} == {p.stem for p in (theme.ROOT / "icons" / "plot48").glob("*.svg")}
+    assert all(picker.cell(t.id).tile.isEnabled() == (t.id in ("Line", "Scatter", "Line_and_Symbol", "Column", "Area"))
+               for t in picker_mod.PLOT_TYPES)
+    assert picker.cell("Contour").note.text() == "Needs a Z column."
+    assert picker.cell("Line_Series").note.text() == "Needs a Label column."
+    assert picker.cell("Fill_Between").note.text() == "Needs two Y columns."
+    assert picker.cell("Heatmap").note.text() == "Needs a Z column."
+    assert picker.cell("Box").note.text() == "Not available yet."
+    assert [c for c in picker_mod.CATEGORIES] == ["2D", "Multi-axis & Panels", "Statistics & Quality", "Contour & 3D",
+                                                  "Special Coordinates"]
+    picker._hovered(picker_mod.BY_ID["Scatter"])
+    assert picker.preview.pixmap() is not None and not picker.preview.pixmap().isNull()
+    picker.cell("Scatter").tile.click()
+    assert picker_mod.recent == ["Scatter"]
+    g = window.current_editor().graph
+    assert g.settings["series"][0]["kind"] == "scatter"
+    assert not picker.isVisible()
+
+
+def test_picker_without_selection(window):
+    window.commands.run("plot.picker")
+    picker = window.plot_picker
+    assert "No columns selected" in picker.summary.text()
+    assert picker.cell("Line").note.text() == "Select columns in a sheet first."
+    assert not picker.cell("Line").tile.isEnabled()
+    window.commands.run("plot.picker")  # opening again reuses the same panel
+    assert window.plot_picker is picker
+
+
+
+
+
+
+
+
+def test_graph_toolbar_buttons_show_only_on_graph_tabs(window):
+    pointer = next(b for b in window.findChildren(CommandButton)
+                   if b.defaultAction() is window.commands.action("graph.pointer"))
+    assert not shown(window, pointer)
+    open_graph(window, graph_with_series(window, "B"))
+    assert shown(window, pointer)
+    window.open_item(window.book)
+    assert not shown(window, pointer)
+
+
+def test_closing_one_graph_tab_keeps_properties_of_the_other(window):
+    first = graph_with_series(window, "B")
+    second = graph_with_series(window, "C")
+    ed_first, ed_second = open_graph(window, first), open_graph(window, second)
+    assert window._properties.widget is ed_second.properties
+    window.open_item(first)
+    window.close_item(second)
+    assert window.current_editor() is ed_first
+    assert window._properties.widget is ed_first.properties
+    window.close_item(first)
+    assert window._properties.widget is None
+
+
+def test_minimizing_the_window_keeps_properties(window):
+    ed = open_graph(window, graph_with_series(window, "B"))
+    window.showMinimized()
+    QApplication.processEvents()
+    assert window._properties.widget is ed.properties
+
+
+def test_new_graph_from_columns_undoes(window):
+    sheet = window.sheet
+    graph = create_graph(window, window.book, sheet, [sheet.columns[0], sheet.columns[1]])
+    assert graph in window.project.root.children
+    window.undo_stack.undo()
+    assert graph not in window.project.root.children
+    assert window.open_items() == []
+    window.undo_stack.redo()
+    assert graph in window.project.root.children
+
+
+def test_create_graph_is_one_undo_step(window):
+    sheet = window.sheet
+    window.undo_stack.clear()
+    graph = create_graph(window, window.book, sheet, [sheet.columns[0], sheet.columns[1]])
+    assert window.undo_stack.count() == 1
+    assert window.undo_stack.undoText().startswith("Plot ")
+    assert graph.settings["series"][0]["y"] == "B"
+    window.undo_stack.undo()
+    assert graph not in window.project.root.children
+    window.undo_stack.redo()
+    assert graph in window.project.root.children and graph.settings["series"][0]["y"] == "B"
+
+
+def _form_text(section, label):
+    form = section.form
+    for row in range(form.rowCount()):
+        lab = form.itemAt(row, QFormLayout.ItemRole.LabelRole)
+        if lab is not None and lab.widget().text() == label:
+            field = form.itemAt(row, QFormLayout.ItemRole.FieldRole).widget()
+            return field
+    raise KeyError(label)
+
+
+def test_data_section_follows_renamed_columns_and_stores_error_id(window):
+    sheet = window.sheet
+    graph = create_graph(window, window.book, sheet, [sheet.columns[0], sheet.columns[1]])
+    ed = window.current_editor()
+    ed.select(("series", 0))
+    ed.properties.show_section("Data")
+    sec = ed.properties.section("Data")
+    assert _form_text(sec, "Y").text() == "B"
+    sheet.columns[1].name = "Stress"
+    sheet.columns[3].name = "Err"
+    window.project_changed.emit(window.project)
+    assert _form_text(sec, "Y").text() == "Stress"
+    combo = _form_text(sec, "Y error")
+    assert [combo.itemText(n) for n in range(combo.count())] == ["None", "Err"]
+    window.undo_stack.clear()
+    combo.setCurrentIndex(1)
+    ser = graph.settings["series"][0]
+    assert ser["y_err_id"] == sheet.columns[3].id and ser["y_err"] == "Err"
+    sheet.columns[3].name = "Err2"
+    window.project_changed.emit(window.project)
+    assert combo.currentText() == "Err2"
+    combo.setCurrentIndex(0)
+    assert "y_err_id" not in graph.settings["series"][0]
+    sheet.columns.remove(sheet.columns[1])
+    window.project_changed.emit(window.project)
+    assert _form_text(sec, "Y").text() == "B (not found)"  # the saved name shows when the id points nowhere
+
+
+def test_targets_list_only_drawn_series(window):
+    graph = graph_with_series(window, "B", "C")
+    graph.settings["series"][1]["layer"] = 1
+    ed = open_graph(window, graph)
+    labels = [n for n, _ in ed.targets()]
+    assert "Series 1: B" in labels and not any(n.startswith("Series 2") for n in labels)
+    assert len(ed.scene.series) == 1
+
+
+def test_picker_plots_the_selection_it_was_opened_with(window):
+    sh = window.sheet
+    ed = window.open_item(window.book)
+    ed.selection = (window.book, sh, [sh.columns[0], sh.columns[1]])
+    window.commands.run("plot.picker")
+    picker = window.plot_picker
+    ed.selection = (window.book, sh, [sh.columns[0], sh.columns[2]])
+    picker.cell("Scatter").tile.click()
+    graph = window.current_editor().graph
+    assert [s["y"] for s in graph.settings["series"]] == ["B"]
+
+
+def test_annotation_path_without_id_edits_nothing(window):
+    graph = graph_with_series(window, "B")
+    ed = open_graph(window, graph)
+    first = ed.add_annotation("text", x_mm=10.0, y_mm=10.0)
+    before = copy_of(graph.settings)
+    assert ed.annotation_path("missing", "text") is None
+    assert ed.annotation_path(first, "text") == ("annotations", 0, "text")
+    assert not ed.set_value(ed.annotation_path("missing", "text"), "x", "Change text")
+    assert not ed.move_annotation("missing", {"type": "text", "x_mm": 0, "y_mm": 0}, QPointF(5, 5))
+    assert graph.settings == before
+    ed.select(("annot", first))
+    ed.properties.show_section("Text")
+    ed.edit("Delete annotation", lambda s: s.__setitem__("annotations", []))
+    ed.properties.refresh()
+
+
+def copy_of(value):
+    import copy
+    return copy.deepcopy(value)
+
+
+@pytest.mark.parametrize("width", [600, 330])
+def test_page_bar_fields_are_not_cut_when_narrow(window, width):
+    ed = open_graph(window, graph_with_series(window, "B"))
+    bar = ed.page_bar
+    ed.resize(width, 500)
+    bar.setFixedWidth(width)
+    bar.resize(width, bar.heightForWidth(width))
+    bar.layout().activate()
+    QApplication.processEvents()
+    assert bar.height() >= bar.layout().heightForWidth(width) - 1
+    for w in (bar.width_mm, bar.height_mm, bar.format, bar.dpi, bar.copy, bar.export):
+        top_left = w.mapTo(bar, QPoint(0, 0))
+        assert top_left.x() >= 0 and top_left.x() + w.width() <= width, w
+        assert w.width() >= w.sizeHint().width() - 1
+        assert top_left.y() + w.height() <= bar.height()
+
+
+def test_add_data_to_graph_undoes(window):
+    graph = graph_with_series(window, "B", kind="scatter")
+    sh = window.sheet
+    window.undo_stack.clear()
+    from xyplane.ui.graph import add_data_to_graph
+    add_data_to_graph(window, graph, window.book, sh, [sh.columns[0], sh.columns[2]])
+    assert [(s["y"], s["kind"]) for s in graph.settings["series"]] == [("B", "scatter"), ("C", "scatter")]
+    assert window.undo_stack.count() == 1
+    window.undo_stack.undo()
+    assert [s["y"] for s in graph.settings["series"]] == ["B"]
+    with pytest.raises(ValueError):
+        add_data_to_graph(window, graph, window.book, sh, [sh.columns[0]])
+
+
+def test_add_data_command_needs_columns_and_uses_chosen_graph(window, monkeypatch):
+    graph = graph_with_series(window, "B")
+    other = Graph("Other", {"series": []})
+    window.project.root.children.append(other)
+    sheet_ed = window.open_item(window.book)
+    assert not window.commands.get("plot.add_data").is_enabled()
+    sheet_ed.selection = (window.book, window.sheet, [window.sheet.columns[0], window.sheet.columns[2]])
+    assert window.commands.get("plot.add_data").is_enabled()
+    from PySide6.QtWidgets import QInputDialog
+    monkeypatch.setattr(QInputDialog, "getItem", lambda *a, **k: ("Other", True))
+    window.commands.run("plot.add_data")
+    assert [s["y"] for s in other.settings["series"]] == ["C"]
+    assert [s["y"] for s in graph.settings["series"]] == ["B"]
+    assert window.current_editor().graph is other
+
+
+def test_add_data_dialog_tells_same_name_graphs_apart(window, monkeypatch):
+    graph_with_series(window, "B")
+    folder = Folder("Runs")
+    first = Graph("Dup", {"series": []})
+    second = Graph("Dup", {"series": []})
+    folder.children.append(second)
+    window.project.root.children.extend([first, folder])
+    window.refresh_tree()
+    sheet_ed = window.open_item(window.book)
+    sheet_ed.selection = (window.book, window.sheet, [window.sheet.columns[0], window.sheet.columns[2]])
+    from PySide6.QtWidgets import QInputDialog
+    seen = []
+
+    def pick(parent, title, label, items, *a, **k):
+        seen.extend(items)
+        return next(i for i in items if "Runs" in i), True
+    monkeypatch.setattr(QInputDialog, "getItem", pick)
+    window.commands.run("plot.add_data")
+    assert len(set(seen)) == len(seen) and "Dup (Runs)" in seen
+    assert [s["y"] for s in second.settings["series"]] == ["C"]
+    assert first.settings["series"] == []
+
+
+def test_new_graph_name_survives_a_non_ascii_digit_name(window):
+    window.project.root.children.append(Graph("Graph \u00b2", {"series": []}))
+    window.project.root.children.append(Graph("Graph 4", {"series": []}))
+    sh = window.sheet
+    graph = create_graph(window, window.book, sh, [sh.columns[0], sh.columns[1]])
+    assert graph.name == "Graph 5"
+
+
+def test_plot_menu_has_recent_and_category_submenus(window):
+    menu = window.menu("Plot")
+    subs = {a.text(): a.menu() for a in menu.actions() if a.menu() is not None}
+    assert list(subs) == ["Recent", "2D", "Multi-axis & Panels", "Statistics & Quality", "Contour & 3D",
+                          "Special Coordinates"]
+    assert "Add Data to Graph\u2026" in [a.text() for a in menu.actions()]
+    recent_menu = subs["Recent"]
+    recent_menu.aboutToShow.emit()
+    assert [a.text() for a in recent_menu.actions()] == ["Nothing plotted yet"]
+    sh = window.sheet
+    create_graph(window, window.book, sh, [sh.columns[0], sh.columns[1]], "scatter")
+    recent_menu.aboutToShow.emit()
+    assert [a.text() for a in recent_menu.actions()] == ["Scatter"]
+    sheet_ed = window.open_item(window.book)
+    sheet_ed.selection = (window.book, sh, [sh.columns[0], sh.columns[2]])
+    before = len(window.project.root.children)
+    recent_menu.actions()[0].trigger()
+    assert len(window.project.root.children) == before + 1
+    subs["Statistics & Quality"].actions()[0].trigger()
+    assert window.plot_picker.isVisible()
+
+
+def test_book_toolbar_has_plot_and_kind_buttons(window):
+    buttons = {b.command.id: b for b in window.findChildren(CommandButton)}
+    plot_button = buttons["plot.picker"]
+    assert not shown(window, plot_button)
+    window.open_item(window.book)
+    for cid in ("plot.picker", "plot.line", "plot.scatter", "plot.line_symbol"):
+        assert shown(window, buttons[cid]), cid
+    assert plot_button.text() == "Plot" and plot_button.toolButtonStyle() == Qt.ToolButtonTextBesideIcon
+    window.commands.refresh()
+    assert plot_button.text() == "Plot"
+    plot_button.click()
+    assert window.plot_picker.isVisible()
+    open_graph(window, graph_with_series(window, "B"))
+    assert not shown(window, plot_button)

@@ -1,0 +1,979 @@
+"""Book editor: the data sheet tab.
+
+install(window)            Register the 'book' editor, the Data commands, menu items and toolbar buttons.
+SheetEditor(book, window)  The tab widget. Other tabs use:
+    editor_kind == 'book'
+    selected_columns() -> (book, sheet, [Column])   The columns of the selected cells, or every column.
+snapshot_book(book) -> snap, restore_book(book, snap)   The sheets and columns of a book, for undo steps.
+refresh_book_editors(window, book, skip=None)           Update every SheetEditor that shows the book.
+"""
+
+import numpy as np
+from PySide6.QtCore import QAbstractTableModel, QItemSelection, QItemSelectionModel, QModelIndex, Qt
+from PySide6.QtGui import QColor, QGuiApplication, QKeySequence, QPainter, QUndoCommand
+from PySide6.QtWidgets import (
+    QAbstractItemView, QComboBox, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu, QSpinBox,
+    QTabBar, QTableView, QToolButton, QVBoxLayout, QWidget,
+)
+from shiboken6 import isValid
+
+from xyplane.formula import recalculate
+from xyplane.model import ROLES, Column, Sheet
+from xyplane.ui import theme
+from xyplane.ui.commands import Command
+
+HEADER_ROWS = 4
+META_LABELS = ("Long name", "Unit", "Comments", "F(x)=")
+
+ROLE_CODE = {"X": "X", "Y": "Y", "Z": "Z", "YErr": "yEr", "Label": "L"}
+ROLE_TINT = {"X": theme.ACCENT_BG, "Y": theme.ORANGE_BG, "Z": "#EEF2F8", "YErr": theme.ORANGE_BG, "Label": "#F3F6FA"}
+ROLE_STRONG = {"X": theme.ACCENT, "Y": theme.ORANGE, "Z": theme.TEXT2, "YErr": "#FF9F66", "Label": theme.DISABLED}
+
+_STYLE = f"""
+QTableView {{
+    border: 0;
+    gridline-color: {theme.LINE};
+    background: {theme.WORK};
+    selection-background-color: {theme.ACCENT_BG};
+    selection-color: {theme.INK};
+}}
+QHeaderView::section:vertical {{
+    background: {theme.PANEL};
+    color: {theme.TEXT2};
+    border: 0;
+    border-right: 1px solid {theme.LINE};
+    border-bottom: 1px solid {theme.LINE};
+    padding: 0 8px;
+}}
+QTableCornerButton::section {{
+    background: {theme.PANEL};
+    border: 0;
+    border-right: 1px solid {theme.LINE};
+    border-bottom: 1px solid {theme.LINE};
+}}
+QWidget#SheetBar {{
+    background: {theme.PANEL};
+    border-top: 1px solid {theme.LINE};
+}}
+QTabBar#SheetTabs::tab {{
+    height: 26px;
+    padding: 0 12px;
+    margin-right: 2px;
+    color: {theme.TEXT2};
+    border: 1px solid transparent;
+    border-top: 0;
+    border-radius: 4px;
+}}
+QTabBar#SheetTabs::tab:selected {{
+    background: {theme.WORK};
+    color: {theme.INK};
+    font-weight: 600;
+    border: 1px solid {theme.LINE};
+    border-top: 0;
+    border-bottom: 2px solid {theme.ACCENT};
+}}
+"""
+
+
+# Values
+
+def _pad(values, n):
+    if len(values) >= n:
+        return values
+    if values.dtype == np.float64:
+        return np.concatenate([values, np.full(n - len(values), np.nan)])
+    return np.concatenate([values.astype(str), np.full(n - len(values), "", dtype="<U1")])
+
+
+def _to_text(values):
+    return np.array(["" if np.isnan(v) else format(v, ".15g") for v in values], dtype=str)
+
+
+def _to_numeric(values):
+    out = np.full(len(values), np.nan)
+    for i, s in enumerate(values):
+        try:
+            out[i] = float(s.strip()) if s.strip() else np.nan
+        except ValueError:
+            pass
+    return out
+
+
+def _with_text(values, i, text):
+    width = max(values.dtype.itemsize // 4, len(text), 1)
+    out = values.astype(f"<U{width}")
+    out[i] = text
+    return out
+
+
+def _put(col, i, text):
+    values = _pad(col.values, i + 1)
+    if col.is_numeric:
+        stripped = text.strip()
+        try:
+            number = float(stripped) if stripped else np.nan
+        except ValueError:
+            values = _to_text(values)
+        else:
+            values[i] = number
+            col.values = values
+            return
+    col.values = _with_text(values, i, text)
+
+
+def _row_count(sheet):
+    return max((len(c.values) for c in sheet.columns), default=0)
+
+
+def _next_column_name(sheet):
+    used = {c.name for c in sheet.columns}
+    n = 0
+    while True:
+        n += 1
+        name, k = "", n
+        while k:
+            k, r = divmod(k - 1, 26)
+            name = chr(65 + r) + name
+        if name not in used:
+            return name
+
+
+def _new_column(sheet, role="Y"):
+    return Column(_next_column_name(sheet), np.full(_row_count(sheet), np.nan), role=role)
+
+
+# Undo: one snapshot of the whole book before and after each edit. It is simple and covers every kind
+# of edit; the cost grows with the data size.
+
+def snapshot_book(book):
+    return [(s, s.name, [(c, c.values.copy(), c.name, c.long_name, c.unit, c.role, c.comments, c.formula,
+                          c.decimals) for c in s.columns]) for s in book.sheets]
+
+
+def restore_book(book, snap):
+    book.sheets = [s for s, _, _ in snap]
+    for sheet, name, cols in snap:
+        sheet.name = name
+        sheet.columns = [c[0] for c in cols]
+        for c, values, cname, long_name, unit, role, comments, formula, decimals in cols:
+            c.values = values.copy()
+            c.name, c.long_name, c.unit, c.role, c.comments, c.formula = cname, long_name, unit, role, comments, formula
+            c.decimals = decimals
+
+
+def _same(a, b):
+    if len(a) != len(b):
+        return False
+    for (sa, na, ca), (sb, nb, cb) in zip(a, b):
+        if sa is not sb or na != nb or len(ca) != len(cb):
+            return False
+        for x, y in zip(ca, cb):
+            if x[0] is not y[0] or x[2:] != y[2:] or x[1].dtype != y[1].dtype or x[1].shape != y[1].shape:
+                return False
+            if x[1].dtype == np.float64:
+                if not np.array_equal(x[1], y[1], equal_nan=True):
+                    return False
+            elif not np.array_equal(x[1], y[1]):
+                return False
+    return True
+
+
+class _EditCommand(QUndoCommand):
+    def __init__(self, editor, text, before, after):
+        super().__init__(text)
+        self._window = editor.window
+        self._book = editor.book
+        self._before = before
+        self._after = after
+        self._first = True
+
+    def redo(self):
+        # The editor made the change already when it pushed this command.
+        if self._first:
+            self._first = False
+            return
+        self._apply(self._after)
+
+    def undo(self):
+        self._apply(self._before)
+
+    def _apply(self, snap):
+        restore_book(self._book, snap)
+        # The tab that made the edit may be closed, and a split can show the book twice.
+        refresh_book_editors(self._window, self._book)
+
+
+def refresh_book_editors(window, book, skip=None):
+    """Bring every SheetEditor that shows `book` (split views included) in line with the model.
+    `skip` is an editor that is already up to date."""
+    if not isValid(window):
+        return
+    for editor in window.findChildren(SheetEditor):
+        if editor.book is book and editor is not skip:
+            editor.after_restore()
+
+
+# Table
+
+class SheetModel(QAbstractTableModel):
+    """Four header rows (Long name, Unit, Comments, F(x)=) over the data rows of the current sheet."""
+
+    def __init__(self, editor):
+        super().__init__(editor)
+        self.editor = editor
+        self.shape = (0, 0)
+
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else HEADER_ROWS + _row_count(self.editor.sheet)
+
+    def columnCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.editor.sheet.columns)
+
+    def data(self, index, role=Qt.DisplayRole):
+        if not index.isValid():
+            return None
+        row, col = index.row(), index.column()
+        c = self.editor.sheet.columns[col]
+        if role in (Qt.DisplayRole, Qt.EditRole):
+            return self.editor.cell_text(row, col, edit=role == Qt.EditRole)
+        if role == Qt.BackgroundRole:
+            return QColor(ROLE_TINT[c.role]) if row < HEADER_ROWS else None
+        if role == Qt.ForegroundRole:
+            if row == 3 and c.id in self.editor.errors:
+                return QColor(theme.ERROR)
+            if row >= HEADER_ROWS and c.formula.strip():
+                return QColor(theme.TEXT2)
+            return None
+        if role == Qt.ToolTipRole:
+            return self.editor.errors.get(c.id) if row == 3 else None
+        if role == Qt.TextAlignmentRole:
+            right = row >= HEADER_ROWS and c.is_numeric
+            return int((Qt.AlignRight if right else Qt.AlignLeft) | Qt.AlignVCenter)
+        return None
+
+    def headerData(self, section, orientation, role=Qt.DisplayRole):
+        if orientation == Qt.Horizontal:
+            columns = self.editor.sheet.columns
+            if section >= len(columns):
+                return None
+            c = columns[section]
+            if role == Qt.DisplayRole:
+                return f"{c.name}({ROLE_CODE[c.role]})"
+            if role == Qt.UserRole:
+                return c.role
+            return None
+        if role == Qt.DisplayRole:
+            return META_LABELS[section] if section < HEADER_ROWS else str(section - HEADER_ROWS + 1)
+        return None
+
+    def flags(self, index):
+        flags = Qt.ItemIsEnabled | Qt.ItemIsSelectable
+        if not index.isValid():
+            return Qt.NoItemFlags
+        c = self.editor.sheet.columns[index.column()]
+        if index.row() < HEADER_ROWS or not c.formula.strip():
+            flags |= Qt.ItemIsEditable
+        return flags
+
+    def setData(self, index, value, role=Qt.EditRole):
+        if role != Qt.EditRole or not index.isValid():
+            return False
+        return self.editor.edit_cells([(index.row(), index.column(), str(value))], "Edit cell")
+
+    def refresh(self):
+        rows, cols = self.rowCount(), self.columnCount()
+        if rows and cols:
+            self.dataChanged.emit(self.index(0, 0), self.index(rows - 1, cols - 1))
+            self.headerDataChanged.emit(Qt.Horizontal, 0, cols - 1)
+
+
+class _ColumnHeader(QHeaderView):
+    """Column header that shows the role as a color: a light fill with a strong line below."""
+
+    def __init__(self, parent=None):
+        super().__init__(Qt.Horizontal, parent)
+        self.setSectionsClickable(True)
+        self.setHighlightSections(True)
+        self.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+
+    def paintSection(self, painter: QPainter, rect, logical):
+        if not rect.isValid():
+            return
+        model = self.model()
+        role = model.headerData(logical, Qt.Horizontal, Qt.UserRole)
+        if role is None:
+            return
+        painter.save()
+        painter.fillRect(rect, QColor(ROLE_TINT[role]))
+        painter.fillRect(rect.left(), rect.bottom() - 2, rect.width(), 3, QColor(ROLE_STRONG[role]))
+        painter.setPen(QColor(theme.LINE))
+        painter.drawLine(rect.right(), rect.top(), rect.right(), rect.bottom())
+        font = painter.font()
+        font.setBold(self.selectionModel() is not None and self.selectionModel().columnIntersectsSelection(
+            logical, QModelIndex()))
+        painter.setFont(font)
+        painter.setPen(QColor(theme.INK))
+        painter.drawText(rect.adjusted(8, 0, -8, -3), int(Qt.AlignLeft | Qt.AlignVCenter),
+                         model.headerData(logical, Qt.Horizontal, Qt.DisplayRole))
+        painter.restore()
+
+
+class _SheetView(QTableView):
+    def __init__(self, editor):
+        super().__init__()
+        self.editor = editor
+        self.setHorizontalHeader(_ColumnHeader(self))
+        self.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.setSelectionBehavior(QAbstractItemView.SelectItems)
+        self.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.horizontalHeader().setDefaultSectionSize(96)
+        self.horizontalHeader().setFixedHeight(28)
+        self.verticalHeader().setDefaultSectionSize(24)
+        self.verticalHeader().setSectionResizeMode(QHeaderView.Fixed)
+
+    def keyPressEvent(self, event):
+        ed = self.editor
+        if event.matches(QKeySequence.Copy):
+            ed.copy_selection()
+        elif event.matches(QKeySequence.Cut):
+            ed.cut_selection()
+        elif event.matches(QKeySequence.Paste):
+            ed.paste_text(QGuiApplication.clipboard().text())
+        elif event.key() == Qt.Key_Delete:
+            ed.clear_selection()
+        else:
+            super().keyPressEvent(event)
+
+
+# Properties
+
+class ColumnPanel(QWidget):
+    """Properties of the current sheet and column. Edits go through the editor, so they can be undone."""
+
+    def __init__(self, editor):
+        super().__init__()
+        self.editor = editor
+        self._busy = False
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(10)
+        self.title = QLabel()
+        self.title.setObjectName("PanelTitle")
+        layout.addWidget(self.title)
+        form = QFormLayout()
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setSpacing(8)
+        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        self.sheet_name = QLineEdit()
+        self.name = QLineEdit()
+        self.role = QComboBox()
+        self.role.addItems(ROLES)
+        self.long_name = QLineEdit()
+        self.unit = QLineEdit()
+        self.format = QComboBox()
+        self.format.addItems(["Numeric", "Text"])
+        self.decimals = QSpinBox()
+        self.decimals.setRange(-1, 15)
+        self.decimals.setSpecialValueText("Auto")
+        form.addRow("Sheet name", self.sheet_name)
+        form.addRow("Name", self.name)
+        form.addRow("Role", self.role)
+        form.addRow("Long name", self.long_name)
+        form.addRow("Unit", self.unit)
+        form.addRow("Format", self.format)
+        form.addRow("Decimals", self.decimals)
+        layout.addLayout(form)
+        self.error = QLabel()
+        self.error.setWordWrap(True)
+        self.error.setStyleSheet(f"color: {theme.ERROR};")
+        layout.addWidget(self.error)
+        layout.addStretch(1)
+
+        self.sheet_name.editingFinished.connect(
+            lambda: self._run(lambda _: editor.rename_sheet(editor.sheet_index, self.sheet_name.text()), False))
+        self.name.editingFinished.connect(lambda: self._set("name", self.name.text()))
+        self.long_name.editingFinished.connect(lambda: self._set("long_name", self.long_name.text()))
+        self.unit.editingFinished.connect(lambda: self._set("unit", self.unit.text()))
+        self.role.activated.connect(lambda _: self._set("role", self.role.currentText()))
+        self.format.activated.connect(lambda _: self._run(
+            lambda i: editor.set_column_type(i, self.format.currentText().lower())))
+        self.decimals.valueChanged.connect(lambda v: self._run(lambda i: editor.set_decimals(i, v)))
+
+    def _run(self, action, needs_column=True):
+        if self._busy:
+            return
+        index = self.editor.current_column()
+        if index >= 0 or not needs_column:
+            action(index)
+        self.update_from_editor()
+
+    def _set(self, attr, value):
+        if self._busy:
+            return
+        index = self.editor.current_column()
+        if index >= 0:
+            self.editor.set_column_attr(index, attr, value)
+        self.update_from_editor()
+
+    def update_from_editor(self):
+        ed = self.editor
+        index = ed.current_column()
+        columns = ed.sheet.columns
+        self._busy = True
+        try:
+            self.sheet_name.setText(ed.sheet.name)
+            has = 0 <= index < len(columns)
+            for w in (self.name, self.role, self.long_name, self.unit, self.format, self.decimals):
+                w.setEnabled(has)
+            self.title.setText(f"COLUMN {columns[index].name}" if has else "SHEET")
+            if has:
+                c = columns[index]
+                self.name.setText(c.name)
+                self.role.setCurrentText(c.role)
+                self.long_name.setText(c.long_name)
+                self.unit.setText(c.unit)
+                self.format.setCurrentText("Numeric" if c.is_numeric else "Text")
+                self.decimals.setEnabled(c.is_numeric)
+                self.decimals.setValue(-1 if c.decimals is None else c.decimals)
+                self.error.setText(ed.errors.get(c.id, ""))
+            else:
+                self.error.setText("")
+        finally:
+            self._busy = False
+
+
+# Editor
+
+class SheetEditor(QWidget):
+    editor_kind = "book"
+
+    def __init__(self, book, window):
+        super().__init__()
+        self.book = book
+        self.window = window
+        self.sheet_index = 0
+        self.errors = {}
+        self.last_stats = None
+        if not book.sheets:
+            book.sheets.append(Sheet("Sheet1", [Column("A", role="X"), Column("B")]))
+        self.setStyleSheet(_STYLE)
+
+        self.model = SheetModel(self)
+        self.view = _SheetView(self)
+        self.view.setModel(self.model)
+        self._shown = self.sheet
+        self.model.shape = (self.model.rowCount(), self.model.columnCount())
+        self.view.customContextMenuRequested.connect(self._show_context_menu)
+        self.view.selectionModel().selectionChanged.connect(lambda *_: self._on_selection())
+        self.view.selectionModel().currentChanged.connect(lambda *_: self._update_panel())
+
+        self.tabs = QTabBar()
+        self.tabs.setObjectName("SheetTabs")
+        self.tabs.setShape(QTabBar.RoundedSouth)
+        self.tabs.setExpanding(False)
+        self.tabs.setDrawBase(False)
+        self.tabs.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+        self.tabs.tabBarDoubleClicked.connect(self._begin_rename)
+        self.tabs.customContextMenuRequested.connect(self._show_tab_menu)
+        add = QToolButton()
+        add.setIcon(theme.icon("Add_Sheet"))
+        add.setAccessibleName("Add sheet")
+        add.setToolTip("Add sheet")
+        add.setFixedSize(24, 24)
+        add.clicked.connect(lambda: self.add_sheet())
+        bar = QWidget()
+        bar.setObjectName("SheetBar")
+        bar.setAttribute(Qt.WA_StyledBackground, True)
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(8, 2, 8, 0)
+        row.setSpacing(4)
+        row.addWidget(self.tabs)
+        row.addWidget(add)
+        row.addStretch(1)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self.view, 1)
+        layout.addWidget(bar)
+
+        self.panel = ColumnPanel(self)
+        self._sync_tabs()
+        self._recalc()
+        self.model.refresh()
+        self.panel.update_from_editor()
+
+    # State
+
+    @property
+    def sheet(self):
+        # An undo can remove the sheet this index points to before the tabs are synced.
+        return self.book.sheets[min(self.sheet_index, len(self.book.sheets) - 1)]
+
+    def current_column(self):
+        index = self.view.currentIndex()
+        return index.column() if index.isValid() and index.column() < len(self.sheet.columns) else -1
+
+    def row_count(self):
+        return _row_count(self.sheet)
+
+    def cell_text(self, row, col, edit=False):
+        c = self.sheet.columns[col]
+        if row < HEADER_ROWS:
+            return (c.long_name, c.unit, c.comments, c.formula)[row]
+        i = row - HEADER_ROWS
+        if i >= len(c.values):
+            return ""
+        v = c.values[i]
+        if not c.is_numeric:
+            return str(v)
+        if np.isnan(v):
+            return ""
+        if edit:
+            return format(v, ".15g")
+        digits = c.decimals
+        return format(v, f".{digits}f") if digits is not None else format(v, ".10g")
+
+    def _recalc(self):
+        self.errors = recalculate(self.sheet)
+
+    # Selection
+
+    def _ranges(self):
+        return [(r.top(), r.left(), r.bottom(), r.right()) for r in self.view.selectionModel().selection()]
+
+    def selected_columns(self):
+        """Return (book, sheet, columns): the columns of the selected cells, or all columns if none is selected."""
+        columns = self.sheet.columns
+        picked = [columns[i] for i in self._selected_only()]
+        return self.book, self.sheet, picked or list(columns)
+
+    def _selected_only(self):
+        n = len(self.sheet.columns)
+        return sorted({c for _, left, _, right in self._ranges() for c in range(left, right + 1) if c < n})
+
+    def _selected_rows(self):
+        return sorted({r - HEADER_ROWS for top, _, bottom, _ in self._ranges()
+                       for r in range(max(top, HEADER_ROWS), bottom + 1)})
+
+    def selection_stats(self):
+        """Count, mean and standard deviation (n-1) of the numeric data cells that are selected."""
+        n_rows = self.row_count()
+        picked = []
+        columns = self.sheet.columns
+        for col in range(len(columns)):
+            mask = np.zeros(n_rows, dtype=bool)
+            for top, left, bottom, right in self._ranges():
+                if left <= col <= right and bottom >= HEADER_ROWS:
+                    mask[max(top, HEADER_ROWS) - HEADER_ROWS:bottom - HEADER_ROWS + 1] = True
+            values = columns[col].values
+            if columns[col].is_numeric and mask[:len(values)].any():
+                x = values[mask[:len(values)]]
+                picked.append(x[np.isfinite(x)])
+        x = np.concatenate(picked) if picked else np.empty(0)
+        n = int(x.size)
+        return {"n": n, "mean": float(x.mean()) if n else float("nan"),
+                "sd": float(x.std(ddof=1)) if n > 1 else float("nan")}
+
+    def stats_text(self):
+        s = self.selection_stats()
+        if not s["n"]:
+            return "Count: 0"
+        sd = "" if np.isnan(s["sd"]) else f"   SD: {s['sd']:.6g}"
+        return f"Count: {s['n']}   Mean: {s['mean']:.6g}{sd}"
+
+    def _on_selection(self):
+        self._update_panel()
+        if self._ranges():
+            self.last_stats = self.selection_stats()
+            self.window.status_message(self.stats_text(), 0)
+
+    def _update_stats(self):
+        self._on_selection()
+
+    def _update_panel(self):
+        self.panel.update_from_editor()
+
+    # Editing
+
+    def _commit(self, text, fn):
+        before = snapshot_book(self.book)
+        try:
+            fn()
+            self._recalc()
+        except Exception:
+            restore_book(self.book, before)
+            self._recalc()
+            raise
+        after = snapshot_book(self.book)
+        changed = not _same(before, after)
+        if changed:
+            self.window.undo_stack.push(_EditCommand(self, text, before, after))
+            self.window.mark_modified()
+        self._after_change()
+        if changed:
+            refresh_book_editors(self.window, self.book, skip=self)
+        return changed
+
+    def after_restore(self):
+        self._recalc()
+        self._after_change()
+
+    def _after_change(self):
+        self._sync_tabs()
+        if self.sheet is not self._shown:
+            self._reset_model(keep=False)
+        elif (self.model.rowCount(), self.model.columnCount()) != self.model.shape:
+            self._reset_model(keep=True)
+        else:
+            self.model.refresh()
+        self._update_panel()
+        self._update_stats()
+
+    def _reset_model(self, keep):
+        sm = self.view.selectionModel()
+        ranges = self._ranges() if keep else []
+        current = (sm.currentIndex().row(), sm.currentIndex().column()) if keep else (-1, -1)
+        sm.blockSignals(True)
+        self.model.beginResetModel()
+        self._shown = self.sheet
+        self.model.endResetModel()
+        self.model.shape = (self.model.rowCount(), self.model.columnCount())
+        rows, cols = self.model.shape
+        for top, left, bottom, right in ranges:
+            if top < rows and left < cols:
+                sm.select(QItemSelection(self.model.index(top, left),
+                                         self.model.index(min(bottom, rows - 1), min(right, cols - 1))),
+                          QItemSelectionModel.Select)
+        if 0 <= current[0] < rows and 0 <= current[1] < cols:
+            sm.setCurrentIndex(self.model.index(*current), QItemSelectionModel.NoUpdate)
+        sm.blockSignals(False)
+
+    def edit_cells(self, changes, text="Edit cells"):
+        """Apply (row, column, text) changes. Rows below HEADER_ROWS are header rows."""
+        def run():
+            for row, col, value in changes:
+                self._set_cell(row, col, value)
+        return self._commit(text, run)
+
+    def _set_cell(self, row, col, text):
+        while col >= len(self.sheet.columns):
+            self.sheet.columns.append(_new_column(self.sheet))
+        c = self.sheet.columns[col]
+        if row == 0:
+            c.long_name = text
+        elif row == 1:
+            c.unit = text
+        elif row == 2:
+            c.comments = text
+        elif row == 3:
+            c.formula = text.strip().removeprefix("=").strip()
+        elif not c.formula.strip():
+            _put(c, row - HEADER_ROWS, text)
+
+    def clear_selection(self):
+        changes = [(r, c, "") for top, left, bottom, right in self._ranges()
+                   for r in range(top, bottom + 1) for c in range(left, right + 1)
+                   if r < HEADER_ROWS or r - HEADER_ROWS < len(self.sheet.columns[c].values)]
+        return self.edit_cells(changes, "Clear cells") if changes else False
+
+    def copy_selection(self):
+        ranges = self._ranges()
+        if not ranges:
+            return ""
+        top, left = min(r[0] for r in ranges), min(r[1] for r in ranges)
+        bottom, right = max(r[2] for r in ranges), max(r[3] for r in ranges)
+        n = len(self.sheet.columns)
+        text = "\n".join("\t".join(self.cell_text(r, c, edit=True) for c in range(left, min(right, n - 1) + 1))
+                         for r in range(top, bottom + 1))
+        QGuiApplication.clipboard().setText(text)
+        return text
+
+    def cut_selection(self):
+        self.copy_selection()
+        self.clear_selection()
+
+    def paste_text(self, text):
+        """Paste tab-separated text at the top-left selected cell. Columns and rows grow as needed."""
+        lines = text.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")
+        if not lines:
+            return False
+        ranges = self._ranges()
+        if ranges:
+            top, left = min(r[0] for r in ranges), min(r[1] for r in ranges)
+        else:
+            index = self.view.currentIndex()
+            top, left = (index.row(), index.column()) if index.isValid() else (HEADER_ROWS, 0)
+        grid = [line.split("\t") for line in lines.split("\n")]
+
+        def run():
+            for dr, cells in enumerate(grid):
+                for dc, value in enumerate(cells):
+                    self._set_cell(top + dr, left + dc, value)
+            last = top + len(grid) - HEADER_ROWS
+            for c in self.sheet.columns:
+                c.values = _pad(c.values, last)
+
+        return self._commit("Paste", run)
+
+    # Structure
+
+    def add_column(self, role="Y"):
+        picked = self._selected_only()
+        at = picked[-1] + 1 if picked else len(self.sheet.columns)
+
+        def run():
+            self.sheet.columns.insert(at, _new_column(self.sheet, role))
+        return self._commit("Add column", run)
+
+    def delete_columns(self):
+        picked = self._selected_only()
+        if not picked:
+            return False
+
+        def run():
+            keep = [c for i, c in enumerate(self.sheet.columns) if i not in picked]
+            self.sheet.columns[:] = keep
+        return self._commit("Delete columns", run)
+
+    def insert_rows(self):
+        rows = self._selected_rows()
+        count = max(len(rows), 1)
+        n = self.row_count()
+        at = rows[0] if rows else n
+
+        def run():
+            for c in self.sheet.columns:
+                values = _pad(c.values, n)
+                fill = np.nan if c.is_numeric else ""
+                c.values = np.insert(values, [min(at, n)] * count, fill)
+        return self._commit("Insert rows", run)
+
+    def delete_rows(self):
+        rows = self._selected_rows()
+        if not rows:
+            return False
+
+        def run():
+            for c in self.sheet.columns:
+                c.values = np.delete(c.values, [i for i in rows if i < len(c.values)])
+        return self._commit("Delete rows", run)
+
+    def set_role(self, role):
+        if role not in ROLES:
+            raise ValueError(f"unknown column role: {role!r}")
+        picked = self._selected_only() or ([self.current_column()] if self.current_column() >= 0 else [])
+        if not picked:
+            return False
+
+        def run():
+            for i in picked:
+                self.sheet.columns[i].role = role
+        return self._commit(f"Set as {role}", run)
+
+    def set_column_attr(self, index, attr, value):
+        if attr not in ("name", "long_name", "unit", "role"):
+            raise ValueError(f"cannot set column attribute {attr!r}")
+        c = self.sheet.columns[index]
+        if attr == "name":
+            value = value.strip()
+            if not value or any(o is not c and o.name == value for o in self.sheet.columns):
+                self.window.status_message("Column names must be unique and not empty.")
+                return False
+        if attr == "role" and value not in ROLES:
+            raise ValueError(f"unknown column role: {value!r}")
+        return self._commit(f"Change column {attr.replace('_', ' ')}", lambda: setattr(c, attr, value))
+
+    def set_column_type(self, index, kind):
+        c = self.sheet.columns[index]
+        if (kind == "numeric") == c.is_numeric:
+            return False
+
+        def run():
+            c.values = _to_numeric(c.values) if kind == "numeric" else _to_text(c.values)
+        return self._commit("Change column format", run)
+
+    def set_decimals(self, index, digits):
+        c = self.sheet.columns[index]
+        value = digits if digits >= 0 else None
+        if c.decimals == value:
+            return False
+        return self._commit("Change decimals", lambda: setattr(c, "decimals", value))
+
+    def edit_formula(self):
+        """Start editing the F(x)= cell of the current column."""
+        col = self.current_column()
+        if col >= 0:
+            index = self.model.index(3, col)
+            self.view.setCurrentIndex(index)
+            self.view.edit(index)
+
+    def recalculate(self):
+        return self._commit("Recalculate", lambda: None)
+
+    # Sheets
+
+    def _sync_tabs(self):
+        names = [s.name for s in self.book.sheets]
+        self.sheet_index = max(0, min(self.sheet_index, len(names) - 1))
+        shown = [self.tabs.tabText(i) for i in range(self.tabs.count())]
+        self.tabs.blockSignals(True)
+        if shown != names:
+            while self.tabs.count():
+                self.tabs.removeTab(0)
+            for name in names:
+                self.tabs.addTab(name)
+        self.tabs.setCurrentIndex(self.sheet_index)
+        self.tabs.blockSignals(False)
+
+    def _on_tab_changed(self, index):
+        if index < 0 or index == self.sheet_index and self.sheet is self._shown:
+            return
+        self.sheet_index = index
+        self._recalc()
+        self._reset_model(keep=False)
+        self._update_panel()
+        self._update_stats()
+
+    def add_sheet(self):
+        used = {s.name for s in self.book.sheets}
+        n = len(used) + 1
+        while f"Sheet{n}" in used:
+            n += 1
+
+        def run():
+            self.book.sheets.append(Sheet(f"Sheet{n}", [Column("A", role="X"), Column("B")]))
+            self.sheet_index = len(self.book.sheets) - 1
+        return self._commit("Add sheet", run)
+
+    def rename_sheet(self, index, name):
+        name = name.strip()
+        if not name or any(i != index and s.name == name for i, s in enumerate(self.book.sheets)):
+            self.window.status_message("Sheet names must be unique and not empty.")
+            return False
+        sheet = self.book.sheets[index]
+        return self._commit("Rename sheet", lambda: setattr(sheet, "name", name))
+
+    def delete_sheet(self, index):
+        if len(self.book.sheets) <= 1:
+            return False
+
+        def run():
+            del self.book.sheets[index]
+            if index < self.sheet_index:
+                self.sheet_index -= 1
+        return self._commit("Delete sheet", run)
+
+    def _begin_rename(self, index):
+        if index < 0:
+            return
+        edit = QLineEdit(self.tabs)
+        edit.setGeometry(self.tabs.tabRect(index).adjusted(2, 2, -2, -2))
+        edit.setText(self.book.sheets[index].name)
+        edit.selectAll()
+        finished = []
+
+        def done():
+            if finished:
+                return
+            finished.append(1)
+            text = edit.text()
+            edit.deleteLater()
+            self.rename_sheet(index, text)
+
+        edit.editingFinished.connect(done)
+        edit.show()
+        edit.setFocus()
+
+    def _show_tab_menu(self, pos):
+        index = self.tabs.tabAt(pos)
+        menu = QMenu(self)
+        rename = menu.addAction("Rename")
+        rename.setEnabled(index >= 0)
+        rename.triggered.connect(lambda: self._begin_rename(index))
+        delete = menu.addAction("Delete sheet")
+        delete.setEnabled(index >= 0 and len(self.book.sheets) > 1)
+        delete.triggered.connect(lambda: self.delete_sheet(index))
+        menu.addAction("Add sheet").triggered.connect(lambda: self.add_sheet())
+        menu.popup(self.tabs.mapToGlobal(pos))
+
+    def _show_context_menu(self, pos):
+        menu = QMenu(self)
+        for text, run in (("Cut", self.cut_selection), ("Copy", self.copy_selection),
+                          ("Paste", lambda: self.paste_text(QGuiApplication.clipboard().text())),
+                          ("Delete", self.clear_selection), None,
+                          ("Insert rows", self.insert_rows), ("Delete rows", self.delete_rows), None,
+                          ("Add column", self.add_column), ("Delete columns", self.delete_columns)):
+            if run is None:
+                menu.addSeparator()
+            else:
+                menu.addAction(text).triggered.connect(lambda _=False, f=run: f())
+        roles = menu.addMenu("Set as")
+        for role in ROLES:
+            roles.addAction(role).triggered.connect(lambda _=False, r=role: self.set_role(r))
+        menu.popup(self.view.viewport().mapToGlobal(pos))
+
+    # Window
+
+    def properties_widget(self):
+        self._update_panel()
+        return self.panel
+
+
+# Commands
+
+def _active(window):
+    editor = window.current_editor()
+    return editor if isinstance(editor, SheetEditor) else None
+
+
+def install(window):
+    """Register the book editor and the Data commands on `window`."""
+    window.register_editor("book", lambda item, win: SheetEditor(item, win))
+
+    def on_editor(method, *args):
+        def run():
+            editor = _active(window)
+            if editor is not None:
+                getattr(editor, method)(*args)
+        return run
+
+    def enabled():
+        return _active(window) is not None
+
+    specs = [
+        ("data.add_sheet", "Add Sheet", "Add_Sheet", "Add a sheet to this book", "add_sheet", ()),
+        ("data.add_column", "Add Column", "Add_Column", "Add a column after the selected one", "add_column", ()),
+        ("data.delete_columns", "Delete Columns", "Delete", "Delete the selected columns", "delete_columns", ()),
+        ("data.insert_rows", "Insert Rows", "Insert_Rows", "Insert rows above the selected rows", "insert_rows", ()),
+        ("data.delete_rows", "Delete Rows", "Delete", "Delete the selected rows", "delete_rows", ()),
+        ("data.set_x", "Set as X", "Set_as_X", "Use the selected columns as X", "set_role", ("X",)),
+        ("data.set_y", "Set as Y", "Set_as_Y", "Use the selected columns as Y", "set_role", ("Y",)),
+        ("data.set_z", "Set as Z", "Set_as_Z", "Use the selected columns as Z", "set_role", ("Z",)),
+        ("data.set_yerr", "Set as Y Error", "Set_as_Y_Error", "Use the selected columns as Y error",
+         "set_role", ("YErr",)),
+        ("data.set_label", "Set as Label", "Set_as_Label", "Use the selected columns as labels",
+         "set_role", ("Label",)),
+        ("data.set_values", "Set Column Values", "Set_Column_Values", "Type a formula for the current column",
+         "edit_formula", ()),
+        ("data.recalculate", "Recalculate", "Recalculate", "Calculate every formula column again",
+         "recalculate", ()),
+    ]
+    for command_id, text, icon, tip, method, args in specs:
+        window.commands.register(Command(command_id, text, icon, "", tip, on_editor(method, *args), enabled))
+
+    menu = window.menu("Data")
+    for command_id in ("data.add_sheet", "data.add_column", "data.delete_columns", "data.insert_rows",
+                       "data.delete_rows"):
+        window.add_to_menu("Data", command_id)
+    menu.addSeparator()
+    for command_id in ("data.set_x", "data.set_y", "data.set_z", "data.set_yerr", "data.set_label"):
+        window.add_to_menu("Data", command_id)
+    menu.addSeparator()
+    for command_id in ("data.set_values", "data.recalculate"):
+        window.add_to_menu("Data", command_id)
+
+    for command_id in ("data.add_column", "data.set_x", "data.set_y", "data.set_z", "data.set_yerr",
+                       "data.set_values"):
+        window.add_to_toolbar(command_id, "book")

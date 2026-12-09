@@ -1,0 +1,732 @@
+"""The Properties panel of a graph tab. It edits one target at a time (Page, Plot frame, an axis, the legend,
+a series or an annotation) and holds the Copy graph format row.
+
+The panel talks to its editor (xyplane.ui.graph.GraphEditor) through: editor.graph, editor.scene, editor.target,
+editor.targets(), editor.select(target), editor.set_value(path, value, text), editor.edit(text, fn, key),
+editor.project and the signals selection_changed and changed."""
+
+import copy
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QIcon, QPixmap
+from PySide6.QtWidgets import (
+    QButtonGroup, QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QFormLayout, QFrame, QGridLayout, QHBoxLayout,
+    QLabel, QLineEdit, QMenu, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
+)
+
+from xyplane.plot import scale as axis_scale
+from xyplane.plot import settings as st
+from xyplane.plot.data import ColumnIndex, resolve
+from xyplane.ui import theme
+
+DASH_LABELS = {"solid": "Solid", "dash": "Dash", "dot": "Dot", "dashdot": "Dash-dot", "dashdotdot": "Dash-dot-dot",
+               "shortdash": "Short dash", "shortdot": "Short dot", "shortdashdot": "Short dash-dot"}
+MARKER_LABELS = {"square": "Square", "circle": "Circle", "triangle_up": "Up triangle", "triangle_down": "Down triangle",
+                 "diamond": "Diamond", "plus": "Plus", "cross": "Cross", "star": "Star", "hexagon": "Hexagon"}
+PLACE_LABELS = {"inside_top_left": "Inside top left", "inside_top_right": "Inside top right",
+                "inside_bottom_right": "Inside bottom right", "outside_left": "Outside left",
+                "outside_right": "Outside right"}
+SCALE_LABELS = {"linear": "Linear", "log10": "Log10"}
+
+
+def annotation_path(settings, ann_id, *tail):
+    """Settings path of the annotation with this id, or None. A missing id never falls back to another
+    annotation, so a stale edit cannot change the wrong one."""
+    anns = settings.get("annotations", [])
+    idx = next((n for n, a in enumerate(anns) if a.get("id") == ann_id), None)
+    return None if idx is None else ("annotations", idx) + tuple(tail)
+
+
+class _Clipboard:
+    """Copied graph format and copied series style. Two separate stores, shared by all graph tabs."""
+
+    def __init__(self):
+        self.graph_format = None
+        self.graph_source = ""
+        self.series_style = None
+        self.series_kind = None
+
+    def clear(self):
+        self.__init__()
+
+
+clipboard = _Clipboard()
+
+
+def copy_graph_format(editor, scope):
+    clipboard.graph_format = st.extract_format(editor.graph.settings, scope)
+    clipboard.graph_source = editor.graph.name
+
+
+def paste_graph_format(editor):
+    if clipboard.graph_format is None:
+        return False
+    fmt = copy.deepcopy(clipboard.graph_format)
+    editor.edit("Paste graph format", lambda s: st.apply_format(s, fmt))
+    return True
+
+
+def copy_series_style(editor, index):
+    s = editor.graph.settings["series"][index]
+    clipboard.series_style = copy.deepcopy(s.get("style") or {})
+    clipboard.series_kind = s.get("kind")
+
+
+def paste_series_style(editor, index):
+    if clipboard.series_style is None:
+        return False
+    style, kind = copy.deepcopy(clipboard.series_style), clipboard.series_kind
+
+    def fn(settings):
+        s = settings["series"][index]
+        s["style"] = style
+        if kind:
+            s["kind"] = kind
+    editor.edit("Paste series style", fn)
+    return True
+
+
+def _swatch(color, size=14):
+    pix = QPixmap(size, size)
+    pix.fill(QColor(color))
+    return QIcon(pix)
+
+
+class ColorButton(QToolButton):
+    """A swatch button. Its menu lists the series palette and a Custom entry."""
+
+    def __init__(self, on_change, parent=None):
+        super().__init__(parent)
+        self._color = "#000000"
+        self._on_change = on_change
+        self.setPopupMode(QToolButton.InstantPopup)
+        self.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.setStyleSheet("QToolButton { border: 1px solid %s; border-radius: 4px; padding: 2px 8px;"
+                           " text-align: left; background: #FFFFFF; } QToolButton::menu-indicator { image: none; }" % theme.LINE2)
+        menu = QMenu(self)
+        for color in st.PALETTE:
+            menu.addAction(_swatch(color), color).triggered.connect(lambda _=False, c=color: self._pick(c))
+        for color in ("#000000", "#FFFFFF"):
+            menu.addAction(_swatch(color), color).triggered.connect(lambda _=False, c=color: self._pick(c))
+        menu.addSeparator()
+        menu.addAction("Custom…").triggered.connect(self._custom)
+        self.setMenu(menu)
+
+    def color(self):
+        return self._color
+
+    def set_color(self, color):
+        self._color = color
+        self.setIcon(_swatch(color))
+        self.setText(color.upper())
+
+    def _pick(self, color):
+        self.set_color(color)
+        self._on_change(color)
+
+    def _custom(self):
+        chosen = QColorDialog.getColor(QColor(self._color), self, "Color")
+        if chosen.isValid():
+            self._pick(chosen.name().upper())
+
+
+class _Section(QWidget):
+    """One section: a form whose fields reload from the settings when the graph changes."""
+
+    def __init__(self, editor):
+        super().__init__()
+        self.editor = editor
+        self.loaders = []
+        self.form = QFormLayout(self)
+        self.form.setContentsMargins(12, 8, 12, 8)
+        self.form.setSpacing(6)
+        self.form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        self.form.setRowWrapPolicy(QFormLayout.DontWrapRows)
+        self.form.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+
+    def load(self):
+        for fn in self.loaders:
+            fn()
+
+    def _add(self, label, widget, loader):
+        widget.setMinimumWidth(40)
+        self.form.addRow(label, widget)
+        self.loaders.append(loader)
+        loader()
+
+    def num(self, label, get, put, lo, hi, step=1.0, dec=2, suffix=""):
+        w = QDoubleSpinBox() if dec else QSpinBox()
+        w.setRange(lo, hi) if dec else w.setRange(int(lo), int(hi))
+        w.setSingleStep(step if dec else int(step))
+        if dec:
+            w.setDecimals(dec)
+        if suffix:
+            w.setSuffix(suffix)
+        w.setKeyboardTracking(False)
+
+        def load():
+            w.blockSignals(True)
+            w.setValue(get() if dec else int(get()))
+            w.blockSignals(False)
+        w.valueChanged.connect(lambda v: put(float(v) if dec else int(v)))
+        self._add(label, w, load)
+        return w
+
+    def text(self, label, get, put, placeholder=""):
+        w = QLineEdit()
+        w.setPlaceholderText(placeholder)
+
+        def load():
+            if not w.hasFocus():
+                w.setText(get())
+        w.editingFinished.connect(lambda: put(w.text()))
+        self._add(label, w, load)
+        return w
+
+    def check(self, label, get, put):
+        w = QCheckBox()
+
+        def load():
+            w.blockSignals(True)
+            w.setChecked(bool(get()))
+            w.blockSignals(False)
+        w.toggled.connect(lambda v: put(bool(v)))
+        self._add(label, w, load)
+        return w
+
+    def combo(self, label, items, get, put):
+        w = QComboBox()
+        for value, text in items:
+            w.addItem(text, value)
+
+        def load():
+            w.blockSignals(True)
+            i = w.findData(get())
+            w.setCurrentIndex(max(i, 0))
+            w.blockSignals(False)
+        w.currentIndexChanged.connect(lambda i: put(w.itemData(i)))
+        self._add(label, w, load)
+        return w
+
+    def color(self, label, get, put):
+        w = ColorButton(put)
+        self._add(label, w, lambda: w.set_color(get()))
+        return w
+
+    def info(self, label, get):
+        w = QLabel()
+        w.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        w.setMinimumWidth(40)
+        self._add(label, w, lambda: w.setText(str(get())))
+        return w
+
+    def button(self, text, on_click):
+        w = QPushButton(text)
+        w.clicked.connect(lambda: on_click())
+        self.form.addRow(w)
+        return w
+
+    def note(self, text):
+        w = QLabel(text)
+        w.setObjectName("EmptyHint")
+        w.setWordWrap(True)
+        self.form.addRow(w)
+        return w
+
+
+class PropertiesPanel(QWidget):
+    """The widget shown in the PROPERTIES panel for one graph tab."""
+
+    def __init__(self, editor):
+        super().__init__()
+        self.editor = editor
+        self._sections = []
+        self._built_for = None
+        self._last_section = {}
+        self._targets = []
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        top = QWidget()
+        top_layout = QVBoxLayout(top)
+        top_layout.setContentsMargins(12, 8, 12, 8)
+        top_layout.setSpacing(6)
+        self.selection = QComboBox()
+        self.selection.setAccessibleName("Selection")
+        self.selection.currentIndexChanged.connect(self._on_selection_picked)
+        top_layout.addWidget(self.selection)
+        self._buttons_host = QWidget()
+        self._buttons = QGridLayout(self._buttons_host)
+        self._buttons.setContentsMargins(0, 0, 0, 0)
+        self._buttons.setSpacing(4)
+        top_layout.addWidget(self._buttons_host)
+        outer.addWidget(top)
+        line = QFrame()
+        line.setFrameShape(QFrame.HLine)
+        line.setStyleSheet(f"color: {theme.LINE};")
+        outer.addWidget(line)
+
+        self._stack = QStackedWidget()
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setWidget(self._stack)
+        outer.addWidget(scroll, 1)
+
+        bottom = QWidget()
+        bottom.setObjectName("FormatRow")
+        row = QHBoxLayout(bottom)
+        row.setContentsMargins(12, 6, 12, 6)
+        row.setSpacing(0)
+        row.addWidget(QLabel("Copy graph format"))
+        row.addSpacing(8)
+        self.copy_style = QPushButton("Style")
+        self.copy_all = QPushButton("All")
+        for b, scope in ((self.copy_style, "style"), (self.copy_all, "all")):
+            b.setStyleSheet(f"QPushButton {{ border: 1px solid {theme.LINE2}; padding: 3px 8px; background: #FFFFFF; }}"
+                            f"QPushButton:hover {{ border-color: {theme.ACCENT}; }}")
+            b.clicked.connect(lambda _=False, sc=scope: self.copy_format(sc))
+            row.addWidget(b)
+        row.addStretch(1)
+        self.paste = QPushButton("Paste")
+        self.paste.setStyleSheet(self.copy_style.styleSheet())
+        self.paste.clicked.connect(self.paste_format)
+        row.addWidget(self.paste)
+        bottom.setStyleSheet(f"QWidget#FormatRow {{ border-top: 1px solid {theme.LINE}; background: {theme.PANEL}; }}")
+        outer.addWidget(bottom)
+
+        editor.selection_changed.connect(self.refresh)
+        editor.changed.connect(self.refresh)
+        self.refresh()
+
+    # Copy graph format
+
+    def copy_format(self, scope):
+        copy_graph_format(self.editor, scope)
+        self.editor.main_window.status_message(f"Copied graph format ({scope})")
+        self.update_paste()
+
+    def paste_format(self):
+        if paste_graph_format(self.editor):
+            self.editor.main_window.status_message("Pasted graph format")
+
+    def update_paste(self):
+        has = clipboard.graph_format is not None
+        self.paste.setEnabled(has)
+        if has:
+            scope = "Style only" if clipboard.graph_format["scope"] == "style" else "All but data"
+            self.paste.setToolTip(f"{scope} from {clipboard.graph_source}")
+        else:
+            self.paste.setToolTip("Copy a graph format first")
+
+    # Selection and sections
+
+    def _on_selection_picked(self, index):
+        if index >= 0:
+            self.editor.select(self._targets[index][1])
+
+    def refresh(self, *_):
+        ed = self.editor
+        targets = ed.targets()
+        if targets != self._targets:
+            self._targets = targets
+            self.selection.blockSignals(True)
+            self.selection.clear()
+            for label, _ in targets:
+                self.selection.addItem(label)
+            self.selection.blockSignals(False)
+        i = next((n for n, (_, t) in enumerate(self._targets) if t == ed.target), -1)
+        if i >= 0 and i != self.selection.currentIndex():
+            self.selection.blockSignals(True)
+            self.selection.setCurrentIndex(i)
+            self.selection.blockSignals(False)
+        key = self._structure_key()
+        if key != self._built_for:
+            self._rebuild(key)
+        else:
+            for sec in self._sections:
+                sec[1].load()
+        self.update_paste()
+
+    def _structure_key(self):
+        t = self.editor.target
+        kind = None
+        if t[0] == "series":
+            kind = st.canon_kind(self.editor.graph.settings["series"][t[1]].get("kind"))
+        return (t, kind)
+
+    def _rebuild(self, key):
+        target, kind = key
+        self._built_for = key
+        while self._stack.count():
+            w = self._stack.widget(0)
+            self._stack.removeWidget(w)
+            w.deleteLater()
+        while self._buttons.count():
+            item = self._buttons.takeAt(0)
+            item.widget().deleteLater()
+        self._sections = []
+        group = QButtonGroup(self)
+        group.setExclusive(True)
+        self._group = group
+        for n, (name, build) in enumerate(self._section_builders(target, kind)):
+            sec = _Section(self.editor)
+            build(sec)
+            self._stack.addWidget(sec)
+            self._sections.append((name, sec))
+            b = QPushButton(name)
+            b.setCheckable(True)
+            b.setStyleSheet(
+                f"QPushButton {{ border: 1px solid {theme.LINE2}; border-radius: 4px; padding: 3px 10px; background: #FFFFFF; }}"
+                f"QPushButton:checked {{ background: {theme.ACCENT_BG}; border-color: {theme.ACCENT}; }}")
+            group.addButton(b, n)
+            self._buttons.addWidget(b, n // 3, n % 3)
+        group.idClicked.connect(self._show_section)
+        names = [n for n, _ in self._sections]
+        want = self._last_section.get(target[0] if target[0] != "axis" else "axis")
+        self._show_section(names.index(want) if want in names else 0)
+
+    def _show_section(self, index):
+        if not self._sections:
+            return
+        self._stack.setCurrentIndex(index)
+        button = self._group.button(index)
+        if button:
+            button.setChecked(True)
+        kind = self.editor.target[0]
+        self._last_section[kind] = self._sections[index][0]
+        self._sections[index][1].load()
+
+    def section_names(self):
+        return [n for n, _ in self._sections]
+
+    def show_section(self, name):
+        self._show_section(self.section_names().index(name))
+
+    def section(self, name):
+        return dict(self._sections)[name]
+
+    def _section_builders(self, target, kind):
+        k = target[0]
+        if k == "page":
+            return [("Page", self._page)]
+        if k == "frame":
+            return [("Frame", self._frame), ("Position", self._position)]
+        if k == "axis":
+            ax = target[1]
+            return [("Scale", lambda s: self._axis_scale(s, ax)), ("Title", lambda s: self._axis_title(s, ax)),
+                    ("Ticks", lambda s: self._axis_ticks(s, ax)), ("Labels", lambda s: self._axis_labels(s, ax))]
+        if k == "legend":
+            return [("Legend", self._legend), ("Items", self._legend_items)]
+        if k == "series":
+            i = target[1]
+            out = [("Plot type", lambda s: self._series_type(s, i)), ("Data", lambda s: self._series_data(s, i))]
+            if kind in ("line", "line+symbol", "area"):
+                out.append(("Line", lambda s: self._series_line(s, i)))
+            if kind in ("scatter", "line+symbol"):
+                out.append(("Symbol", lambda s: self._series_symbol(s, i)))
+            if kind in ("column", "bar", "area"):
+                out.append(("Fill", lambda s: self._series_fill(s, i)))
+            if kind in ("column", "bar"):
+                out.append(("Border", lambda s: self._series_border(s, i)))
+            return out
+        if k == "annot":
+            ann = next((a for a in self.editor.graph.settings.get("annotations", []) if a.get("id") == target[1]), None)
+            return self._annotation_sections(ann["type"] if ann else "text", target[1])
+        return []
+
+    # Field helpers
+
+    def _get(self, path, default):
+        if path is None:
+            return default
+        v = st.get_path(self.editor.graph.settings, path, None)
+        return default if v is None else v
+
+    def _put(self, path, text, key=None):
+        return lambda v: self.editor.set_value(path, v, text, key)
+
+    def _num(self, s, label, path, default, lo, hi, step=1.0, dec=2, suffix="", text=None):
+        return s.num(label, lambda: self._get(path, default), self._put(path, text or f"Change {label.lower()}"),
+                     lo, hi, step, dec, suffix)
+
+    def _chk(self, s, label, path, default, text=None):
+        return s.check(label, lambda: self._get(path, default), self._put(path, text or f"Change {label.lower()}"))
+
+    def _clr(self, s, label, path, default, text=None):
+        return s.color(label, lambda: self._get(path, default), self._put(path, text or f"Change {label.lower()}"))
+
+    def _cmb(self, s, label, items, path, default, text=None):
+        return s.combo(label, items, lambda: self._get(path, default), self._put(path, text or f"Change {label.lower()}"))
+
+    # Page, frame
+
+    def _page(self, s):
+        d = st.DEFAULTS["page"]
+        self._num(s, "Width", ("page", "width_mm"), d["width_mm"], 20, 2000, 1, 2, " mm")
+        self._num(s, "Height", ("page", "height_mm"), d["height_mm"], 20, 2000, 1, 2, " mm")
+        self._clr(s, "Background", ("page", "background"), d["background"])
+
+    def _frame(self, s):
+        d = st.DEFAULTS["frame"]
+        self._num(s, "Line width", ("frame", "line_width"), d["line_width"], 0, 10, 0.25, 2, " pt")
+        self._clr(s, "Line color", ("frame", "color"), d["color"])
+        for ax, label in (("x", "Bottom"), ("top", "Top"), ("y", "Left"), ("right", "Right")):
+            self._chk(s, f"{label} side", ("layers", 0, f"{ax}_line"), True, f"Show {label.lower()} side")
+
+    def _position(self, s):
+        d = st.DEFAULTS["frame"]
+        for label, key in (("Left", "left_mm"), ("Top", "top_mm"), ("Width", "width_mm"), ("Height", "height_mm")):
+            self._num(s, label, ("frame", key), d[key], 1 if key.startswith(("w", "h")) else -500, 2000, 1, 2, " mm")
+
+        def reset():
+            def fn(settings):
+                for key in ("left_mm", "top_mm", "width_mm", "height_mm"):
+                    settings.get("frame", {}).pop(key, None)
+            self.editor.edit("Reset frame position", fn)
+        s.button("Reset position", reset)
+
+    # Axes
+
+    def _axis_scale(self, s, ax):
+        ed = self.editor
+        if ax in ("top", "right"):
+            s.note(f"This axis follows the {'X' if ax == 'top' else 'Y'} axis.")
+            return
+        scene_axis = lambda: ed.scene.axes[ax]
+
+        def put_range(lo=None, hi=None):
+            a = scene_axis()
+            new = [a.lo if lo is None else lo, a.hi if hi is None else hi]
+            if axis_scale.valid_range(new, a.scale):
+                ed.set_value(("layers", 0, f"{ax}_range"), new, "Change axis range", key=("range", ax))
+
+        s.num("From", lambda: scene_axis().lo, lambda v: put_range(lo=v), -1e300, 1e300, 1, 6)
+        s.num("To", lambda: scene_axis().hi, lambda v: put_range(hi=v), -1e300, 1e300, 1, 6)
+        step_path = ("layers", 0, f"{ax}_step")
+        s.num("Step", lambda: self._get(step_path, 0.0) or scene_axis().ticks.step,
+              lambda v: ed.set_value(step_path, v if v > 0 else st.DELETE, "Change tick step"), 0, 1e300, 1, 6)
+        self._cmb(s, "Type", list(SCALE_LABELS.items()), ("layers", 0, f"{ax}_scale"), "linear", "Change axis scale")
+        s.button("Rescale", lambda: ed.edit(
+            "Rescale axis", lambda d: [st.set_path(d, ("layers", 0, f"{ax}_{k}"), st.DELETE) for k in ("range", "step")]))
+
+    def _axis_title(self, s, ax):
+        ed = self.editor
+        path = ("layers", 0, f"{ax}_title")
+        s.text("Text", lambda: self._get(path, ed.scene.axes[ax].title if ed.scene else ""),
+               lambda v: ed.set_value(path, v, "Change axis title"), "Automatic")
+        self._num(s, "Size", ("text", "title_pt"), st.DEFAULTS["text"]["title_pt"], 4, 100, 1, 1, " pt", "Change title size")
+        s.button("Automatic title", lambda: ed.set_value(path, st.DELETE, "Reset axis title"))
+
+    def _axis_ticks(self, s, ax):
+        self._chk(s, "Axis line", ("layers", 0, f"{ax}_line"), True, "Show axis line")
+        self._chk(s, "Ticks", ("layers", 0, f"{ax}_ticks"), True, "Show ticks")
+        self._num(s, "Minor ticks", ("layers", 0, f"{ax}_minor"), 1, 0, 9, 1, 0, text="Change minor ticks")
+        d = st.DEFAULTS["ticks"]
+        self._num(s, "Major length", ("ticks", "major_pt"), d["major_pt"], 0, 40, 1, 1, " pt")
+        self._num(s, "Minor length", ("ticks", "minor_pt"), d["minor_pt"], 0, 40, 1, 1, " pt")
+        self._num(s, "Width", ("ticks", "width_pt"), d["width_pt"], 0, 10, 0.25, 2, " pt", "Change tick width")
+
+    def _axis_labels(self, s, ax):
+        self._chk(s, "Show", ("layers", 0, f"{ax}_labels"), ax in ("x", "y"), "Show tick labels")
+        self._num(s, "Size", ("text", "tick_pt"), st.DEFAULTS["text"]["tick_pt"], 4, 100, 1, 1, " pt", "Change label size")
+        self._num(s, "Gap", ("ticks", "label_gap_pt"), st.DEFAULTS["ticks"]["label_gap_pt"], 0, 60, 1, 1, " pt")
+
+    # Legend
+
+    def _legend(self, s):
+        d = st.DEFAULTS["legend"]
+        self._chk(s, "Show", ("legend", "show"), d["show"], "Show legend")
+        self._cmb(s, "Place", list(PLACE_LABELS.items()), ("legend", "place"), d["place"], "Move legend")
+        self._num(s, "Font size", ("legend", "font_pt"), d["font_pt"], 4, 100, 1, 1, " pt")
+        self._num(s, "Frame width", ("legend", "line_width"), d["line_width"], 0, 10, 0.25, 2, " pt")
+
+    def _legend_items(self, s):
+        ed = self.editor
+        series = ed.graph.settings.get("series", [])
+        if not series:
+            s.note("No series.")
+        for i in range(len(series)):
+            s.text(f"Series {i + 1}", lambda i=i: self._get(("series", i, "name"), self._auto_name(i)),
+                   lambda v, i=i: ed.set_value(("series", i, "name"), v.strip() or st.DELETE, "Change legend text"),
+                   self._auto_name(i))
+
+    def _auto_name(self, i):
+        sc = self.editor.scene.series_by_index(i) if self.editor.scene else None
+        return sc.data.ycol.comments or sc.data.ycol.name if sc else ""
+
+    # Series
+
+    def _series_path(self, i, *tail):
+        return ("series", i) + tail
+
+    def _series_style_default(self, i, key):
+        s = self.editor.graph.settings["series"][i]
+        return st.series_style(s, i)[key]
+
+    def _style_num(self, s, label, i, key, lo, hi, step, dec, suffix=""):
+        path = self._series_path(i, "style", key)
+        s.num(label, lambda: self._get(path, self._series_style_default(i, key)), self._put(path, f"Change {label.lower()}"),
+              lo, hi, step, dec, suffix)
+
+    def _style_color(self, s, label, i, key):
+        path = self._series_path(i, "style", key)
+        s.color(label, lambda: self._get(path, self._series_style_default(i, key)), self._put(path, f"Change {label.lower()}"))
+
+    def _series_type(self, s, i):
+        items = [(k, st.KIND_LABELS[k]) for k in st.KINDS]
+        self._cmb(s, "Plot type", items, self._series_path(i, "kind"), "line+symbol", "Change plot type")
+
+    def _series_data(self, s, i):
+        ed = self.editor
+        ser = lambda: ed.graph.settings["series"][i]
+        found = lambda: resolve(ser(), ed.project)
+
+        def column_name(saved, col, fallback=""):
+            """The current name of the column the series points at, not the name saved when it was plotted."""
+            if col is not None:
+                return col.name
+            return f"{saved} (not found)" if saved else fallback
+
+        def book_text():
+            book, sheet, _, _, _ = found()
+            if book is None:
+                return f"{ser().get('book', '')} / {ser().get('sheet', '')} (not found)"
+            return f"{book.name} / {sheet.name}"
+
+        s.info("Book", book_text)
+        s.info("X", lambda: column_name(ser().get("x"), found()[2], "Row number"))
+        s.info("Y", lambda: column_name(ser().get("y"), found()[3]))
+        s.text("Name", lambda: self._get(self._series_path(i, "name"), self._auto_name(i)),
+               lambda v: ed.set_value(self._series_path(i, "name"), v.strip() or st.DELETE, "Change series name"),
+               self._auto_name(i))
+
+        combo = QComboBox()
+
+        def load_errors():
+            _, sheet, _, _, ecol = found()
+            cols = [c for c in (sheet.columns if sheet else []) if c.role == "YErr"]
+            if ecol is not None and all(c.id != ecol.id for c in cols):
+                cols.append(ecol)
+            combo.blockSignals(True)
+            combo.clear()
+            combo.addItem("None", None)
+            for c in cols:
+                combo.addItem(c.name, c.id)
+            combo.setCurrentIndex(0 if ecol is None else combo.findData(ecol.id))
+            combo.blockSignals(False)
+        combo.currentIndexChanged.connect(lambda n: self._set_error_column(i, combo.itemData(n)))
+        s._add("Y error", combo, load_errors)
+
+    def _set_error_column(self, i, col_id):
+        col = ColumnIndex(self.editor.project).by_id.get(col_id) if col_id else None
+
+        def fn(settings):
+            ser = settings["series"][i]
+            if col is None:
+                ser.pop("y_err", None)
+                ser.pop("y_err_id", None)
+            else:
+                ser["y_err"], ser["y_err_id"] = col.name, col.id
+        self.editor.edit("Change error bars", fn)
+
+    def _series_line(self, s, i):
+        self._style_color(s, "Color", i, "color")
+        self._style_num(s, "Width", i, "linewidth", 0.05, 20, 0.25, 2, " pt")
+        path = self._series_path(i, "style", "dash")
+        s.combo("Style", list(DASH_LABELS.items()), lambda: self._get(path, "solid"), self._put(path, "Change line style"))
+
+    def _series_symbol(self, s, i):
+        path = self._series_path(i, "style", "marker")
+        s.combo("Shape", list(MARKER_LABELS.items()), lambda: self._get(path, self._series_style_default(i, "marker")),
+                self._put(path, "Change symbol"))
+        self._style_num(s, "Size", i, "markersize", 1, 60, 1, 1, " pt")
+        self._style_color(s, "Color", i, "marker_color")
+
+    def _series_fill(self, s, i):
+        self._style_color(s, "Color", i, "color")
+        self._style_num(s, "Opacity", i, "opacity", 0, 1, 0.1, 2)
+
+    def _series_border(self, s, i):
+        self._style_num(s, "Border width", i, "linewidth", 0, 10, 0.25, 2, " pt")
+
+    # Annotations
+
+    def _annotation_sections(self, kind, ann_id):
+        def path(*tail):
+            return annotation_path(self.editor.graph.settings, ann_id, *tail)
+
+        d = st.ANNOTATION_DEFAULTS[kind]
+
+        def f_num(s, label, key, lo, hi, step=1.0, dec=2, suffix=""):
+            s.num(label, lambda: self._get(path(key), d[key]), lambda v: self.editor.set_value(path(key), v, f"Change {label.lower()}"),
+                  lo, hi, step, dec, suffix)
+
+        def f_chk(s, label, key):
+            s.check(label, lambda: self._get(path(key), d[key]), lambda v: self.editor.set_value(path(key), v, f"Change {label.lower()}"))
+
+        def f_clr(s, label, key):
+            s.color(label, lambda: self._get(path(key), d[key]), lambda v: self.editor.set_value(path(key), v, f"Change {label.lower()}"))
+
+        def f_dash(s):
+            s.combo("Style", list(DASH_LABELS.items()), lambda: self._get(path("dash"), "solid"),
+                    lambda v: self.editor.set_value(path("dash"), v, "Change line style"))
+
+        if kind == "text":
+            def text(s):
+                s.text("Text", lambda: self._get(path("text"), ""), lambda v: self.editor.set_value(path("text"), v, "Change text"))
+                f_num(s, "Size", "font_pt", 4, 200, 1, 1, " pt")
+                f_chk(s, "Bold", "bold")
+                f_chk(s, "Italic", "italic")
+                f_clr(s, "Color", "color")
+
+            def box(s):
+                f_num(s, "Border width", "box_width", 0, 10, 0.25, 2, " pt")
+                f_clr(s, "Border color", "box_color")
+                f_chk(s, "Fill", "fill")
+                f_clr(s, "Fill color", "fill_color")
+                f_num(s, "Padding", "padding", 0, 50, 1, 1, " pt")
+
+            def position(s):
+                f_num(s, "Left", "x_mm", -2000, 2000, 1, 2, " mm")
+                f_num(s, "Top", "y_mm", -2000, 2000, 1, 2, " mm")
+                f_num(s, "Rotation", "rotation", -360, 360, 5, 1, "°")
+            return [("Text", text), ("Box", box), ("Position", position)]
+        if kind in ("line", "arrow"):
+            def line(s):
+                f_clr(s, "Color", "color")
+                f_num(s, "Width", "width", 0.05, 20, 0.25, 2, " pt")
+                f_dash(s)
+
+            def ends(s):
+                f_chk(s, "Arrow at start", "head_start")
+                f_chk(s, "Arrow at end", "head_end")
+                f_num(s, "Size", "head_size", 2, 100, 1, 1, " pt")
+
+            def position(s):
+                for label, key in (("Start X", "x1"), ("Start Y", "y1"), ("End X", "x2"), ("End Y", "y2")):
+                    f_num(s, label, key, -1e300, 1e300, 1, 6)
+                s.note("Positions are in data units.")
+            return [("Line", line), ("Ends", ends), ("Position", position)]
+
+        def line(s):
+            f_clr(s, "Color", "color")
+            f_num(s, "Width", "width", 0, 20, 0.25, 2, " pt")
+            f_dash(s)
+
+        def fill(s):
+            f_chk(s, "Fill", "fill")
+            f_clr(s, "Color", "fill_color")
+            f_num(s, "Opacity", "fill_opacity", 0, 1, 0.1, 2)
+
+        def position(s):
+            for label, key in (("Left", "x_mm"), ("Top", "y_mm"), ("Width", "w_mm"), ("Height", "h_mm")):
+                f_num(s, label, key, -2000, 2000, 1, 2, " mm")
+        return [("Line", line), ("Fill", fill), ("Position", position)]
+
+
+
+

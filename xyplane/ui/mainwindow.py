@@ -1,0 +1,1196 @@
+import logging
+import re
+from pathlib import Path
+
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QRect, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QDrag, QMouseEvent, QPainter, QPen, QUndoCommand, QUndoStack
+from PySide6.QtWidgets import (
+    QAbstractItemView, QApplication, QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMenu, QMenuBar, QMessageBox,
+    QPushButton, QSplitter, QStackedWidget, QTabBar, QTabWidget, QToolBar, QToolButton, QTreeWidget,
+    QTreeWidgetItem, QVBoxLayout, QWidget,
+)
+
+from shiboken6 import isValid
+
+from xyplane import __version__, xypfile
+from xyplane.model import Board, Book, Column, Folder, Graph, Note, Project, Sheet
+from xyplane.ui import theme
+from xyplane.ui.commands import Command, CommandButton, CommandPalette, CommandRegistry, TipButton
+
+log = logging.getLogger(__name__)
+
+EDITOR_KINDS = ("book", "graph", "board", "note")
+NODE_MIME = "application/x-xyplane-node"
+MENU_NAMES = ("File", "Data", "Plot", "Analyze", "Statistics", "DOE", "Reliability", "Help")
+FILE_FILTER = "XYplane project (*.xyp)"
+
+# kind -> (class, tree icon, label used in names and menus)
+_KINDS = {
+    "folder": (Folder, "Folder", "Folder"),
+    "book": (Book, "Book", "Book"),
+    "graph": (Graph, "Graph", "Graph"),
+    "board": (Board, "Board", "Board"),
+    "note": (Note, "Note", "Note"),
+}
+
+
+def kind_of(node):
+    for kind, (cls, _, _) in _KINDS.items():
+        if isinstance(node, cls):
+            return kind
+    raise TypeError(f"not a project item: {type(node).__name__}")
+
+
+def iter_nodes(folder):
+    for child in folder.children:
+        yield child
+        if isinstance(child, Folder):
+            yield from iter_nodes(child)
+
+
+def _make_node(kind, name):
+    if kind == "book":
+        return Book(name, [Sheet("Sheet1", [Column("A", role="X"), Column("B")])])
+    return _KINDS[kind][0](name)
+
+
+class _Panel(QWidget):
+    """A titled side panel: a 32 px header row over a body."""
+
+    def __init__(self, title, parent=None):
+        super().__init__(parent)
+        self.setObjectName("Panel")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        self.header = QWidget()
+        self.header.setObjectName("PanelHeader")
+        self.header.setFixedHeight(32)
+        self.header_layout = QHBoxLayout(self.header)
+        self.header_layout.setContentsMargins(12, 0, 8, 0)
+        self.header_layout.setSpacing(4)
+        self.title = QLabel(title.upper())
+        self.title.setObjectName("PanelTitle")
+        self.header_layout.addWidget(self.title, 1)
+        outer.addWidget(self.header)
+        self.body = QVBoxLayout()
+        self.body.setContentsMargins(0, 0, 0, 0)
+        self.body.setSpacing(0)
+        outer.addLayout(self.body, 1)
+
+
+class _ProjectTree(QTreeWidget):
+    """The project tree. Items can be dragged out; the mime data lists the ids of the dragged nodes."""
+
+    def __init__(self):
+        super().__init__()
+        self.setDragEnabled(True)
+        self.setDragDropMode(QAbstractItemView.DragOnly)
+
+    def mimeData(self, items):
+        data = QMimeData()
+        ids = [item.data(0, Qt.UserRole).id for item in items]
+        data.setData(NODE_MIME, "\n".join(ids).encode("utf-8"))
+        return data
+
+    def mimeTypes(self):
+        return [NODE_MIME]
+
+
+def dragged_node_ids(mime):
+    """The node ids in the mime data of a Project tree drag; empty for any other drag."""
+    if mime is None or not mime.hasFormat(NODE_MIME):
+        return []
+    return bytes(mime.data(NODE_MIME)).decode("utf-8").split("\n")
+
+
+TAB_MIME = "application/x-xyplane-tab"
+MAX_TAB_AREAS = 4
+EDGE_FRACTION = 0.25
+DETACH_PX = 24
+SPLIT_EDGES = {"left": "left", "right": "right", "up": "top", "down": "bottom"}
+
+
+def drop_edge(size, pos, bar_h=0, fraction=EDGE_FRACTION):
+    """Where a dragged tab lands in an area of QSize `size`: 'left', 'right', 'top', 'bottom' within `fraction`
+    of that side, otherwise 'center'. The tab bar strip (`bar_h` px) always means 'center'."""
+    w, h = size.width(), size.height() - bar_h
+    if pos.y() < bar_h or w <= 0 or h <= 0:
+        return "center"
+    fx, fy = pos.x() / w, (pos.y() - bar_h) / h
+    dist = {"left": fx, "right": 1 - fx, "top": fy, "bottom": 1 - fy}
+    edge = min(dist, key=dist.get)
+    return edge if dist[edge] < fraction else "center"
+
+
+def drop_zone(edge, size):
+    """The part of an area that shows where a dropped tab goes: the half on `edge`, or all for 'center'."""
+    w, h = size.width(), size.height()
+    return {"left": QRect(0, 0, w // 2, h), "right": QRect(w - w // 2, 0, w // 2, h),
+            "top": QRect(0, 0, w, h // 2), "bottom": QRect(0, h - h // 2, w, h // 2)}.get(edge, QRect(0, 0, w, h))
+
+
+class _TabBar(QTabBar):
+    context_requested = Signal(int, QPoint)
+    drag_requested = Signal(int)
+
+    def __init__(self):
+        super().__init__()
+        self._press = None
+
+    def mousePressEvent(self, event):
+        self._press = event.position().toPoint() if event.button() == Qt.LeftButton else None
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._press is not None and event.buttons() & Qt.LeftButton:
+            pos = event.position().toPoint()
+            index = self.tabAt(self._press)
+            if index >= 0 and not self.rect().adjusted(0, -DETACH_PX, 0, DETACH_PX).contains(pos):
+                self._press = None
+                # The movable-tab code must see the button go up, or it keeps the tab grabbed.
+                QApplication.sendEvent(self, QMouseEvent(
+                    QEvent.MouseButtonRelease, event.position(), event.globalPosition(), Qt.LeftButton, Qt.NoButton,
+                    event.modifiers()))
+                self.drag_requested.emit(index)
+                return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self._press = None
+        super().mouseReleaseEvent(event)
+
+    def contextMenuEvent(self, event):
+        index = self.tabAt(event.pos())
+        if index >= 0:
+            self.context_requested.emit(index, event.globalPos())
+            event.accept()
+        else:
+            super().contextMenuEvent(event)
+
+
+class _DropShield(QWidget):
+    """Covers a tab area while a tab is dragged. An editor inside the area could swallow the drag events;
+    the shield takes them first and shows where the tab will land."""
+
+    def __init__(self, area):
+        super().__init__(area)
+        self.area, self.zone = area, None
+        self.setAcceptDrops(True)
+        self.hide()
+
+    def _update_zone(self, event):
+        edge = self.area.edge_at(event.position().toPoint())
+        zone = edge if self.area.can_drop(event.mimeData().data(TAB_MIME).data().decode("utf-8"), edge) else None
+        if zone != self.zone:
+            self.zone = zone
+            self.update()
+        return zone
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasFormat(TAB_MIME):
+            event.acceptProposedAction()
+            self._update_zone(event)
+
+    def dragMoveEvent(self, event):
+        if self._update_zone(event) is None:
+            event.ignore()
+        else:
+            event.acceptProposedAction()
+
+    def dragLeaveEvent(self, event):
+        self.zone = None
+        self.update()
+
+    def dropEvent(self, event):
+        zone = self._update_zone(event)
+        if zone is None:
+            event.ignore()
+            return
+        event.acceptProposedAction()
+        self.area.tab_dropped.emit(event.mimeData().data(TAB_MIME).data().decode("utf-8"), zone)
+
+    def paintEvent(self, event):
+        if self.zone is None:
+            return
+        p = QPainter(self)
+        color = QColor(theme.ACCENT)
+        p.setPen(QPen(color, 2))
+        fill = QColor(color)
+        fill.setAlpha(50)
+        p.setBrush(fill)
+        p.drawRect(drop_zone(self.zone, self.size()).adjusted(1, 1, -1, -1))
+
+
+class _EditorTabs(QTabWidget):
+    """One tab area of the center."""
+
+    tab_dropped = Signal(str, str)
+
+    def __init__(self):
+        super().__init__()
+        self.setTabBar(_TabBar())
+        self.setDocumentMode(True)
+        self.setMovable(True)
+        self.setTabsClosable(True)
+        self.drop_policy = lambda node_id, edge: False
+        self._shield = _DropShield(self)
+
+    def edge_at(self, pos):
+        return drop_edge(self.size(), pos, self.tabBar().height())
+
+    def can_drop(self, node_id, edge):
+        return bool(self.drop_policy(node_id, edge))
+
+    def arm_drop(self, on):
+        self._shield.zone = None
+        self._shield.setGeometry(self.rect())
+        self._shield.setVisible(on)
+        if on:
+            self._shield.raise_()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._shield.setGeometry(self.rect())
+
+
+class ProjectPanel(_Panel):
+    def __init__(self, add_actions, parent=None):
+        super().__init__("Project", parent)
+        add = TipButton(24, 16)
+        add.setObjectName("PanelButton")
+        add.setText("+")
+        add.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        add.setPopupMode(QToolButton.InstantPopup)
+        add.set_tip("Add item\nAdd a folder, book, graph, note or board")
+        add.setAccessibleName("Add item")
+        menu = QMenu(add)
+        for action in add_actions:
+            menu.addAction(action)
+        add.setMenu(menu)
+        add.setStyleSheet("QToolButton::menu-indicator { image: none; }")
+        self.header_layout.addWidget(add)
+
+        self.tree = _ProjectTree()
+        self.tree.setHeaderHidden(True)
+        self.tree.setIconSize(QSize(16, 16))
+        self.tree.setIndentation(16)
+        self.tree.setEditTriggers(QTreeWidget.NoEditTriggers)
+        self.tree.setSelectionMode(QTreeWidget.SingleSelection)
+        self.body.addWidget(self.tree)
+
+
+class AssistantPanel(_Panel):
+    """Placeholder for the assistant. It starts collapsed and holds no chat yet."""
+
+    collapsed_changed = Signal(bool)
+
+    def __init__(self, parent=None):
+        super().__init__("Assistant", parent)
+        self._toggle = QToolButton()
+        self._toggle.setObjectName("PanelButton")
+        self._toggle.setFixedSize(24, 24)
+        self._toggle.setAccessibleName("Show or hide Assistant")
+        self._toggle.clicked.connect(lambda: self.set_collapsed(not self._collapsed))
+        self.header_layout.addWidget(self._toggle)
+        self._hint = QLabel("Coming later")
+        self._hint.setObjectName("EmptyHint")
+        self._hint.setAlignment(Qt.AlignCenter)
+        self.body.addWidget(self._hint, 1)
+        self._collapsed = False
+        self.set_collapsed(True)
+
+    @property
+    def collapsed(self):
+        return self._collapsed
+
+    def set_collapsed(self, collapsed):
+        changed = collapsed != self._collapsed
+        self._collapsed = collapsed
+        self._toggle.setText("\u25b8" if collapsed else "\u25be")
+        self._hint.setVisible(not collapsed)
+        self.setMaximumHeight(self.header.height() if collapsed else 16777215)
+        self.setMinimumHeight(self.header.height() if collapsed else 120)
+        if changed:
+            self.collapsed_changed.emit(collapsed)
+
+
+class PropertiesPanel(_Panel):
+    def __init__(self, parent=None):
+        super().__init__("Properties", parent)
+        self._empty = QLabel("Nothing selected")
+        self._empty.setObjectName("EmptyHint")
+        self._empty.setAlignment(Qt.AlignCenter)
+        self.body.addWidget(self._empty, 1)
+        self._widget = None
+
+    @property
+    def widget(self):
+        return self._widget
+
+    def set_widget(self, widget):
+        if widget is self._widget:
+            return
+        if self._widget is not None:
+            self.body.removeWidget(self._widget)
+            self._widget.setParent(None)
+        self._widget = widget
+        self._empty.setVisible(widget is None)
+        if widget is not None:
+            self.body.addWidget(widget, 1)
+            widget.show()
+
+
+class AnalysisPanel(_Panel):
+    """Slot above PROPERTIES for the analysis of the current tab. It starts collapsed.
+    The caller owns the widget it puts in."""
+
+    collapsed_changed = Signal(bool)
+
+    def __init__(self, parent=None):
+        super().__init__("Analysis", parent)
+        self._toggle = QToolButton()
+        self._toggle.setObjectName("PanelButton")
+        self._toggle.setFixedSize(24, 24)
+        self._toggle.setAccessibleName("Show or hide Analysis")
+        self._toggle.clicked.connect(lambda: self.set_collapsed(not self._collapsed))
+        self.header_layout.addWidget(self._toggle)
+        self._empty = QLabel("No analyses yet. Use the Analyze menu.")
+        self._empty.setObjectName("EmptyHint")
+        self._empty.setAlignment(Qt.AlignCenter)
+        self._empty.setWordWrap(True)
+        self.body.addWidget(self._empty, 1)
+        self._widget = None
+        self._collapsed = False
+        self.set_collapsed(True)
+
+    @property
+    def collapsed(self):
+        return self._collapsed
+
+    @property
+    def widget(self):
+        return self._widget
+
+    def set_widget(self, widget):
+        if widget is self._widget:
+            return
+        if self._widget is not None:
+            self.body.removeWidget(self._widget)
+            self._widget.setParent(None)
+        self._widget = widget
+        if widget is not None:
+            self.body.addWidget(widget, 1)
+        self._sync_body()
+
+    def set_collapsed(self, collapsed):
+        changed = collapsed != self._collapsed
+        self._collapsed = collapsed
+        self._toggle.setText("\u25b8" if collapsed else "\u25be")
+        self.setMaximumHeight(self.header.height() if collapsed else 16777215)
+        self.setMinimumHeight(self.header.height() if collapsed else 120)
+        self._sync_body()
+        if changed:
+            self.collapsed_changed.emit(collapsed)
+
+    def _sync_body(self):
+        self._empty.setVisible(not self._collapsed and self._widget is None)
+        if self._widget is not None:
+            self._widget.setVisible(not self._collapsed)
+
+
+class AddNodesCommand(QUndoCommand):
+    """Adds nodes to a folder and takes them out again on undo. Use MainWindow.push_add_nodes."""
+
+    def __init__(self, window, folder, nodes, text):
+        super().__init__(text)
+        self._window = window
+        self._folder = folder
+        self._nodes = list(nodes)
+
+    def redo(self):
+        self._window.add_nodes(self._folder, self._nodes)
+
+    def undo(self):
+        self._window.remove_nodes(self._nodes)
+
+
+class MainWindow(QMainWindow):
+    """XYplane main window. See `xyplane.ui` for the API other modules plug into."""
+
+    project_changed = Signal(object)
+    current_editor_changed = Signal(object)
+
+    def __init__(self, project=None):
+        super().__init__()
+        self.setMinimumSize(1024, 640)
+        self.resize(1280, 800)
+
+        self._project = project if project is not None else Project()
+        self._path = None
+        self._editors = {}
+        self._open = {}
+        self._tree_items = {}
+        self._active_tabs = None
+        self._kind_toolbar_actions = {}
+
+        self.commands = CommandRegistry(self)
+        self.commands.registered.connect(lambda c: self.addAction(self.commands.action(c.id)))
+        self.undo_stack = QUndoStack(self)
+        self.undo_stack.cleanChanged.connect(self._on_clean_changed)
+        self.undo_stack.canUndoChanged.connect(lambda _: self.commands.refresh())
+        self.undo_stack.canRedoChanged.connect(lambda _: self.commands.refresh())
+
+        self._register_commands()
+        self._build_menus()
+        self._build_toolbar()
+        self._build_body()
+        # Connected before any module, so tab-dependent state is current when module handlers run.
+        self.current_editor_changed.connect(self._on_current_editor_changed)
+        self.statusBar()
+        self._palette = CommandPalette(self.commands, self)
+        QApplication.instance().focusChanged.connect(self._on_focus_changed)
+
+        self.refresh_tree()
+        self._update_title()
+        self.commands.refresh()
+
+    @property
+    def project(self):
+        return self._project
+
+    @property
+    def project_path(self):
+        return self._path
+
+    # Plug-in API
+
+    def register_editor(self, kind, factory):
+        """Use factory(item, window) -> QWidget to open items of `kind` in a tab."""
+        if kind not in EDITOR_KINDS:
+            raise ValueError(f"unknown editor kind {kind!r}; use one of {EDITOR_KINDS}")
+        self._editors[kind] = factory
+
+    def set_properties(self, widget_or_none):
+        """Show a widget in the PROPERTIES panel, or the empty state for None. The caller owns the widget."""
+        self._properties.set_widget(widget_or_none)
+
+    def refresh_properties(self, editor):
+        """Call it when the properties widget of `editor` changed. It takes effect only while `editor` is the
+        current editor; the panel then shows editor.properties_widget() (None when the editor has none)."""
+        if editor is not self.current_editor():
+            return
+        getter = getattr(editor, "properties_widget", None)
+        self.set_properties(getter() if callable(getter) else None)
+
+    def set_analysis_widget(self, widget_or_none):
+        """Show a widget in the ANALYSIS panel above PROPERTIES; None shows the empty hint. The caller owns the widget."""
+        self._analysis.set_widget(widget_or_none)
+
+    def expand_analysis(self, expanded=True):
+        self._analysis.set_collapsed(not expanded)
+
+    @property
+    def analysis_expanded(self):
+        return not self._analysis.collapsed
+
+    def status_message(self, text, timeout_ms=5000):
+        self.statusBar().showMessage(text, timeout_ms)
+
+    def menu(self, name):
+        return self._menus[name]
+
+    def add_to_menu(self, menu_name, command_id):
+        self._menus[menu_name].addAction(self.commands.action(command_id))
+
+    def add_to_toolbar(self, command_id, kind=None):
+        """Add a button. kind None: always shown. kind 'book', 'graph', 'board' or 'note': shown only while the
+        current editor has that editor_kind."""
+        button = CommandButton(self.commands, command_id)
+        self._track_toolbar_action(self._toolbar.addWidget(button), kind)
+        return button
+
+    def add_toolbar_separator(self, kind=None):
+        self._track_toolbar_action(self._toolbar.addSeparator(), kind)
+
+    def _track_toolbar_action(self, action, kind):
+        if kind is None:
+            return
+        if kind not in EDITOR_KINDS:
+            raise ValueError(f"unknown editor kind {kind!r}; use one of {EDITOR_KINDS}")
+        self._kind_toolbar_actions.setdefault(kind, []).append(action)
+        action.setVisible(kind == self._current_kind())
+
+    def _current_kind(self):
+        return getattr(self.current_editor(), "editor_kind", None)
+
+    def _update_toolbar(self):
+        current = self._current_kind()
+        for kind, actions in self._kind_toolbar_actions.items():
+            for action in actions:
+                action.setVisible(kind == current)
+
+    def _on_current_editor_changed(self, editor):
+        self._update_toolbar()
+        self.refresh_properties(editor)
+        self.commands.refresh()
+
+    def current_editor(self):
+        """The current tab of the active tab area."""
+        return self._tabs.currentWidget()
+
+    @property
+    def _tabs(self):
+        return self._active_tabs
+
+    @property
+    def tab_areas(self):
+        """The tab areas in screen order (left to right, top to bottom). There are one to four (2 x 2)."""
+        return self._areas_in(self._tab_split)
+
+    @staticmethod
+    def _areas_in(splitter):
+        out = []
+        for i in range(splitter.count()):
+            child = splitter.widget(i)
+            out += MainWindow._areas_in(child) if isinstance(child, QSplitter) else [child]
+        return out
+
+    @property
+    def is_split(self):
+        return len(self.tab_areas) > 1
+
+    @property
+    def split_orientation(self):
+        return self._tab_split.orientation()
+
+    def open_item(self, node):
+        """Open the item in a tab, or switch to its tab when it is open already."""
+        if isinstance(node, Folder):
+            return None
+        widget = self._open.get(node.id)
+        if widget is None:
+            widget = self._create_editor(node)
+            kind = kind_of(node)
+            index = self._tabs.addTab(widget, theme.icon(_KINDS[kind][1]), node.name)
+            self._tabs.setTabToolTip(index, node.name)
+            self._open[node.id] = widget
+            widget.setProperty("xyplane_item_id", node.id)
+        else:
+            self._set_active(self._area_of(widget))
+        self._tabs.setCurrentWidget(widget)
+        self._center.setCurrentIndex(1)
+        return widget
+
+    def close_item(self, node):
+        widget = self._open.get(node.id)
+        if widget is not None:
+            area = self._area_of(widget)
+            self._close_tab(area.indexOf(widget), area)
+
+    def split_tab(self, widget, direction):
+        """Open a new tab area on the side `direction` ('left', 'right', 'up' or 'down') of the area that holds
+        `widget`, and move the tab there. The areas form at most a 2 x 2 grid: one row of two columns, each
+        column with up to two areas, or the same turned by 90 degrees. Returns False when the split is not
+        possible: a lone tab in its area, or three areas in one row."""
+        if direction not in SPLIT_EDGES:
+            raise ValueError("direction must be 'left', 'right', 'up' or 'down'")
+        source = self._area_of(widget)
+        return source is not None and self.drop_tab(widget, source, SPLIT_EDGES[direction])
+
+    def can_split_tab(self, widget, direction):
+        source = self._area_of(widget)
+        return source is not None and self.can_drop_tab(widget, source, SPLIT_EDGES[direction])
+
+    def can_drop_tab(self, widget, target, edge):
+        """Whether `drop_tab` with the same arguments would move the tab."""
+        source = self._area_of(widget)
+        if source is None or target not in self.tab_areas:
+            return False
+        if edge == "center":
+            return source is not target
+        # Splitting the only tab of an area off would only swap an empty area for a new one.
+        return edge in SPLIT_EDGES.values() and not (source is target and source.count() < 2) \
+            and self._split_kind(target, edge) is not None
+
+    def drop_tab(self, widget, target, edge):
+        """Handle a tab dropped on the area `target`. edge 'center': the tab joins `target`. 'left', 'right',
+        'top' or 'bottom': a new area opens on that side of `target` and takes the tab. Returns False when
+        nothing moved."""
+        if not self.can_drop_tab(widget, target, edge):
+            return False
+        source = self._area_of(widget)
+        dest = target if edge == "center" else self._split_area(target, edge)
+        self._move_tab(widget, source, dest)
+        return True
+
+    def move_tab_to_other_side(self, widget):
+        """Move the tab to the next area in screen order; the last area wraps around to the first. With two
+        areas this is the other one. Returns False when the window is not split."""
+        source = self._area_of(widget)
+        if source is None or not self.is_split:
+            return False
+        areas = self.tab_areas
+        self._move_tab(widget, source, areas[(areas.index(source) + 1) % len(areas)])
+        return True
+
+    def close_split(self):
+        """Bring the tabs of every other area back into the first one and drop the other areas."""
+        if not self.is_split:
+            return False
+        keep = self.tab_areas[0]
+        for other in self.tab_areas[1:]:
+            while other.count():
+                self._move_tab(other.widget(0), other, keep)
+        return True
+
+    def tab_menu(self, tabs, index):
+        """The right-click menu of a tab. The caller shows it."""
+        widget = tabs.widget(index)
+        menu = QMenu(self)
+        for text, icon, direction in (("Split right", "Split_Right", "right"), ("Split down", "Split_Down", "down")):
+            action = menu.addAction(theme.icon(icon), text)
+            action.setEnabled(self.can_split_tab(widget, direction))
+            action.triggered.connect(lambda _=False, d=direction: self.split_tab(widget, d))
+        action = menu.addAction("Move to other side")
+        action.setEnabled(self.is_split)
+        action.triggered.connect(lambda _=False: self.move_tab_to_other_side(widget))
+        if self.is_split:
+            menu.addSeparator()
+            menu.addAction("Close split").triggered.connect(lambda _=False: self.close_split())
+        return menu
+
+    def open_items(self):
+        return list(self._open)
+
+    # Project
+
+    def _on_clean_changed(self, clean):
+        # The stack also fires while the window is being destroyed.
+        if isValid(self):
+            self.setWindowModified(not clean)
+
+    def mark_modified(self, modified=True):
+        """Mark a change that is not on the undo stack. Changes on the stack mark the window by themselves."""
+        self.setWindowModified(modified)
+
+    def new_project(self):
+        if self.confirm_discard():
+            self._set_project(Project(), None)
+
+    def open_project(self, path=None):
+        if not self.confirm_discard():
+            return False
+        if path is None:
+            path, _ = QFileDialog.getOpenFileName(self, "Open project", self._start_dir(), FILE_FILTER)
+            if not path:
+                return False
+        try:
+            project = xypfile.load(path)
+        except (xypfile.XypError, OSError) as e:
+            self.show_error(f"Could not open {Path(path).name}.", str(e))
+            return False
+        self._set_project(project, Path(path))
+        self.status_message(f"Opened {Path(path).name}")
+        return True
+
+    def save_project(self, path=None):
+        path = path or self._path
+        if path is None:
+            return self.save_project_as()
+        path = Path(path)
+        try:
+            xypfile.save(self._project, path)
+        except Exception as e:
+            self.show_error(f"Could not save {path.name}.", str(e))
+            return False
+        self._path = path
+        self.undo_stack.setClean()
+        self.mark_modified(False)
+        self._update_title()
+        self.status_message(f"Saved {path.name}")
+        return True
+
+    def save_project_as(self, path=None):
+        if path is None:
+            start = str(self._path) if self._path else str(Path(self._start_dir()) / "Untitled.xyp")
+            path, _ = QFileDialog.getSaveFileName(self, "Save project as", start, FILE_FILTER)
+            if not path:
+                return False
+        path = Path(path)
+        if path.suffix.lower() != ".xyp":
+            path = path.with_suffix(".xyp")
+        return self.save_project(path)
+
+    def new_item(self, kind):
+        """Add a folder, book, graph, board or note to the tree as one undo step and open it."""
+        label = _KINDS[kind][2]
+        node = _make_node(kind, self.next_name(label))
+        self.push_add_nodes([node], f"New {label}")
+        self.open_item(node)
+        return node
+
+    # Tree API
+
+    def target_folder(self):
+        """The folder new items go into: the selected folder, the folder of the selected item, or the root."""
+        item = self._target_folder_item()
+        return self._project.root if item is None else item.data(0, Qt.UserRole)
+
+    def add_nodes(self, folder, nodes):
+        """Append nodes to `folder` (None: the root) and show them in the tree. Not on the undo stack;
+        use push_add_nodes for an undoable change. Emits project_changed."""
+        folder = self._project.root if folder is None else folder
+        parent_item = None
+        if folder is not self._project.root:
+            parent_item = self._tree_items.get(folder.id)
+            if parent_item is None:
+                raise ValueError("folder is not in the project")
+        folder.children.extend(nodes)
+        for node in nodes:
+            item = self._add_tree_item(parent_item, node)
+            if isinstance(node, Folder):
+                self._add_children(item, node)
+                item.setExpanded(True)
+        if parent_item is not None:
+            parent_item.setExpanded(True)
+        self.project_changed.emit(self._project)
+
+    def remove_nodes(self, nodes):
+        """Take nodes out of the project and the tree, and close their tabs, and those of their children.
+        Not on the undo stack. Emits project_changed."""
+        for node in nodes:
+            parent = self.parent_folder(node)
+            if parent is None:
+                continue
+            parent.children[:] = [c for c in parent.children if c is not node]
+            item = self._tree_items.get(node.id)
+            for sub in (node, *(iter_nodes(node) if isinstance(node, Folder) else ())):
+                self.close_item(sub)
+                self._tree_items.pop(sub.id, None)
+            if item is not None:
+                (item.parent() or self._tree.invisibleRootItem()).removeChild(item)
+        self.project_changed.emit(self._project)
+
+    def refresh_tree(self):
+        """Rebuild the tree from the project."""
+        self._tree.clear()
+        self._tree_items.clear()
+        self._add_children(None, self._project.root)
+
+    def push_add_nodes(self, nodes, text, folder=None):
+        """Add nodes to `folder` (default: target_folder()) as one undo step named `text`, and select the first."""
+        folder = self.target_folder() if folder is None else folder
+        self.undo_stack.push(AddNodesCommand(self, folder, nodes, text))
+        item = self._tree_items.get(nodes[0].id) if nodes else None
+        if item is not None:
+            self._tree.setCurrentItem(item)
+
+    def confirm_discard(self):
+        if not self.isWindowModified():
+            return True
+        box = QMessageBox(QMessageBox.Question, theme.APP_NAME, "Save changes to the project first?",
+                          QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel, self)
+        answer = box.exec()
+        if answer == QMessageBox.Save:
+            return self.save_project()
+        return answer == QMessageBox.Discard
+
+    def show_error(self, text, details=""):
+        self.status_message(text)
+        box = QMessageBox(QMessageBox.Warning, theme.APP_NAME, text, QMessageBox.Close, self)
+        if details:
+            box.setInformativeText(details)
+        box.exec()
+
+    def closeEvent(self, event):
+        if self.confirm_discard():
+            super().closeEvent(event)
+        else:
+            event.ignore()
+
+    # Setup
+
+    def _register_commands(self):
+        r = self.commands.register
+        r(Command("file.new", "New project", "New_Project", "Ctrl+N", "Start an empty project", self.new_project))
+        r(Command("file.open", "Open", "Open", "Ctrl+O", "Open a project file", self.open_project))
+        r(Command("file.save", "Save", "Save", "Ctrl+S", "Save the project", self.save_project))
+        r(Command("file.save_as", "Save As", "Save_As", "Ctrl+Shift+S",
+                  "Save the project under a new name", self.save_project_as))
+        r(Command("file.new_folder", "New Folder", "Folder", "", "Add a folder to the project",
+                  lambda: self.new_item("folder")))
+        r(Command("file.new_book", "New Book", "New_Book", "", "Add a data book to the project",
+                  lambda: self.new_item("book")))
+        r(Command("file.new_graph", "New Graph", "Graph", "", "Add an empty graph to the project",
+                  lambda: self.new_item("graph")))
+        r(Command("file.new_board", "New Board", "New_Board", "", "Add a board to the project",
+                  lambda: self.new_item("board")))
+        r(Command("file.new_note", "New Note", "Note", "", "Add a note to the project",
+                  lambda: self.new_item("note")))
+        r(Command("file.settings", "Settings", "Settings", "", "Change XYplane settings",
+                  lambda: self.status_message("Settings are not available yet."), enabled=False))
+        r(Command("file.exit", "Exit", "", "Ctrl+Q", "Close XYplane", self.close))
+        r(Command("edit.undo", "Undo", "Undo", "Ctrl+Z", "Undo the last change", self.undo_stack.undo,
+                  self.undo_stack.canUndo))
+        r(Command("edit.redo", "Redo", "Redo", "Ctrl+Y", "Redo the change you undid", self.undo_stack.redo,
+                  self.undo_stack.canRedo))
+        r(Command("app.palette", "Search commands", "Command_Search", "Ctrl+K",
+                  "Find and run any command", self.show_palette))
+        r(Command("help.about", "About XYplane", "Help", "", "Show the version",
+                  self._show_about))
+
+    def show_palette(self):
+        self._palette.popup()
+
+    def _show_about(self):
+        QMessageBox.about(self, f"About {theme.APP_NAME}",
+                          f"{theme.APP_NAME} {__version__}\nScientific graphing & analysis")
+
+    def _build_menus(self):
+        row = QWidget()
+        row.setObjectName("MenuRow")
+        row.setAttribute(Qt.WA_StyledBackground, True)
+        row.setFixedHeight(30)
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(8, 0, 8, 0)
+        layout.setSpacing(0)
+
+        bar = QMenuBar()
+        bar.setNativeMenuBar(False)
+        self._menus = {name: bar.addMenu(name) for name in MENU_NAMES}
+        layout.addWidget(bar)
+        layout.addSpacing(6)
+        for command_id in ("edit.undo", "edit.redo"):
+            layout.addWidget(CommandButton(self.commands, command_id, 24, 18))
+        layout.addStretch(1)
+        search = QPushButton("Search commands")
+        search.setObjectName("SearchButton")
+        search.setFocusPolicy(Qt.NoFocus)
+        search.clicked.connect(self.show_palette)
+        shortcut = QLabel("Ctrl+K", search)
+        shortcut.setStyleSheet(
+            f"border: 1px solid {theme.LINE2}; border-radius: 3px; padding: 0 4px;"
+            f" background: #FFFFFF; font-size: 11px; color: {theme.TEXT2};"
+        )
+        shortcut.adjustSize()
+        search.setFixedWidth(280)
+        shortcut.move(search.width() - shortcut.width() - 4, (22 - shortcut.height()) // 2)
+        layout.addWidget(search)
+        self.setMenuWidget(row)
+
+        file_menu = self._menus["File"]
+        for command_id in ("file.new", "file.open", "file.save", "file.save_as"):
+            self.add_to_menu("File", command_id)
+        file_menu.addSeparator()
+        for command_id in ("file.new_folder", "file.new_book", "file.new_graph", "file.new_board", "file.new_note"):
+            self.add_to_menu("File", command_id)
+        file_menu.addSeparator()
+        self.add_to_menu("File", "file.settings")
+        self.add_to_menu("File", "file.exit")
+        self.add_to_menu("Help", "help.about")
+        self.add_to_menu("Help", "app.palette")
+
+    def _build_toolbar(self):
+        self._toolbar = QToolBar("Tools")
+        self._toolbar.setObjectName("Tools")
+        self._toolbar.setMovable(False)
+        self._toolbar.setFloatable(False)
+        self._toolbar.setIconSize(QSize(24, 24))
+        self._toolbar.setFixedHeight(44)
+        self.addToolBar(Qt.TopToolBarArea, self._toolbar)
+        for command_id in ("file.new", "file.open", "file.save"):
+            self.add_to_toolbar(command_id)
+        self.add_toolbar_separator()
+
+    def _build_body(self):
+        add_actions = [self.commands.action(c) for c in (
+            "file.new_folder", "file.new_book", "file.new_graph", "file.new_note", "file.new_board")]
+        self._project_panel = ProjectPanel(add_actions)
+        self._tree = self._project_panel.tree
+        self._tree.itemActivated.connect(lambda item, _: self.open_item(item.data(0, Qt.UserRole)))
+        self._tree.itemDoubleClicked.connect(lambda item, _: self.open_item(item.data(0, Qt.UserRole)))
+        self._assistant = AssistantPanel()
+
+        left = QSplitter(Qt.Vertical)
+        left.setChildrenCollapsible(False)
+        left.addWidget(self._project_panel)
+        left.addWidget(self._assistant)
+        left.setStretchFactor(0, 1)
+        left.setStretchFactor(1, 0)
+        self._left_split = left
+        self._assistant.collapsed_changed.connect(self._on_assistant_toggled)
+
+        self._tab_split = QSplitter(Qt.Horizontal)
+        self._tab_split.setChildrenCollapsible(False)
+        self._active_tabs = self._new_tabs()
+        self._tab_split.addWidget(self._active_tabs)
+        self._empty = QLabel("Open an item from the Project panel.")
+        self._empty.setObjectName("EmptyHint")
+        self._empty.setAlignment(Qt.AlignCenter)
+        self._center = QStackedWidget()
+        self._center.setObjectName("Center")
+        self._center.addWidget(self._empty)
+        self._center.addWidget(self._tab_split)
+
+        self._properties = PropertiesPanel()
+        self._analysis = AnalysisPanel()
+        self._analysis.collapsed_changed.connect(self._on_analysis_toggled)
+        right = QSplitter(Qt.Vertical)
+        right.setChildrenCollapsible(False)
+        right.addWidget(self._analysis)
+        right.addWidget(self._properties)
+        right.setStretchFactor(0, 0)
+        right.setStretchFactor(1, 1)
+        self._right_split = right
+        for widget in (self._properties, right):
+            widget.setMinimumWidth(240)
+            widget.setMaximumWidth(400)
+        self._project_panel.setMinimumWidth(160)
+
+        split = QSplitter(Qt.Horizontal)
+        split.setChildrenCollapsible(False)
+        split.addWidget(left)
+        split.addWidget(self._center)
+        split.addWidget(right)
+        split.setStretchFactor(0, 0)
+        split.setStretchFactor(1, 1)
+        split.setStretchFactor(2, 0)
+        split.setSizes([232, 768, 280])
+        self._split = split
+        self.setCentralWidget(split)
+
+    def _on_assistant_toggled(self, collapsed):
+        if not collapsed:
+            total = sum(self._left_split.sizes()) or 700
+            self._left_split.setSizes([int(total * 0.55), int(total * 0.45)])
+
+    def _on_analysis_toggled(self, collapsed):
+        if not collapsed:
+            total = sum(self._right_split.sizes()) or 700
+            self._right_split.setSizes([int(total * 0.45), int(total * 0.55)])
+
+    # Tree and tabs
+
+    def parent_folder(self, node):
+        stack = [self._project.root]
+        while stack:
+            folder = stack.pop()
+            for child in folder.children:
+                if child is node:
+                    return folder
+                if isinstance(child, Folder):
+                    stack.append(child)
+        return None
+
+    def _add_children(self, parent_item, folder):
+        for node in folder.children:
+            item = self._add_tree_item(parent_item, node)
+            if isinstance(node, Folder):
+                self._add_children(item, node)
+                item.setExpanded(True)
+
+    def _add_tree_item(self, parent_item, node):
+        item = QTreeWidgetItem([node.name])
+        item.setIcon(0, theme.icon(_KINDS[kind_of(node)][1]))
+        item.setData(0, Qt.UserRole, node)
+        if parent_item is None:
+            self._tree.addTopLevelItem(item)
+        else:
+            parent_item.addChild(item)
+        self._tree_items[node.id] = item
+        return item
+
+    def _target_folder_item(self):
+        """The tree item a new item goes into: the selected folder, or the folder of the selected item."""
+        item = self._tree.currentItem()
+        if item is None:
+            return None
+        if isinstance(item.data(0, Qt.UserRole), Folder):
+            return item
+        return item.parent()
+
+    def next_name(self, label):
+        pattern = re.compile(rf"^{re.escape(label)} (\d+)$")
+        used = [int(m.group(1)) for n in iter_nodes(self._project.root) if (m := pattern.match(n.name))]
+        return f"{label} {max(used, default=0) + 1}"
+
+    def _create_editor(self, node):
+        kind = kind_of(node)
+        factory = self._editors.get(kind)
+        if factory is not None:
+            try:
+                return factory(node, self)
+            except Exception as e:
+                log.exception("editor for %s %r failed", kind, node.name)
+                return self._placeholder(f"Could not open {node.name}.\n{e}")
+        return self._placeholder(f"The {kind} editor is not installed yet.")
+
+    def _placeholder(self, text):
+        label = QLabel(text)
+        label.setObjectName("EmptyHint")
+        label.setAlignment(Qt.AlignCenter)
+        return label
+
+    def _new_tabs(self):
+        tabs = _EditorTabs()
+        tabs.tabCloseRequested.connect(lambda index, t=tabs: self._close_tab(index, t))
+        tabs.currentChanged.connect(lambda _, t=tabs: self._on_area_current_changed(t))
+        tabs.tabBar().tabBarClicked.connect(lambda _, t=tabs: self._set_active(t))
+        tabs.tabBar().context_requested.connect(lambda index, pos, t=tabs: self.tab_menu(t, index).popup(pos))
+        tabs.tabBar().drag_requested.connect(lambda index, t=tabs: self._drag_tab(t, index))
+        tabs.drop_policy = lambda node_id, edge, t=tabs: self.can_drop_tab(self._open.get(node_id), t, edge)
+        tabs.tab_dropped.connect(lambda node_id, edge, t=tabs: self.drop_tab(self._open.get(node_id), t, edge))
+        return tabs
+
+    def _drag_tab(self, tabs, index):
+        """Drag a tab out of its bar. The areas show where it lands; the drop calls drop_tab."""
+        widget = tabs.widget(index)
+        if widget is None:
+            return
+        mime = QMimeData()
+        mime.setData(TAB_MIME, str(widget.property("xyplane_item_id")).encode("utf-8"))
+        # The window outlives the source area, which a drop can collapse.
+        drag = QDrag(self)
+        drag.setMimeData(mime)
+        drag.setPixmap(tabs.tabBar().grab(tabs.tabBar().tabRect(index)))
+        for area in self.tab_areas:
+            area.arm_drop(True)
+        try:
+            drag.exec(Qt.MoveAction)
+        finally:
+            for area in self.tab_areas:
+                area.arm_drop(False)
+
+    def _area_of(self, widget):
+        return next((a for a in self.tab_areas if a.indexOf(widget) >= 0), None)
+
+    def _split_kind(self, target, edge):
+        """How a new area opens next to `target` on `edge`: 'root' (there is one area), 'wrap' (the area becomes
+        a column or row of two), or None (that would make three areas in a row)."""
+        if len(self.tab_areas) == 1:
+            return "root"
+        orientation = Qt.Horizontal if edge in ("left", "right") else Qt.Vertical
+        if target.parentWidget() is self._tab_split and self._tab_split.orientation() != orientation:
+            return "wrap"
+        return None
+
+    def _split_area(self, target, edge):
+        """Open an empty area on `edge` of `target`. Call it only when _split_kind allows it."""
+        orientation = Qt.Horizontal if edge in ("left", "right") else Qt.Vertical
+        first = edge in ("left", "top")
+        new = self._new_tabs()
+        top = self._tab_split
+        horizontal = orientation == Qt.Horizontal
+        # setSizes([1, 1]) loses to the minimum sizes, so halve the real pixel extent instead.
+        if self._split_kind(target, edge) == "root":
+            extent = top.width() if horizontal else top.height()
+            top.setOrientation(orientation)
+            top.insertWidget(0 if first else 1, new)
+            top.setSizes([extent // 2, extent - extent // 2])
+            return new
+        sizes = top.sizes()
+        extent = target.width() if horizontal else target.height()
+        pair = QSplitter(orientation)
+        pair.setChildrenCollapsible(False)
+        top.insertWidget(top.indexOf(target), pair)
+        pair.addWidget(target)
+        pair.insertWidget(0 if first else 1, new)
+        pair.setSizes([extent // 2, extent - extent // 2])
+        top.setSizes(sizes)
+        return new
+
+    def _on_area_current_changed(self, tabs):
+        if tabs is self._active_tabs:
+            self.current_editor_changed.emit(self.current_editor())
+
+    def _set_active(self, tabs):
+        if tabs is None or tabs is self._active_tabs or tabs not in self.tab_areas:
+            return
+        self._active_tabs = tabs
+        self.current_editor_changed.emit(self.current_editor())
+
+    def _on_focus_changed(self, _old, new):
+        if not isValid(self):
+            return
+        while new is not None:
+            if isinstance(new, _EditorTabs):
+                self._set_active(new)
+                return
+            new = new.parentWidget()
+
+    def _move_tab(self, widget, source, dest):
+        index = source.indexOf(widget)
+        icon, text, tip = source.tabIcon(index), source.tabText(index), source.tabToolTip(index)
+        self._active_tabs = dest
+        source.removeTab(index)
+        new_index = dest.addTab(widget, icon, text)
+        dest.setTabToolTip(new_index, tip)
+        dest.setCurrentWidget(widget)
+        if source.count() == 0:
+            self._collapse(source)
+        self.current_editor_changed.emit(self.current_editor())
+
+    def _collapse(self, area):
+        """Drop an empty area. The remaining area takes the whole center."""
+        areas = self.tab_areas
+        if len(areas) < 2 or area not in areas:
+            return
+        index = areas.index(area)
+        fallback = areas[index - 1] if index else areas[1]
+        top, parent = self._tab_split, area.parentWidget()
+        sizes = top.sizes()
+        area.setParent(None)
+        area.deleteLater()
+        if parent is not top and parent.count() == 1:
+            top.insertWidget(top.indexOf(parent), parent.widget(0))
+            parent.setParent(None)
+            parent.deleteLater()
+            top.setSizes(sizes)
+        if top.count() == 1 and isinstance(top.widget(0), QSplitter):
+            pair = top.widget(0)
+            top.setOrientation(pair.orientation())
+            while pair.count():
+                top.addWidget(pair.widget(0))
+            pair.setParent(None)
+            pair.deleteLater()
+            extent = top.width() if top.orientation() == Qt.Horizontal else top.height()
+            top.setSizes([extent // top.count()] * top.count())
+        if self._active_tabs is area:
+            self._active_tabs = fallback
+            self.current_editor_changed.emit(self.current_editor())
+
+    def _close_tab(self, index, tabs=None):
+        tabs = tabs if tabs is not None else self._tabs
+        widget = tabs.widget(index)
+        if widget is None:
+            return
+        tabs.removeTab(index)
+        self._open.pop(widget.property("xyplane_item_id"), None)
+        widget.deleteLater()
+        if tabs.count() == 0:
+            self._collapse(tabs)
+        if all(a.count() == 0 for a in self.tab_areas):
+            self._center.setCurrentIndex(0)
+
+    def _set_project(self, project, path):
+        for tabs in self.tab_areas:
+            for index in reversed(range(tabs.count())):
+                self._close_tab(index, tabs)
+        self.set_properties(None)
+        self.undo_stack.clear()
+        self._project = project
+        self._path = path
+        self.refresh_tree()
+        self.mark_modified(False)
+        self._update_title()
+        self.commands.refresh()
+        self.project_changed.emit(project)
+
+    def _update_title(self):
+        name = self._path.name if self._path else "Untitled"
+        self.setWindowTitle(f"{name}[*] - {theme.APP_NAME}")
+
+    def _start_dir(self):
+        return str(self._path.parent) if self._path else str(Path.home())

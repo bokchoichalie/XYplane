@@ -1,0 +1,1255 @@
+"""The board tab: graph cards on one gray work area, and the Figure export of the whole arrangement.
+
+A board is a project item (`model.Board`). Its settings are stored in the .xyp file:
+  graphs  [graph id, ...]  the graphs on the board, in board order. Ids that no longer exist are skipped.
+  layout  {mode 'fit'|'grid'|'free', cols, rows, h_offset_mm, v_offset_mm}  The offsets are the gaps between
+          graphs and between a graph and the board edge. Grid fills rows or columns, whichever is longer.
+          Free places every card by `free`; the Figure export of a Free board uses the Fit arrangement.
+  free    {graph id: [x_mm, y_mm]}  top-left corner of each card in Free mode. A graph with no entry sits where
+          the Fit arrangement puts it. The entries stay when the mode changes, so Free returns to the same places.
+  notes   [{id, text, x, y, w, h}]  memo cards in mm. They show in Free mode only.
+  export  {format, dpi, width_mm, panel_letters}  Figure export; width_mm 0 keeps the actual size of the
+          graphs; a new board starts at 90 mm. panel_letters writes (a), (b), (c) at the top-left of each
+          card, in board order.
+
+Zoom and pan of the Free view belong to the editor, not to the file.
+
+Every change goes through BoardEditor.edit() as one undo step. `install(window)` plugs the editor, the board
+commands and their menu entries into the main window. The layout code is in `xyplane.ui.figure`.
+"""
+
+import copy
+import time
+import uuid
+from pathlib import Path
+
+from PySide6.QtCore import QObject, QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen, QUndoCommand
+from PySide6.QtWidgets import (
+    QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel,
+    QPushButton, QSpinBox, QVBoxLayout, QWidget,
+)
+
+from xyplane import plot
+from xyplane.model import Board, Folder, Graph
+from xyplane.plot import settings as st
+from xyplane.ui import figure, theme
+from xyplane.ui.commands import Command
+from xyplane.ui.graph import FILE_FILTERS, MERGE_WINDOW_S, SettingsCommand, hub_for
+from xyplane.ui.mainwindow import dragged_node_ids, iter_nodes
+from xyplane.ui.properties import clipboard
+
+VIEW_BACKGROUND = "#E9EEF5"
+TAB_H = 22
+NUMBER_PX = 16
+TRASH_PX = 22
+DRAG_PX = 4
+DEFAULT_VIEW = (1000, 700)
+DEFAULT_LAYOUT = {"mode": "fit", "cols": 2, "rows": 2, "h_offset_mm": 5.0, "v_offset_mm": 5.0}
+DEFAULT_EXPORT = {"format": "png", "dpi": 300, "width_mm": 90.0, "panel_letters": False}
+WIDTH_PRESETS = ((0.0, "Actual size"), (90.0, "90 mm"), (180.0, "180 mm"))
+MODES = ("fit", "grid", "free")
+FREE_PX_PER_MM = 3.0
+ZOOM_RANGE = (0.1, 8.0)
+ZOOM_STEP = 1.25
+FREE_MARGIN_PX = 24
+NOTE_SIZE_MM = (45.0, 28.0)
+NOTE_TEXT_MM = 3.4
+NOTE_FILL = "#FFF6C8"
+
+
+def _number(value, default, lo, hi, cast=float):
+    try:
+        return min(max(cast(value), lo), hi)
+    except (TypeError, ValueError):
+        return default
+
+
+def layout_settings(settings):
+    """The layout of a board with every default filled in and every value in range."""
+    raw = settings.get("layout") if isinstance(settings.get("layout"), dict) else {}
+    out = dict(DEFAULT_LAYOUT)
+    if raw.get("mode") in MODES:
+        out["mode"] = raw["mode"]
+    for key in ("cols", "rows"):
+        out[key] = _number(raw.get(key), DEFAULT_LAYOUT[key], 1, figure.MAX_GRID, int)
+    for key in ("h_offset_mm", "v_offset_mm"):
+        out[key] = _number(raw.get(key), DEFAULT_LAYOUT[key], 0.0, 1000.0)
+    return out
+
+
+def export_settings(settings):
+    raw = settings.get("export") if isinstance(settings.get("export"), dict) else {}
+    out = dict(DEFAULT_EXPORT)
+    if raw.get("format") in figure.FIGURE_FORMATS:
+        out["format"] = raw["format"]
+    out["dpi"] = _number(raw.get("dpi"), 300, 1, 2400, int)
+    out["width_mm"] = _number(raw.get("width_mm"), DEFAULT_EXPORT["width_mm"], 0.0, 10000.0)
+    out["panel_letters"] = raw.get("panel_letters") is True
+    return out
+
+
+def free_positions(settings):
+    """{graph id: (x_mm, y_mm)} of the Free cards; entries that are not two numbers are dropped."""
+    raw = settings.get("free") if isinstance(settings.get("free"), dict) else {}
+    out = {}
+    for gid, xy in raw.items():
+        try:
+            x, y = float(xy[0]), float(xy[1])
+        except (TypeError, ValueError, IndexError, KeyError):
+            continue
+        if isinstance(gid, str) and x == x and y == y:
+            out[gid] = (x, y)
+    return out
+
+
+def notes_of(settings):
+    """The memo cards, each with every field filled in. Entries without an id are dropped."""
+    out = []
+    for raw in settings.get("notes") if isinstance(settings.get("notes"), list) else []:
+        if not isinstance(raw, dict) or not isinstance(raw.get("id"), str):
+            continue
+        out.append({"id": raw["id"], "text": str(raw.get("text", "")),
+                    "x": _number(raw.get("x"), 0.0, -1e5, 1e5), "y": _number(raw.get("y"), 0.0, -1e5, 1e5),
+                    "w": _number(raw.get("w"), NOTE_SIZE_MM[0], 5.0, 1000.0),
+                    "h": _number(raw.get("h"), NOTE_SIZE_MM[1], 5.0, 1000.0)})
+    return out
+
+
+def _free_dict(settings):
+    """settings['free'] as a dict that can be edited in place; a damaged value is replaced."""
+    if not isinstance(settings.get("free"), dict):
+        settings["free"] = {}
+    return settings["free"]
+
+
+def _seed_free(settings, seed):
+    if not seed:
+        return
+    free = _free_dict(settings)
+    for gid, xy in seed.items():
+        free.setdefault(gid, list(xy))
+
+
+def graph_ids(settings):
+    ids = settings.get("graphs")
+    out = []
+    for gid in ids if isinstance(ids, list) else []:
+        if isinstance(gid, str) and gid not in out:
+            out.append(gid)
+    return out
+
+
+class BoardHub(QObject):
+    """One per window. Tells every open board that board settings changed, whoever changed them."""
+
+    board_changed = Signal(object)
+
+
+def board_hub_for(window):
+    hub = getattr(window, "_board_hub", None)
+    if hub is None:
+        hub = BoardHub(window)
+        window._board_hub = hub
+    return hub
+
+
+class BoardCommand(QUndoCommand):
+    """Replace Board.settings with a snapshot. Quick edits of the same field merge into one undo step."""
+
+    def __init__(self, hub, board, before, after, text, key):
+        super().__init__(text)
+        self._hub, self._board = hub, board
+        self._before, self._after = before, after
+        self._key = key
+        self._stamp = time.monotonic()
+
+    def id(self):
+        return 0x5842 if self._key is not None else -1
+
+    def mergeWith(self, other):
+        if (other._board is not self._board or other._key != self._key
+                or other._stamp - self._stamp > MERGE_WINDOW_S):
+            return False
+        self._after, self._stamp = other._after, other._stamp
+        return True
+
+    def _apply(self, snapshot):
+        self._board.settings.clear()
+        self._board.settings.update(copy.deepcopy(snapshot))
+        self._hub.board_changed.emit(self._board)
+
+    def redo(self):
+        self._apply(self._after)
+
+    def undo(self):
+        self._apply(self._before)
+
+
+class BoardEditor(QWidget):
+    """The content of a board tab: the canvas. Layout, paste and export controls are in `panel`,
+    which goes to the Properties area."""
+
+    selection_changed = Signal()
+    changed = Signal()
+    view_changed = Signal()
+    editor_kind = "board"
+
+    def __init__(self, board, window):
+        super().__init__()
+        self.board, self.main_window = board, window
+        self.selected = []
+        self.selected_notes = []
+        self.zoom = 1.0
+        self.pan = [FREE_MARGIN_PX, FREE_MARGIN_PX]
+        self.preview_move = None
+        self._scenes = {}
+        self.setAcceptDrops(True)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.canvas = BoardCanvas(self)
+        layout.addWidget(self.canvas)
+        self.panel = BoardPanel(self)
+
+        self.view_changed.connect(self.panel.load)
+        self.hub = board_hub_for(window)
+        self.graph_hub = hub_for(window)
+        self.hub.board_changed.connect(self._on_board_changed)
+        self.graph_hub.graph_changed.connect(self._on_graph_changed)
+        window.project_changed.connect(self.refresh)
+        window.undo_stack.indexChanged.connect(self._invalidate)
+
+    # State
+
+    @property
+    def project(self):
+        return self.main_window.project
+
+    def layout_settings(self):
+        return layout_settings(self.board.settings)
+
+    def export_settings(self):
+        return export_settings(self.board.settings)
+
+    def graphs(self):
+        """The graphs on the board, in board order. Ids of deleted graphs are skipped."""
+        by_id = {n.id: n for n in iter_nodes(self.project.root) if isinstance(n, Graph)}
+        return [by_id[i] for i in graph_ids(self.board.settings) if i in by_id]
+
+    def selected_graphs(self):
+        return [g for g in self.graphs() if g.id in self.selected]
+
+    def scene_of(self, graph):
+        scene = self._scenes.get(graph.id)
+        if scene is None:
+            scene = self._scenes[graph.id] = plot.build_scene(graph, self.project)
+        return scene
+
+    def entries(self, graphs=None):
+        return [(g.id, self.scene_of(g)) for g in (self.graphs() if graphs is None else graphs)]
+
+    def scenes(self):
+        return {g.id: self.scene_of(g) for g in self.graphs()}
+
+    def view_size(self):
+        size = self.canvas.size()
+        return (size.width(), size.height()) if size.width() > 1 and size.height() > 1 else DEFAULT_VIEW
+
+    def is_free(self):
+        return self.layout_settings()["mode"] == "free"
+
+    def geometry(self, view_w, view_h, scroll=(0.0, 0.0)):
+        if self.is_free():
+            return figure.free_geometry(self.free_layout_now(), self.free_scale(), QPointF(*self.pan))
+        return figure.view_geometry(self.entries(), self.layout_settings(), view_w, view_h, scroll, TAB_H)
+
+    def figure_layout(self, graphs=None):
+        """The layout of `graphs` (default: all) as the board shows it now: same mode, offsets and columns.
+        A Free board gives its Fit arrangement: that is what the Figure export draws."""
+        w, h = self.view_size()
+        return figure.make_layout(self.entries(graphs), self.layout_settings(), w, max(h - TAB_H, 1))[0]
+
+    # Free layout, zoom and notes
+
+    def free_positions(self):
+        return free_positions(self.board.settings)
+
+    def free_layout_now(self):
+        """The Free layout, with the cards of an unfinished drag (`preview_move`) shifted."""
+        ls = self.layout_settings()
+        entries, positions = self.entries(), self.free_positions()
+        lay = figure.free_layout(entries, positions, ls["h_offset_mm"], ls["v_offset_mm"])
+        if self.preview_move is not None:
+            ids, _, dx, dy = self.preview_move
+            moved = {pl.graph_id: (pl.card.x() + (dx if pl.graph_id in ids else 0.0),
+                                   pl.card.y() + (dy if pl.graph_id in ids else 0.0)) for pl in lay.placements}
+            lay = figure.free_layout(entries, moved, ls["h_offset_mm"], ls["v_offset_mm"])
+        return lay
+
+    def notes(self):
+        """The memo cards, with the cards of an unfinished drag shifted."""
+        out = notes_of(self.board.settings)
+        if self.preview_move is not None:
+            _, ids, dx, dy = self.preview_move
+            for n in out:
+                if n["id"] in ids:
+                    n["x"] += dx
+                    n["y"] += dy
+        return out
+
+    def free_scale(self):
+        """View px per mm in Free mode."""
+        return FREE_PX_PER_MM * self.zoom
+
+    def set_zoom(self, zoom, anchor=None):
+        """Zoom the Free view, keeping the board point under `anchor` (view px; default the view center) in place."""
+        zoom = min(max(float(zoom), ZOOM_RANGE[0]), ZOOM_RANGE[1])
+        w, h = self.view_size()
+        ax, ay = (w / 2, h / 2) if anchor is None else (anchor.x(), anchor.y())
+        old, new = self.free_scale(), FREE_PX_PER_MM * zoom
+        self.pan = [ax - (ax - self.pan[0]) / old * new, ay - (ay - self.pan[1]) / old * new]
+        self.zoom = zoom
+        self._view_moved()
+
+    def zoom_in(self, anchor=None):
+        self.set_zoom(self.zoom * ZOOM_STEP, anchor)
+
+    def zoom_out(self, anchor=None):
+        self.set_zoom(self.zoom / ZOOM_STEP, anchor)
+
+    def content_bounds(self):
+        """The rect in mm around every card and memo card of a Free board; None when it is empty."""
+        rect = QRectF()
+        for pl in self.free_layout_now().placements:
+            rect = rect.united(pl.card)
+        for n in self.notes():
+            rect = rect.united(QRectF(n["x"], n["y"], n["w"], n["h"]))
+        return None if rect.isNull() else rect
+
+    def zoom_fit(self):
+        """Zoom and pan so that every card is in view."""
+        rect = self.content_bounds()
+        w, h = self.view_size()
+        if rect is None:
+            self.zoom, self.pan = 1.0, [FREE_MARGIN_PX, FREE_MARGIN_PX]
+        else:
+            fit = min((w - 2 * FREE_MARGIN_PX) / rect.width(), (h - 2 * FREE_MARGIN_PX) / rect.height())
+            self.zoom = min(max(fit / FREE_PX_PER_MM, ZOOM_RANGE[0]), ZOOM_RANGE[1])
+            k = self.free_scale()
+            self.pan = [(w - rect.width() * k) / 2 - rect.x() * k, (h - rect.height() * k) / 2 - rect.y() * k]
+        self._view_moved()
+
+    def pan_by(self, dx, dy):
+        self.pan = [self.pan[0] + dx, self.pan[1] + dy]
+        self._view_moved()
+
+    def _view_moved(self):
+        self.canvas.invalidate()
+        self.view_changed.emit()
+
+    def _invalidate(self, *_):
+        self._scenes.clear()
+        self.canvas.invalidate()
+
+    def refresh(self, *_):
+        self._invalidate()
+        self.panel.load()
+
+    def _on_graph_changed(self, graph):
+        if graph.id in self.board.settings.get("graphs", []):
+            self._invalidate()
+            self.panel.load()
+
+    def _on_board_changed(self, board):
+        if board is not self.board:
+            return
+        present = {g.id for g in self.graphs()}
+        self.selected = [i for i in self.selected if i in present]
+        note_ids = {n["id"] for n in notes_of(self.board.settings)}
+        self.selected_notes = [i for i in self.selected_notes if i in note_ids]
+        self.refresh()
+        self.selection_changed.emit()
+        self.changed.emit()
+
+    def properties_widget(self):
+        self.panel.load()
+        return self.panel
+
+    # Selection
+
+    def select(self, graph_ids_, additive=False, notes=()):
+        """Select graphs, or one memo card when `notes` has its id. The two kinds do not mix."""
+        ids, note_ids = list(graph_ids_), list(notes)
+        if note_ids:
+            ids = []
+        elif additive:
+            ids = [i for i in self.selected if i not in ids] if all(i in self.selected for i in ids) \
+                else self.selected + [i for i in ids if i not in self.selected]
+        if ids == self.selected and note_ids == self.selected_notes:
+            return
+        self.selected, self.selected_notes = ids, note_ids
+        self.canvas.update()
+        self.panel.load()
+        self.selection_changed.emit()
+
+    def select_all(self):
+        self.select([g.id for g in self.graphs()])
+
+    # Editing
+
+    def edit(self, text, fn, key=None):
+        """Apply fn(settings) to a copy of the board settings and push the result as one undo step.
+        Returns False when nothing changed."""
+        before = copy.deepcopy(self.board.settings)
+        after = copy.deepcopy(before)
+        fn(after)
+        if after == before:
+            return False
+        self.main_window.undo_stack.push(BoardCommand(self.hub, self.board, before, after, text, key))
+        return True
+
+    def add_graphs(self, graphs, index=None, at=None):
+        """Put graphs on the board, at `index` (default: at the end). A graph that is on the board already moves.
+        In Free mode `at` (x, y in mm) is where the first card goes; the default is right of the other cards."""
+        new_ids = [g.id for g in graphs]
+        places = self._free_places(graphs, at) if self.is_free() else {}
+
+        def fn(s):
+            ids = [i for i in graph_ids(s) if i not in new_ids]
+            pos = len(ids) if index is None else max(0, min(index, len(ids)))
+            s["graphs"] = ids[:pos] + new_ids + ids[pos:]
+            if places:
+                free = _free_dict(s)
+                for gid, xy in places.items():
+                    free.setdefault(gid, list(xy))
+        return self.edit("Add to board" if len(new_ids) == 1 else "Add graphs to board", fn)
+
+    def _free_places(self, graphs, at):
+        """Positions in mm for graphs that have none yet: in a row from `at`, or right of the existing cards."""
+        ls, placed = self.layout_settings(), self.free_positions()
+        rect = self.content_bounds()
+        x, y = at if at is not None else \
+            ((rect.right() + ls["h_offset_mm"], rect.top()) if rect is not None else
+             (ls["h_offset_mm"], ls["v_offset_mm"]))
+        out = {}
+        for g in graphs:
+            if g.id in placed or g.id in out:
+                continue
+            out[g.id] = (round(x, 3), round(y, 3))
+            if at is None:
+                x += figure.card_rect(self.scene_of(g)).width() / st.PT_PER_MM + ls["h_offset_mm"]
+            else:
+                x, y = x + 5.0, y + 5.0
+        return out
+
+    def add_graph(self, graph, index=None, at=None):
+        return self.add_graphs([graph], index, at)
+
+    def remove_graphs(self, graphs):
+        """Take graphs off the board. The graphs stay in the project."""
+        gone = {g.id for g in graphs}
+        return self.edit("Remove from board", lambda s: s.__setitem__(
+            "graphs", [i for i in graph_ids(s) if i not in gone]))
+
+    def remove_graph(self, graph):
+        return self.remove_graphs([graph])
+
+    def remove_selected(self):
+        if self.selected_notes:
+            return self.remove_notes(self.selected_notes)
+        return self.remove_graphs(self.selected_graphs())
+
+    def swap_graphs(self, a, b):
+        def fn(s):
+            ids = graph_ids(s)
+            if a.id in ids and b.id in ids:
+                i, j = ids.index(a.id), ids.index(b.id)
+                ids[i], ids[j] = ids[j], ids[i]
+                s["graphs"] = ids
+        return self.edit("Swap graphs", fn)
+
+    def set_layout(self, **values):
+        """Change mode, cols, rows, h_offset_mm or v_offset_mm."""
+        unknown = set(values) - set(DEFAULT_LAYOUT)
+        if unknown:
+            raise ValueError(f"unknown layout setting: {sorted(unknown)}")
+
+        seed = self._free_seed() if values.get("mode") == "free" else {}
+
+        def fn(s):
+            merged = layout_settings(s)
+            merged.update(values)
+            s["layout"] = layout_settings({"layout": merged})
+            _seed_free(s, seed)
+        return self.edit("Change board layout", fn, key=("layout",) + tuple(sorted(values)))
+
+    def _free_seed(self):
+        """Where the cards are now, in mm, so that Free starts from the arrangement on screen. Empty when the
+        board is Free already."""
+        if self.is_free():
+            return {}
+        return {pl.graph_id: (round(pl.card.x(), 3), round(pl.card.y(), 3)) for pl in self.figure_layout().placements}
+
+    def move_items(self, graph_ids_, dx, dy, note_ids=()):
+        """Move Free cards and memo cards by (dx, dy) mm as one undo step."""
+        graph_ids_, note_ids = set(graph_ids_), set(note_ids)
+        base = {pl.graph_id: (pl.card.x(), pl.card.y()) for pl in self.free_layout_now().placements}
+
+        def fn(s):
+            free = _free_dict(s)
+            for gid in graph_ids_ & set(base):
+                free[gid] = [round(base[gid][0] + dx, 3), round(base[gid][1] + dy, 3)]
+            for n in s.get("notes", []):
+                if n.get("id") in note_ids:
+                    n["x"], n["y"] = round(n.get("x", 0.0) + dx, 3), round(n.get("y", 0.0) + dy, 3)
+        return self.edit("Move cards", fn)
+
+    def add_note(self, text="Note", at=None):
+        """Put a memo card on the board and select it. The board switches to Free, where memo cards show.
+        `at` is (x, y) in mm; the default is the middle of the view. Returns the note id."""
+        note_id = uuid.uuid4().hex
+        if at is None:
+            w, h = self.view_size()
+            k = self.free_scale()
+            at = ((w / 2 - self.pan[0]) / k - NOTE_SIZE_MM[0] / 2, (h / 2 - self.pan[1]) / k - NOTE_SIZE_MM[1] / 2)
+        seed = self._free_seed()
+
+        def fn(s):
+            merged = layout_settings(s)
+            merged["mode"] = "free"
+            s["layout"] = merged
+            _seed_free(s, seed)
+            s.setdefault("notes", []).append({"id": note_id, "text": text, "x": round(at[0], 3), "y": round(at[1], 3),
+                                              "w": NOTE_SIZE_MM[0], "h": NOTE_SIZE_MM[1]})
+        if self.edit("Add note", fn):
+            self.select([], notes=[note_id])
+        return note_id
+
+    def set_note_text(self, note_id, text):
+        def fn(s):
+            for n in s.get("notes", []):
+                if n.get("id") == note_id:
+                    n["text"] = text
+        return self.edit("Edit note", fn, key=("note", note_id))
+
+    def remove_notes(self, note_ids):
+        gone = set(note_ids)
+        return self.edit("Remove note", lambda s: s.__setitem__(
+            "notes", [n for n in s.get("notes", []) if n.get("id") not in gone]))
+
+    def edit_note_dialog(self, note_id):
+        note = next((n for n in notes_of(self.board.settings) if n["id"] == note_id), None)
+        if note is None:
+            return False
+        text, ok = QInputDialog.getMultiLineText(self, "Note", "Text", note["text"])
+        return ok and self.set_note_text(note_id, text)
+
+    def duplicate_board(self):
+        """Add a copy of this board to the project, next to it, as one undo step, and open it."""
+        window = self.main_window
+        taken = {n.name for n in iter_nodes(self.project.root)}
+        name, i = f"{self.board.name} copy", 2
+        while name in taken:
+            name, i = f"{self.board.name} copy {i}", i + 1
+        new = Board(name, copy.deepcopy(self.board.settings))
+        window.push_add_nodes([new], "Duplicate board", folder=window.parent_folder(self.board) or self.project.root)
+        window.open_item(new)
+        return new
+
+    def set_export(self, **values):
+        unknown = set(values) - set(DEFAULT_EXPORT)
+        if unknown:
+            raise ValueError(f"unknown export setting: {sorted(unknown)}")
+
+        def fn(s):
+            merged = export_settings(s)
+            merged.update(values)
+            s["export"] = export_settings({"export": merged})
+        return self.edit("Change figure export", fn, key=("export",) + tuple(sorted(values)))
+
+    def paste_format(self):
+        """Paste the copied graph format on every selected graph as one undo step. Returns how many graphs changed."""
+        fmt = clipboard.graph_format
+        if fmt is None:
+            return 0
+        changes = []
+        for graph in self.selected_graphs():
+            before = copy.deepcopy(graph.settings)
+            after = copy.deepcopy(before)
+            st.apply_format(after, copy.deepcopy(fmt))
+            if after != before:
+                changes.append((graph, before, after))
+        if not changes:
+            return 0
+        stack = self.main_window.undo_stack
+        stack.beginMacro("Paste graph format")
+        for graph, before, after in changes:
+            stack.push(SettingsCommand(self.graph_hub, graph, before, after, "Paste graph format", None))
+        stack.endMacro()
+        return len(changes)
+
+    def can_paste_format(self):
+        return clipboard.graph_format is not None and bool(self.selected_graphs())
+
+    # Figure
+
+    def export_figure(self, path, fmt=None, dpi=None, width_mm=None, selected_only=False, letters=None):
+        """Write the board (or only the selected graphs) as a Figure. fmt, dpi, width_mm and letters (panel
+        letters) default to the board's export settings. Returns (path, width_mm, height_mm)."""
+        ex = self.export_settings()
+        graphs = self.selected_graphs() if selected_only and self.selected else self.graphs()
+        if not graphs:
+            raise ValueError("The board has no graphs to export.")
+        layout = self.figure_layout(graphs)
+        return figure.export_figure(layout, self.scenes(), path, fmt or Path(path).suffix.lstrip(".") or ex["format"],
+                                    ex["dpi"] if dpi is None else dpi,
+                                    ex["width_mm"] if width_mm is None else width_mm,
+                                    ex["panel_letters"] if letters is None else letters)
+
+    def figure_size(self, width_mm=None, selected_only=False):
+        graphs = self.selected_graphs() if selected_only and self.selected else self.graphs()
+        if not graphs:
+            return 0.0, 0.0
+        ex = self.export_settings()
+        return figure.figure_size(self.figure_layout(graphs), ex["width_mm"] if width_mm is None else width_mm)
+
+    def export_to(self, path, **kwargs):
+        try:
+            self.export_figure(path, **kwargs)
+        except Exception as e:
+            self.main_window.show_error(f"Could not export {self.board.name}.", str(e))
+            return False
+        self.main_window.status_message(f"Exported {path}")
+        return True
+
+    def export_dialog(self):
+        fmt = self.export_settings()["format"]
+        path, _ = QFileDialog.getSaveFileName(self, "Export figure", f"{self.board.name}.{fmt}", FILE_FILTERS[fmt])
+        return self.export_to(path, selected_only=self.panel.selected_only()) if path else False
+
+    # Drops from the Project tree
+
+    def graphs_from_ids(self, ids):
+        wanted = set(ids)
+        out = []
+        for node in iter_nodes(self.project.root):
+            if node.id in wanted:
+                found = [n for n in iter_nodes(node) if isinstance(n, Graph)] if isinstance(node, Folder) else \
+                    [node] if isinstance(node, Graph) else []
+                out += [g for g in found if g not in out]
+        return out
+
+
+class BoardCanvas(QWidget):
+    """Draws the cards and handles selection, handle drags, Free moves, pan, zoom and drops."""
+
+    def __init__(self, editor):
+        super().__init__()
+        self.editor = editor
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setAcceptDrops(True)
+        self.setMinimumSize(200, 150)
+        self._geo = None
+        self._scroll = [0.0, 0.0]
+        self._hover = None
+        self._press = None
+        self._drag = None
+
+    # Geometry
+
+    def invalidate(self):
+        self._geo = None
+        self.update()
+
+    def geometry_now(self):
+        if self._geo is None:
+            self._geo = self.editor.geometry(self.width(), self.height(), tuple(self._scroll))
+        return self._geo
+
+    def resizeEvent(self, event):
+        self._geo = None
+        super().resizeEvent(event)
+
+    def area_rect(self, pl):
+        """The view rect of a graph: its card in Free mode, otherwise its cell grown by half of the gap."""
+        geo = self.geometry_now()
+        if self.editor.is_free():
+            return geo.rect_to_view(pl.card)
+        return geo.rect_to_view(geo.layout.expanded(pl.cell))
+
+    def note_rect(self, note):
+        return self.geometry_now().rect_to_view(QRectF(note["x"], note["y"], note["w"], note["h"]))
+
+    def number_rect(self, pl):
+        area = self.area_rect(pl)
+        # The panel letter is drawn at the top-left corner, so the number moves to the top-right.
+        if self.editor.export_settings()["panel_letters"]:
+            return QRectF(area.right() - NUMBER_PX, area.top(), NUMBER_PX, NUMBER_PX)
+        return QRectF(area.left(), area.top(), NUMBER_PX, NUMBER_PX)
+
+    def tab_rect(self, pl, name):
+        area = self.area_rect(pl)
+        width = QFontMetricsF(self.font()).horizontalAdvance(name) + 12 + TRASH_PX
+        return QRectF(area.left(), area.top() - TAB_H, min(max(width, 70.0), 220.0), TAB_H)
+
+    def trash_rect(self, tab):
+        return QRectF(tab.right() - TRASH_PX, tab.top(), TRASH_PX, tab.height())
+
+    def graph_name(self, graph_id):
+        return next((g.name for g in self.editor.graphs() if g.id == graph_id), "")
+
+    def hit(self, pos):
+        """('trash', id), ('tab', id), ('note', id), ('card', id) or None."""
+        geo = self.geometry_now()
+        if self._hover is not None:
+            pl = next((p for p in geo.layout.placements if p.graph_id == self._hover), None)
+            if pl is not None:
+                tab = self.tab_rect(pl, self.graph_name(pl.graph_id))
+                if self.trash_rect(tab).contains(pos):
+                    return ("trash", pl.graph_id)
+                if tab.contains(pos):
+                    return ("tab", pl.graph_id)
+        if self.editor.is_free():
+            for note in reversed(self.editor.notes()):
+                if self.note_rect(note).contains(pos):
+                    return ("note", note["id"])
+        for pl in geo.layout.placements:
+            if self.number_rect(pl).contains(pos):
+                return ("tab", pl.graph_id)
+        for pl in reversed(geo.layout.placements):
+            if self.area_rect(pl).contains(pos):
+                return ("card", pl.graph_id)
+        return None
+
+    def slot_at(self, pos):
+        """The cell index under pos, or None. Free boards have no cells."""
+        geo = self.geometry_now()
+        for j, _, _, rect in geo.layout.cells:
+            if geo.rect_to_view(geo.layout.expanded(rect)).contains(pos):
+                return j
+        return None
+
+    # Painting
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(VIEW_BACKGROUND))
+        graphs = self.editor.graphs()
+        free = self.editor.is_free()
+        notes = self.editor.notes() if free else []
+        if not graphs and not notes:
+            p.setPen(QColor(theme.TEXT3))
+            p.drawText(self.rect(), Qt.AlignCenter, "Drag graphs here from the Project panel.")
+            return
+        geo = self.geometry_now()
+        lay, k = geo.layout, geo.scale
+        p.setRenderHint(QPainter.Antialiasing, True)
+        occupied = {pl.index for pl in lay.placements}
+        for j, _, _, rect in lay.cells:
+            view = geo.rect_to_view(lay.expanded(rect))
+            if j in occupied:
+                p.fillRect(view, QColor("#FFFFFF"))
+            else:
+                pen = QPen(QColor(theme.LINE2), 1, Qt.DashLine)
+                p.setPen(pen)
+                p.setBrush(Qt.NoBrush)
+                p.drawRect(geo.rect_to_view(rect))
+        if free:
+            for pl in lay.placements:
+                p.fillRect(geo.rect_to_view(pl.card), QColor("#FFFFFF"))
+        figure.draw_layout(p, lay, self.editor.scenes(), k, geo.origin, self.editor.export_settings()["panel_letters"])
+        if free:
+            for note in notes:
+                self._paint_note(p, note, k)
+        selected = set(self.editor.selected)
+        for pl in lay.placements:
+            if pl.graph_id in selected:
+                p.setPen(QPen(QColor(theme.ORANGE), 2))
+                p.setBrush(Qt.NoBrush)
+                p.drawRect(geo.rect_to_view(pl.card).adjusted(-1, -1, 1, 1))
+        if self._drag is not None and self._drag["active"] and self._drag["kind"] == "handle":
+            slot = self.slot_at(self._drag["pos"])
+            if slot is not None:
+                _, _, _, rect = lay.cells[slot]
+                p.setPen(QPen(QColor(theme.ACCENT), 2, Qt.DashLine))
+                p.setBrush(Qt.NoBrush)
+                p.drawRect(geo.rect_to_view(lay.expanded(rect)))
+        for pl in lay.placements:
+            self._paint_handle(p, pl, pl.graph_id in selected)
+        p.end()
+
+    def _paint_note(self, p, note, k):
+        rect = self.note_rect(note)
+        selected = note["id"] in self.editor.selected_notes
+        p.setPen(QPen(QColor(theme.ORANGE if selected else theme.LINE2), 2 if selected else 1))
+        p.setBrush(QColor(NOTE_FILL))
+        p.drawRect(rect)
+        font = QFont(p.font())
+        font.setPixelSize(max(round(NOTE_TEXT_MM * k), 5))
+        p.save()
+        p.setFont(font)
+        p.setPen(QColor(theme.INK))
+        p.setClipRect(rect)
+        p.drawText(rect.adjusted(6, 4, -6, -4), Qt.AlignTop | Qt.AlignLeft | Qt.TextWordWrap, note["text"])
+        p.restore()
+
+    def _paint_handle(self, p, pl, selected):
+        color = QColor(theme.ORANGE if selected else theme.ACCENT)
+        dragging = self._drag is not None and self._drag["active"] and self._drag["kind"] == "handle" \
+            and self._drag["id"] == pl.graph_id
+        if pl.graph_id == self._hover or dragging:
+            name = self.graph_name(pl.graph_id)
+            tab = self.tab_rect(pl, name)
+            if dragging:
+                tab.moveTo(self._drag["pos"].x() - 10, self._drag["pos"].y() - TAB_H / 2)
+            p.setPen(QPen(color, 1))
+            p.setBrush(QColor("#FFFFFF"))
+            p.drawRoundedRect(tab, 4, 4)
+            p.setPen(QColor(theme.INK))
+            text = QRectF(tab.left() + 6, tab.top(), tab.width() - TRASH_PX - 8, tab.height())
+            p.drawText(text, Qt.AlignVCenter | Qt.AlignLeft,
+                       p.fontMetrics().elidedText(name, Qt.ElideRight, int(text.width())))
+            theme.icon("Delete").paint(p, self.trash_rect(tab).adjusted(4, 4, -4, -4).toRect())
+        else:
+            square = self.number_rect(pl)
+            p.setPen(Qt.NoPen)
+            p.setBrush(color)
+            p.drawRect(square)
+            p.setPen(QColor("#FFFFFF"))
+            p.drawText(square, Qt.AlignCenter, str(pl.index + 1))
+
+    # Mouse and keys
+
+    def mouseMoveEvent(self, event):
+        pos = event.position()
+        press = self._press
+        if press is not None and event.buttons() & (Qt.LeftButton | Qt.MiddleButton):
+            if not press["active"] and (pos - press["start"]).manhattanLength() > DRAG_PX:
+                press["active"] = True
+            if press["active"]:
+                self._move_press(press, pos)
+            return
+        hit = self.hit(pos)
+        hover = hit[1] if hit and hit[0] in ("tab", "card", "trash") else None
+        if hover != self._hover:
+            self._hover = hover
+            self.update()
+
+    def _move_press(self, press, pos):
+        press["pos"] = pos
+        kind = press["kind"]
+        if kind == "pan":
+            self.editor.pan = [press["pan0"][0] + pos.x() - press["start"].x(),
+                               press["pan0"][1] + pos.y() - press["start"].y()]
+            self.editor._view_moved()
+            return
+        if kind == "move":
+            k = self.editor.free_scale()
+            self.editor.preview_move = (set(press["ids"]), set(press["notes"]),
+                                        (pos.x() - press["start"].x()) / k, (pos.y() - press["start"].y()) / k)
+            self._geo = None
+        else:
+            self._drag = press
+        self.update()
+
+    def mousePressEvent(self, event):
+        self.setFocus()
+        pos = event.position()
+        free = self.editor.is_free()
+        if event.button() == Qt.MiddleButton and free:
+            self._press = {"kind": "pan", "start": pos, "pos": pos, "active": False, "pan0": list(self.editor.pan)}
+            return
+        if event.button() != Qt.LeftButton:
+            return
+        hit = self.hit(pos)
+        if hit is None:
+            self.editor.select([])
+            if free:
+                self._press = {"kind": "pan", "start": pos, "pos": pos, "active": False,
+                               "pan0": list(self.editor.pan)}
+            return
+        kind, gid = hit
+        if kind == "trash":
+            graph = next((g for g in self.editor.graphs() if g.id == gid), None)
+            if graph is not None:
+                self._hover = None
+                self.editor.remove_graph(graph)
+            return
+        if kind == "note":
+            if gid not in self.editor.selected_notes:
+                self.editor.select([], notes=[gid])
+            self._press = {"kind": "move", "id": gid, "ids": [], "notes": [gid], "start": pos, "pos": pos,
+                           "active": False, "additive": False}
+            return
+        additive = bool(event.modifiers() & (Qt.ControlModifier | Qt.ShiftModifier))
+        if additive:
+            self.editor.select([gid], additive=True)
+        elif free and gid in self.editor.selected:
+            pass
+        elif gid not in self.editor.selected or len(self.editor.selected) > 1:
+            self.editor.select([gid])
+        if free:
+            self._press = {"kind": "move", "id": gid, "ids": list(self.editor.selected) or [gid], "notes": [],
+                           "start": pos, "pos": pos, "active": False, "additive": additive}
+        elif kind == "tab":
+            self._press = {"kind": "handle", "id": gid, "start": pos, "pos": pos, "active": False}
+
+    def mouseReleaseEvent(self, event):
+        press, self._press, self._drag = self._press, None, None
+        preview, self.editor.preview_move = self.editor.preview_move, None
+        if press is not None and press["active"]:
+            if press["kind"] == "handle":
+                self.drop_handle(press["id"], event.position())
+            elif press["kind"] == "move" and preview is not None:
+                self.editor.move_items(preview[0], preview[2], preview[3], preview[1])
+        elif press is not None and press["kind"] == "move" and not press["additive"] and press["notes"] == [] \
+                and len(self.editor.selected) > 1:
+            self.editor.select([press["id"]])
+        self._geo = None
+        self.update()
+
+    def drop_handle(self, graph_id, pos):
+        """A handle dropped on a cell: the two graphs swap; on an empty cell the graph goes last."""
+        slot = self.slot_at(pos)
+        graphs = self.editor.graphs()
+        moved = next((g for g in graphs if g.id == graph_id), None)
+        if slot is None or moved is None:
+            return False
+        if slot < len(graphs):
+            return graphs[slot] is not moved and self.editor.swap_graphs(moved, graphs[slot])
+        return self.editor.add_graph(moved)
+
+    def mouseDoubleClickEvent(self, event):
+        hit = self.hit(event.position())
+        if hit is None:
+            return
+        if hit[0] == "note":
+            self.editor.edit_note_dialog(hit[1])
+        elif hit[0] == "card":
+            graph = next((g for g in self.editor.graphs() if g.id == hit[1]), None)
+            if graph is not None:
+                self.editor.main_window.open_item(graph)
+
+    def leaveEvent(self, event):
+        if self._press is None:
+            self._hover = None
+            self.update()
+        super().leaveEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Delete and (self.editor.selected or self.editor.selected_notes):
+            self.editor.remove_selected()
+        elif event.key() == Qt.Key_A and event.modifiers() & Qt.ControlModifier:
+            self.editor.select_all()
+        else:
+            super().keyPressEvent(event)
+
+    def wheelEvent(self, event):
+        delta = event.angleDelta().y() or event.angleDelta().x()
+        if self.editor.is_free():
+            self.editor.set_zoom(self.editor.zoom * ZOOM_STEP ** (delta / 120), event.position())
+            return
+        geo = self.geometry_now()
+        horizontal = geo.scroll_x and (not geo.scroll_y or event.modifiers() & Qt.ShiftModifier)
+        if not (geo.scroll_x or geo.scroll_y):
+            return
+        axis = 0 if horizontal else 1
+        self._scroll[axis] = max(self._scroll[axis] - delta, 0.0)
+        self._geo = None
+        self.update()
+
+    # Drops from the Project tree
+
+    def dragEnterEvent(self, event):
+        if dragged_node_ids(event.mimeData()):
+            event.acceptProposedAction()
+
+    dragMoveEvent = dragEnterEvent
+
+    def dropEvent(self, event):
+        graphs = self.editor.graphs_from_ids(dragged_node_ids(event.mimeData()))
+        if not graphs:
+            return
+        if self.editor.is_free():
+            at = self.geometry_now().to_board(event.position())
+            self.editor.add_graphs(graphs, at=(at.x(), at.y()))
+        else:
+            slot = self.slot_at(event.position())
+            index = slot if slot is not None and slot < len(self.editor.graphs()) else None
+            self.editor.add_graphs(graphs, index)
+        event.acceptProposedAction()
+
+
+class BoardPanel(QWidget):
+    """Layout, Graph format and Figure sections for the Properties area."""
+
+    def __init__(self, editor):
+        super().__init__()
+        self.editor = editor
+        self._loading = False
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(12, 10, 12, 10)
+        outer.setSpacing(8)
+
+        outer.addWidget(self._title("Layout"))
+        self.mode_buttons = {}
+
+        group = QButtonGroup(self)
+        group.setExclusive(True)
+        for mode, text in (("fit", "Fit"), ("grid", "Grid"), ("free", "Free")):
+            button = QPushButton(text)
+            button.setCheckable(True)
+            button.clicked.connect(lambda _=False, m=mode: self._set(mode=m))
+            group.addButton(button)
+            self.mode_buttons[mode] = button
+        buttons = QWidget()
+        buttons_layout = QHBoxLayout(buttons)
+        buttons_layout.setContentsMargins(0, 0, 0, 0)
+        for b in self.mode_buttons.values():
+            buttons_layout.addWidget(b, 1)
+        outer.addWidget(buttons)
+
+        form = QFormLayout()
+        form.setContentsMargins(0, 0, 0, 0)
+        self.cols = self._spin(QSpinBox(), 1, figure.MAX_GRID, lambda v: self._set(cols=int(v)))
+        self.rows = self._spin(QSpinBox(), 1, figure.MAX_GRID, lambda v: self._set(rows=int(v)))
+        self.h_offset = self._spin(QDoubleSpinBox(), 0, 1000, lambda v: self._set(h_offset_mm=float(v)), " mm")
+        self.v_offset = self._spin(QDoubleSpinBox(), 0, 1000, lambda v: self._set(v_offset_mm=float(v)), " mm")
+        form.addRow("Columns", self.cols)
+        form.addRow("Rows", self.rows)
+        form.addRow("Horizontal offset", self.h_offset)
+        form.addRow("Vertical offset", self.v_offset)
+        outer.addLayout(form)
+
+        outer.addWidget(self._title("View and notes"))
+        view_row = QWidget()
+        view_layout = QHBoxLayout(view_row)
+        view_layout.setContentsMargins(0, 0, 0, 0)
+        self.zoom_out_button = QPushButton("Zoom out")
+        self.zoom_in_button = QPushButton("Zoom in")
+        self.zoom_fit_button = QPushButton("Fit all")
+        self.zoom_out_button.clicked.connect(lambda: self.editor.zoom_out())
+        self.zoom_in_button.clicked.connect(lambda: self.editor.zoom_in())
+        self.zoom_fit_button.clicked.connect(lambda: self.editor.zoom_fit())
+        for b in (self.zoom_out_button, self.zoom_in_button, self.zoom_fit_button):
+            view_layout.addWidget(b, 1)
+        outer.addWidget(view_row)
+        self.zoom_label = QLabel()
+        self.zoom_label.setObjectName("EmptyHint")
+        outer.addWidget(self.zoom_label)
+        self.note_button = QPushButton("Add note")
+        self.note_button.clicked.connect(lambda: self.editor.add_note())
+        outer.addWidget(self.note_button)
+        self.duplicate_button = QPushButton("Duplicate board")
+        self.duplicate_button.clicked.connect(lambda: self.editor.duplicate_board())
+        outer.addWidget(self.duplicate_button)
+
+        outer.addWidget(self._title("Graph format"))
+        self.selection_label = QLabel()
+        self.paste_button = QPushButton("Paste graph format")
+        self.paste_button.clicked.connect(self.paste)
+        outer.addWidget(self.selection_label)
+        outer.addWidget(self.paste_button)
+
+        outer.addWidget(self._title("Figure"))
+        figure_form = QFormLayout()
+        figure_form.setContentsMargins(0, 0, 0, 0)
+        self.format = QComboBox()
+        for fmt in figure.FIGURE_FORMATS:
+            self.format.addItem(fmt.upper(), fmt)
+        self.format.currentIndexChanged.connect(lambda _: self._set_export(format=self.format.currentData()))
+        self.dpi = self._spin(QSpinBox(), 1, 2400, lambda v: self._set_export(dpi=int(v)), " dpi")
+        self.width_mm = self._spin(QDoubleSpinBox(), 0, 10000, lambda v: self._set_export(width_mm=float(v)), " mm")
+        self.width_mm.setSpecialValueText("Actual size")
+        self.width_preset = QComboBox()
+        for mm, text in WIDTH_PRESETS:
+            self.width_preset.addItem(text, mm)
+        self.width_preset.addItem("Custom", None)
+        self.width_preset.activated.connect(self._pick_width)
+        self.letters = QCheckBox("Panel letters (a), (b), (c)")
+        self.letters.toggled.connect(lambda on: self._set_export(panel_letters=bool(on)))
+        self.only_selected = QCheckBox("Selected graphs only")
+        self.only_selected.toggled.connect(lambda _: self._update_size())
+        self.size_label = QLabel()
+        self.size_label.setObjectName("EmptyHint")
+        figure_form.addRow("Format", self.format)
+        figure_form.addRow("Resolution", self.dpi)
+        figure_form.addRow("Width", self.width_preset)
+        figure_form.addRow("", self.width_mm)
+        outer.addLayout(figure_form)
+        outer.addWidget(self.letters)
+        outer.addWidget(self.only_selected)
+        outer.addWidget(self.size_label)
+        self.export_button = QPushButton("Export…")
+        self.export_button.clicked.connect(self.editor.export_dialog)
+        outer.addWidget(self.export_button)
+        outer.addStretch(1)
+        self.load()
+
+    def _title(self, text):
+        label = QLabel(text.upper())
+        label.setObjectName("PanelTitle")
+        return label
+
+    def _spin(self, spin, lo, hi, on_change, suffix=""):
+        spin.setRange(lo, hi)
+        if isinstance(spin, QDoubleSpinBox):
+            spin.setDecimals(1)
+            spin.setSingleStep(1.0)
+        spin.setSuffix(suffix)
+        spin.valueChanged.connect(lambda v: None if self._loading else on_change(v))
+        return spin
+
+    def selected_only(self):
+        return self.only_selected.isChecked()
+
+    def _set(self, **values):
+        if not self._loading:
+            self.editor.set_layout(**values)
+
+    def _set_export(self, **values):
+        if not self._loading:
+            self.editor.set_export(**values)
+        self._update_size()
+
+    def paste(self):
+        n = self.editor.paste_format()
+        self.editor.main_window.status_message(
+            f"Pasted the graph format on {n} graph{'s' if n != 1 else ''}" if n else "Nothing changed")
+
+    def _pick_width(self, index):
+        mm = self.width_preset.itemData(index)
+        if mm is not None:
+            self.width_mm.setValue(mm)
+
+    def _update_size(self):
+        w, h = self.editor.figure_size(selected_only=self.selected_only())
+        self.size_label.setText(f"{w:.1f} × {h:.1f} mm" if w else "No graphs")
+
+    def load(self):
+        """Show the current settings. Fit shows the columns and rows it picked."""
+        editor = self.editor
+        ls, ex = editor.layout_settings(), editor.export_settings()
+        self._loading = True
+        try:
+            self.mode_buttons[ls["mode"]].setChecked(True)
+            cols, rows = ls["cols"], ls["rows"]
+            if ls["mode"] != "grid":
+                lay = editor.figure_layout()
+                cols, rows = min(lay.cols, figure.MAX_GRID), min(lay.rows, figure.MAX_GRID)
+            self.cols.setValue(cols)
+            self.rows.setValue(rows)
+            self.cols.setEnabled(ls["mode"] == "grid")
+            self.rows.setEnabled(ls["mode"] == "grid")
+            self.h_offset.setValue(ls["h_offset_mm"])
+            self.v_offset.setValue(ls["v_offset_mm"])
+            self.format.setCurrentIndex(self.format.findData(ex["format"]))
+            self.dpi.setValue(ex["dpi"])
+            self.width_mm.setValue(ex["width_mm"])
+            preset = self.width_preset.findData(ex["width_mm"])
+            self.width_preset.setCurrentIndex(preset if preset >= 0 else self.width_preset.count() - 1)
+            self.letters.setChecked(ex["panel_letters"])
+            free = ls["mode"] == "free"
+            for b in (self.zoom_out_button, self.zoom_in_button, self.zoom_fit_button):
+                b.setEnabled(free)
+            self.zoom_label.setText(f"Zoom {editor.zoom * 100:.0f}%" if free else "Zoom works in Free layout")
+            n = len(editor.selected)
+            self.selection_label.setText(f"{n} graph{'s' if n != 1 else ''} selected")
+            self.paste_button.setEnabled(editor.can_paste_format())
+            fmt = clipboard.graph_format
+            if fmt is None:
+                tip = "Copy a graph format in a graph tab first"
+            elif fmt["scope"] == "style":
+                tip = f"Style only from {clipboard.graph_source}"
+            else:
+                tip = f"Style and layout from {clipboard.graph_source}"
+            self.paste_button.setToolTip(tip)
+            self.export_button.setEnabled(bool(editor.graphs()))
+            self._update_size()
+        finally:
+            self._loading = False
+
+
+def _board_editor(window):
+    editor = window.current_editor()
+    return editor if isinstance(editor, BoardEditor) else None
+
+
+def install(window):
+    """Register the board editor, the board commands and their Plot > Board menu entries."""
+    board_hub_for(window)
+    window.register_editor("board", lambda item, win: BoardEditor(item, win))
+    reg = window.commands.register
+
+    def in_board():
+        return _board_editor(window) is not None
+
+    def has_graphs():
+        ed = _board_editor(window)
+        return ed is not None and bool(ed.graphs())
+
+    def call(fn):
+        def run():
+            ed = _board_editor(window)
+            if ed is not None:
+                fn(ed)
+        return run
+
+    def paste_enabled():
+        ed = _board_editor(window)
+        return ed is not None and ed.can_paste_format()
+
+    def has_selection():
+        ed = _board_editor(window)
+        return ed is not None and bool(ed.selected or ed.selected_notes)
+
+    reg(Command("board.fit", "Fit layout", "Fit_to_Window", "", "Arrange all graphs to fill the board",
+                call(lambda ed: ed.set_layout(mode="fit")), in_board))
+    reg(Command("board.grid", "Grid layout", "Board", "", "Arrange the graphs on a grid of columns and rows",
+                call(lambda ed: ed.set_layout(mode="grid")), in_board))
+    def in_free():
+        ed = _board_editor(window)
+        return ed is not None and ed.is_free()
+
+    reg(Command("board.free", "Free layout", "Board", "", "Place the graph cards anywhere on the board",
+                call(lambda ed: ed.set_layout(mode="free")), in_board))
+    reg(Command("board.zoom_in", "Zoom in", "Zoom", "", "Zoom in on the board",
+                call(lambda ed: ed.zoom_in()), in_free))
+    reg(Command("board.zoom_out", "Zoom out", "Zoom", "", "Zoom out of the board",
+                call(lambda ed: ed.zoom_out()), in_free))
+    reg(Command("board.zoom_fit", "Zoom to fit", "Rescale", "", "Show every card on the board",
+                call(lambda ed: ed.zoom_fit()), in_free))
+    reg(Command("board.add_note", "Add note", "Note", "", "Put a memo card on the board",
+                call(lambda ed: ed.add_note()), in_board))
+    reg(Command("board.duplicate", "Duplicate board", "Duplicate", "", "Add a copy of this board to the project",
+                call(lambda ed: ed.duplicate_board()), in_board))
+    reg(Command("board.paste_format", "Paste Graph Format", "Paste", "",
+                "Paste the copied graph format on the selected graphs",
+                call(lambda ed: ed.panel.paste()), paste_enabled))
+    reg(Command("board.remove", "Remove from board", "Delete", "", "Take the selected graphs off this board",
+                call(lambda ed: ed.remove_selected()), has_selection))
+    reg(Command("board.export_figure", "Export Figure", "Figure", "", "Export the board as one figure (PNG, TIF, JPG, PDF, SVG)",
+                call(lambda ed: ed.export_dialog()), has_graphs))
+
+    sub = window.menu("Plot").addMenu("Board")
+    for cid in ("board.fit", "board.grid", "board.free", "board.zoom_in", "board.zoom_out", "board.zoom_fit",
+                "board.add_note", "board.duplicate", "board.paste_format", "board.remove", "board.export_figure"):
+        sub.addAction(window.commands.action(cid))
+    for cid in ("board.fit", "board.grid", "board.free", "board.zoom_in", "board.zoom_out", "board.zoom_fit",
+                "board.add_note", "board.duplicate", "board.paste_format", "board.export_figure"):
+        window.add_to_toolbar(cid, "board")
+
+    def sync(*_):
+        window.commands.refresh()
+
+    def on_current(editor):
+        if isinstance(editor, BoardEditor) and not getattr(editor, "_synced", False):
+            editor.selection_changed.connect(sync)
+            editor.changed.connect(sync)
+            editor.view_changed.connect(sync)
+            editor._synced = True
+
+    window.current_editor_changed.connect(on_current)
+

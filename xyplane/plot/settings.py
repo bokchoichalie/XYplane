@@ -1,0 +1,236 @@
+"""Graph.settings: defaults, lookups and graph-format copy.
+
+Keys (all optional, missing keys take the defaults below):
+  page {width_mm, height_mm, background}
+  frame {left_mm, top_mm, width_mm, height_mm, line_width, color}
+  text {family, tick_pt, title_pt, color}      ticks {major_pt, minor_pt, width_pt, label_gap_pt}
+  legend {show, place, font_pt, line_width}
+  series [{book, sheet, x, y, y_err, x_id, y_id, y_err_id, kind, style{}, name, layer}]
+  layers [{x_range, x_scale, x_step, x_title, x_minor, x_ticks, x_labels, x_line, y_*, top_*, right_*}]
+  annotations [{id, type, name, ...}]
+Only layers[0] is drawn.
+"""
+
+import copy
+import uuid
+
+PT_PER_MM = 72.0 / 25.4
+
+PALETTE = ("#515151", "#F14040", "#1A6FDF", "#37AD6B", "#B177DE", "#CC9900",
+           "#00CBCC", "#7D4E4E", "#8E8E00", "#FB6501", "#6699CC", "#6FB802")
+FIRST_LINE_COLOR = "#000000"
+MARKER_ORDER = ("square", "circle", "triangle_up", "triangle_down", "diamond")
+DASHES = ("solid", "dash", "dot", "dashdot", "dashdotdot", "shortdash", "shortdot", "shortdashdot")
+KINDS = ("line", "scatter", "line+symbol", "column", "bar", "area")
+KIND_LABELS = {"line": "Line", "scatter": "Scatter", "line+symbol": "Line + Symbol",
+               "column": "Column", "bar": "Bar", "area": "Area"}
+_KIND_ALIASES = {"symbol": "scatter", "box": "column", "hist": "column", "line_symbol": "line+symbol"}
+LEGEND_PLACES = ("inside_top_left", "inside_top_right", "inside_bottom_right", "outside_left", "outside_right")
+AXES = ("x", "y", "top", "right")
+AXIS_LABELS = {"x": "X axis", "y": "Y axis", "top": "Top axis", "right": "Right axis"}
+ANNOTATION_TYPES = ("text", "line", "arrow", "rect", "ellipse")
+ANNOTATION_LABELS = {"text": "Text", "line": "Line", "arrow": "Arrow", "rect": "Rectangle", "ellipse": "Ellipse"}
+
+DEFAULTS = {
+    "page": {"width_mm": 272.29, "height_mm": 208.45, "background": "#FFFFFF"},
+    "frame": {"left_mm": 55.26, "top_mm": 18.48, "width_mm": 185.76, "height_mm": 149.61,
+              "line_width": 1.5, "color": "#000000"},
+    "text": {"family": "Arial", "tick_pt": 18.0, "title_pt": 22.0, "color": "#000000"},
+    "ticks": {"major_pt": 8.0, "minor_pt": 4.0, "width_pt": 1.5, "label_gap_pt": 10.0},
+    "legend": {"show": True, "place": "inside_top_left", "font_pt": 22.0, "line_width": 0.5},
+}
+AXIS_DEFAULTS = {"scale": "linear", "minor": 1, "ticks": True, "line": True}
+
+ANNOTATION_DEFAULTS = {
+    "text": {"text": "Text", "x_mm": 100.0, "y_mm": 100.0, "font_pt": 18.0, "bold": False, "italic": False,
+             "color": "#000000", "rotation": 0.0, "box_width": 0.0, "box_color": "#000000", "fill": False,
+             "fill_color": "#FFFFFF", "padding": 3.0, "family": "Arial"},
+    "line": {"x1": 0.0, "y1": 0.0, "x2": 1.0, "y2": 1.0, "color": "#000000", "width": 1.5, "dash": "solid",
+             "head_start": False, "head_end": False, "head_size": 10.0},
+    "arrow": {"x1": 0.0, "y1": 0.0, "x2": 1.0, "y2": 1.0, "color": "#000000", "width": 1.5, "dash": "solid",
+              "head_start": False, "head_end": True, "head_size": 10.0},
+    "rect": {"x_mm": 100.0, "y_mm": 100.0, "w_mm": 30.0, "h_mm": 20.0, "color": "#000000", "width": 1.0,
+             "dash": "solid", "fill": False, "fill_color": "#FFFFFF", "fill_opacity": 1.0},
+    "ellipse": {"x_mm": 100.0, "y_mm": 100.0, "w_mm": 30.0, "h_mm": 20.0, "color": "#000000", "width": 1.0,
+                "dash": "solid", "fill": False, "fill_color": "#FFFFFF", "fill_opacity": 1.0},
+}
+
+_MISSING = object()
+
+
+def canon_kind(kind):
+    kind = _KIND_ALIASES.get(kind, kind)
+    return kind if kind in KINDS else "line+symbol"
+
+
+def merged(defaults, given):
+    out = copy.deepcopy(defaults)
+    if isinstance(given, dict):
+        out.update(copy.deepcopy(given))
+    return out
+
+
+def effective(settings):
+    """The settings with every default filled in. The result is a copy; edit Graph.settings, not this."""
+    eff = {k: merged(v, settings.get(k)) for k, v in DEFAULTS.items()}
+    layers = settings.get("layers")
+    eff["layer"] = dict(layers[0]) if isinstance(layers, list) and layers and isinstance(layers[0], dict) else {}
+    eff["series"] = [s for s in settings.get("series", []) if isinstance(s, dict)]
+    eff["annotations"] = [a for a in settings.get("annotations", []) if isinstance(a, dict) and a.get("type") in ANNOTATION_TYPES]
+    return eff
+
+
+def axis_option(layer, axis, key, default=_MISSING):
+    full = f"{axis}_{key}"
+    if full in layer:
+        return layer[full]
+    if default is not _MISSING:
+        return default
+    if key == "labels":
+        return axis in ("x", "y")
+    return AXIS_DEFAULTS.get(key)
+
+
+def series_style(series, index, kind=None):
+    """The full style of one series: automatic values for what the series does not set."""
+    kind = canon_kind(series.get("kind") if kind is None else kind)
+    st = series.get("style") if isinstance(series.get("style"), dict) else {}
+    auto = FIRST_LINE_COLOR if index == 0 and kind == "line" else PALETTE[index % len(PALETTE)]
+    color = st.get("color") or auto
+    out = {
+        "color": color,
+        "linewidth": st.get("linewidth") or 0.5,
+        "dash": st.get("dash") or "solid",
+        "marker": st.get("marker") or MARKER_ORDER[index % len(MARKER_ORDER)],
+        "markersize": st.get("markersize") or 9.0,
+        "marker_color": st.get("marker_color") or color,
+        "opacity": st.get("opacity", 0.4 if kind == "area" else 1.0),
+    }
+    return out
+
+
+def new_id():
+    return uuid.uuid4().hex[:8]
+
+
+def new_annotation(kind, settings, **values):
+    """A new annotation dict named "Text 1", "Arrow 2" and so on. The caller stores it."""
+    n = 1 + sum(1 for a in settings.get("annotations", []) if a.get("type") == kind)
+    names = {a.get("name") for a in settings.get("annotations", [])}
+    while f"{ANNOTATION_LABELS[kind]} {n}" in names:
+        n += 1
+    ann = {"id": new_id(), "type": kind, "name": f"{ANNOTATION_LABELS[kind]} {n}"}
+    ann.update(copy.deepcopy(ANNOTATION_DEFAULTS[kind]))
+    ann.update(values)
+    return ann
+
+
+def get_path(root, path, default=None):
+    cur = root
+    for key in path:
+        try:
+            cur = cur[key]
+        except (KeyError, IndexError, TypeError):
+            return default
+    return cur
+
+
+def set_path(root, path, value):
+    """Set root[path[0]][path[1]]... and create the dicts on the way. `DELETE` removes the key."""
+    cur = root
+    for key, nxt in zip(path[:-1], path[1:]):
+        if isinstance(cur, list):
+            while len(cur) <= key:
+                cur.append({})
+        elif not isinstance(cur.get(key), (dict, list)):
+            cur[key] = [] if isinstance(nxt, int) else {}
+        cur = cur[key]
+    if value is DELETE:
+        if isinstance(cur, dict):
+            cur.pop(path[-1], None)
+    else:
+        cur[path[-1]] = value
+
+
+class _Delete:
+    def __repr__(self):
+        return "DELETE"
+
+
+DELETE = _Delete()
+
+
+def make_series(book, sheet, columns, kind):
+    """Series dicts for a Plot command. X is the first X-role column of the selection (else of the sheet),
+    every other numeric Y-role column is a Y, and a YErr column goes to the nearest Y before it."""
+    sheet_order = {c.id: n for n, c in enumerate(sheet.columns)}
+    cols = sorted(columns, key=lambda c: sheet_order.get(c.id, 1 << 30))
+    xcol = next((c for c in cols if c.role == "X" and c.is_numeric), None)
+    if xcol is None:
+        xcol = next((c for c in sheet.columns if c.role == "X" and c.is_numeric), None)
+    ys = [c for c in cols if c.role == "Y" and c.is_numeric]
+    if not ys:
+        raise ValueError("Select at least one numeric Y column.")
+    out = []
+    for y in ys:
+        s = {"book": book.name, "sheet": sheet.name, "x": xcol.name if xcol else "", "y": y.name,
+             "y_id": y.id, "kind": canon_kind(kind), "style": {}, "layer": 0}
+        if xcol is not None:
+            s["x_id"] = xcol.id
+        out.append(s)
+    for e in (c for c in cols if c.role == "YErr" and c.is_numeric):
+        before = [s for s in out if sheet_order.get(s["y_id"], -1) < sheet_order.get(e.id, 1 << 30)]
+        if before and "y_err" not in before[-1]:
+            before[-1]["y_err"], before[-1]["y_err_id"] = e.name, e.id
+    return out
+
+
+# Graph format: what "Copy graph format" keeps.
+
+_STYLE_AXIS_KEYS = ("minor", "ticks", "labels", "line")
+_ALL_AXIS_KEYS = ("range", "scale", "step")
+
+
+def extract_format(settings, scope):
+    """A copy of the look of a graph. scope 'style' keeps only the look; 'all' adds ranges, scales, sizes
+    and legend position. Data references, axis title text and annotations are never copied."""
+    if scope not in ("style", "all"):
+        raise ValueError(f"scope must be 'style' or 'all', not {scope!r}")
+    eff = effective(settings)
+    layer = eff["layer"]
+    fmt = {"scope": scope,
+           "text": copy.deepcopy(eff["text"]), "ticks": copy.deepcopy(eff["ticks"]),
+           "frame": {k: eff["frame"][k] for k in ("line_width", "color")},
+           "legend": {k: eff["legend"][k] for k in ("show", "font_pt", "line_width")},
+           "axes": {ax: {k: layer[f"{ax}_{k}"] for k in _STYLE_AXIS_KEYS if f"{ax}_{k}" in layer} for ax in AXES},
+           "series": [copy.deepcopy(s.get("style") or {}) for s in eff["series"]]}
+    if scope == "all":
+        fmt["frame"].update({k: eff["frame"][k] for k in ("left_mm", "top_mm", "width_mm", "height_mm")})
+        fmt["page"] = {k: eff["page"][k] for k in ("width_mm", "height_mm", "background")}
+        fmt["legend"]["place"] = eff["legend"]["place"]
+        for ax in AXES:
+            fmt["axes"][ax].update({k: layer[f"{ax}_{k}"] for k in _ALL_AXIS_KEYS if f"{ax}_{k}" in layer})
+        fmt["kinds"] = [s.get("kind") for s in eff["series"]]
+    return copy.deepcopy(fmt)
+
+
+def apply_format(settings, fmt):
+    """Paste a format onto settings (in place). Series styles go on in order; extra series go back to automatic."""
+    for key in ("text", "ticks", "frame", "legend", "page"):
+        if key in fmt:
+            settings.setdefault(key, {}).update(copy.deepcopy(fmt[key]))
+    layers = settings.setdefault("layers", [])
+    if not layers:
+        layers.append({})
+    layer = layers[0]
+    for ax, keys in fmt.get("axes", {}).items():
+        stale = [f"{ax}_{k}" for k in _STYLE_AXIS_KEYS + (_ALL_AXIS_KEYS if fmt.get("scope") == "all" else ())]
+        for name in stale:
+            layer.pop(name, None)
+        layer.update({f"{ax}_{k}": copy.deepcopy(v) for k, v in keys.items()})
+    for i, s in enumerate(settings.get("series", [])):
+        s["style"] = copy.deepcopy(fmt["series"][i]) if i < len(fmt["series"]) else {}
+        kinds = fmt.get("kinds")
+        if kinds and i < len(kinds) and kinds[i]:
+            s["kind"] = kinds[i]
+    return settings

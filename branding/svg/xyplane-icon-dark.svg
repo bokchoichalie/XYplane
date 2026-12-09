@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Deep Navy Background Gradient -->
+    <linearGradient id="bg-dark" x1="15%" y1="5%" x2="85%" y2="95%">
+      <stop offset="0%" stop-color="#0D345D"/>
+      <stop offset="50%" stop-color="#082344"/>
+      <stop offset="100%" stop-color="#05172E"/>
+    </linearGradient>
+
+    <!-- Subtle Top-Right Glow -->
+    <radialGradient id="glow-dark" cx="75%" cy="25%" r="55%">
+      <stop offset="0%" stop-color="#1E6A9E" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#05172E" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Mint to Orange Curve Gradient -->
+    <linearGradient id="curve-grad" x1="230" y1="785" x2="675" y2="365" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#18E5E0"/>
+      <stop offset="38%" stop-color="#2CE0C8"/>
+      <stop offset="68%" stop-color="#F29E38"/>
+      <stop offset="100%" stop-color="#FF761E"/>
+    </linearGradient>
+
+    <!-- Paper Plane Gradients -->
+    <linearGradient id="wing-mint" x1="610" y1="295" x2="835" y2="195" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22F0E2"/>
+      <stop offset="100%" stop-color="#0AC2CF"/>
+    </linearGradient>
+    <linearGradient id="fold-teal" x1="675" y1="325" x2="835" y2="195" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B7E96"/>
+      <stop offset="100%" stop-color="#089BB2"/>
+    </linearGradient>
+    <linearGradient id="wing-orange" x1="710" y1="360" x2="835" y2="195" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF6D1A"/>
+      <stop offset="100%" stop-color="#FFA63B"/>
+    </linearGradient>
+
+    <!-- Subtle Shadow for Paper Plane -->
+    <filter id="plane-shadow" x="-15%" y="-15%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="10" stdDeviation="10" flood-color="#020B18" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+
+  <!-- Rounded Square App Icon Base -->
+  <rect x="40" y="40" width="944" height="944" rx="212" ry="212" fill="url(#bg-dark)"/>
+  <rect x="40" y="40" width="944" height="944" rx="212" ry="212" fill="url(#glow-dark)"/>
+  <rect x="42" y="42" width="940" height="940" rx="210" ry="210" fill="none" stroke="#FFFFFF" stroke-opacity="0.09" stroke-width="4"/>
+
+  <!-- Subtle Coordinate Grid -->
+  <g stroke="#5FA8D3" stroke-opacity="0.16" stroke-width="3">
+    <!-- Vertical Grid Lines -->
+    <line x1="296" y1="260" x2="296" y2="796"/>
+    <line x1="368" y1="260" x2="368" y2="796"/>
+    <line x1="440" y1="260" x2="440" y2="796"/>
+    <line x1="512" y1="260" x2="512" y2="796"/>
+    <line x1="584" y1="260" x2="584" y2="796"/>
+    <line x1="656" y1="260" x2="656" y2="796"/>
+    <line x1="728" y1="260" x2="728" y2="796"/>
+    <!-- Horizontal Grid Lines -->
+    <line x1="224" y1="724" x2="770" y2="724"/>
+    <line x1="224" y1="652" x2="770" y2="652"/>
+    <line x1="224" y1="580" x2="770" y2="580"/>
+    <line x1="224" y1="508" x2="770" y2="508"/>
+    <line x1="224" y1="436" x2="770" y2="436"/>
+    <line x1="224" y1="364" x2="770" y2="364"/>
+    <line x1="224" y1="292" x2="770" y2="292"/>
+  </g>
+
+  <!-- Crisp White X and Y Axes -->
+  <g stroke="#FFFFFF" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Main Axes -->
+    <polyline points="224,218 224,796 802,796" fill="none" stroke-width="14"/>
+    <!-- Y-axis Ticks -->
+    <g stroke-width="8">
+      <line x1="224" y1="724" x2="246" y2="724"/>
+      <line x1="224" y1="652" x2="246" y2="652"/>
+      <line x1="224" y1="580" x2="246" y2="580"/>
+      <line x1="224" y1="508" x2="246" y2="508"/>
+      <line x1="224" y1="436" x2="246" y2="436"/>
+      <line x1="224" y1="364" x2="246" y2="364"/>
+      <line x1="224" y1="292" x2="246" y2="292"/>
+    </g>
+    <!-- X-axis Ticks -->
+    <g stroke-width="8">
+      <line x1="296" y1="796" x2="296" y2="774"/>
+      <line x1="368" y1="796" x2="368" y2="774"/>
+      <line x1="440" y1="796" x2="440" y2="774"/>
+      <line x1="512" y1="796" x2="512" y2="774"/>
+      <line x1="584" y1="796" x2="584" y2="774"/>
+      <line x1="656" y1="796" x2="656" y2="774"/>
+      <line x1="728" y1="796" x2="728" y2="774"/>
+    </g>
+  </g>
+
+  <!-- Axis Arrowheads -->
+  <polygon points="224,172 198,224 250,224" fill="#FFFFFF"/>
+  <polygon points="848,796 796,770 796,822" fill="#FFFFFF"/>
+
+  <!-- Rising Mint-to-Orange Data Curve -->
+  <path d="M 238 784 C 385 782, 470 658, 548 524 C 594 445, 628 404, 666 368"
+        fill="none"
+        stroke="url(#curve-grad)"
+        stroke-width="22"
+        stroke-linecap="round"/>
+
+  <!-- Geometric Mint & Orange Paper Plane -->
+  <g filter="url(#plane-shadow)">
+    <!-- Left/Upper Mint Wing -->
+    <polygon points="834,196 606,294 676,326" fill="url(#wing-mint)"/>
+    <!-- Center Fold Shadow (Deep Teal) -->
+    <polygon points="834,196 676,326 686,396 714,346" fill="url(#fold-teal)"/>
+    <!-- Underside Tail Accent (Deep Orange) -->
+    <polygon points="686,396 714,346 734,358" fill="#C94B12"/>
+    <!-- Right/Lower Orange Wing -->
+    <polygon points="834,196 714,346 782,386" fill="url(#wing-orange)"/>
+  </g>
+</svg>

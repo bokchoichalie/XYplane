@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>XYplane 그래프 기본 서식</title>
+<style>
+/* VOICE work: a print proof, exact and quiet
+   IDEA a journal figure proof at true size, with the press settings beside it
+   PICTURE two 90 mm figures (line series, scatter with error bars and fit) redrawn live from the settings
+   COLOUR white paper, XYplane navy ink, teal for the chosen option, orange for "recommended"
+   TYPE Segoe UI / Malgun Gothic for the page; the figure uses the chosen font
+   LAYOUT settings left, sticky proof right on a laptop; proof first, settings below on a phone */
+:root{color-scheme:light;--bg:#FFFFFF;--ink:#0B2242;--sub:#3B5578;--line:#DDE6F0;--line2:#CBD8E6;--teal:#0992AA;--teal2:#E3F4F6;--org:#FF6D1A;--panel:#F4F7FB}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 'Segoe UI Variable Text','Segoe UI','Malgun Gothic','Apple SD Gothic Neo',system-ui,sans-serif;overflow-x:clip}
+header{padding:20px max(4vw,16px) 14px;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:8px 16px;align-items:flex-end}
+h1{margin:0;font-size:clamp(26px,3vw,34px);line-height:1.1;letter-spacing:-.02em;font-weight:650}
+.lead{margin:0;color:var(--sub);flex-basis:100%;max-width:70ch}
+#msg{margin-left:auto;color:var(--sub);font-size:13px}
+.wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:28px;padding:18px max(4vw,16px) 48px;max-width:1240px}
+.set{display:grid;gap:14px}
+.row{display:grid;gap:6px}
+.row .lab{font-weight:600;font-size:14px}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.seg button{font:inherit;font-size:14px;min-height:40px;padding:0 12px;border-radius:6px;border:1px solid var(--line2);background:#FFFFFF;color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.seg button[aria-pressed=true]{background:var(--teal2);border-color:var(--teal);box-shadow:inset 0 0 0 1px var(--teal)}
+.seg button:focus-visible,#note:focus-visible,.zoom button:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+.rec{font-size:11px;color:#FFFFFF;background:var(--org);border-radius:3px;padding:0 5px;line-height:16px}
+.proof{position:sticky;top:12px;align-self:start;display:grid;gap:12px}
+.paper{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px;overflow-x:auto}
+.figs{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start}
+.fig{background:#FFFFFF;box-shadow:0 0 0 1px var(--line)}
+.cap{font-size:13px;color:var(--sub);margin:4px 0 0}
+.zoom{display:flex;gap:6px;align-items:center;font-size:13px;color:var(--sub)}
+.zoom button{font:inherit;font-size:13px;min-height:36px;padding:0 10px;border-radius:6px;border:1px solid var(--line2);background:#FFFFFF;cursor:pointer}
+.zoom button[aria-pressed=true]{border-color:var(--teal);background:var(--teal2)}
+table{border-collapse:collapse;width:100%;font-size:13px}
+td{padding:4px 6px;border-top:1px solid var(--line)}
+td:last-child{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+#note{width:100%;font:inherit;font-size:16px;border:1px solid var(--line2);border-radius:6px;padding:8px 10px;resize:vertical}
+@media(min-width:700px){#note{font-size:14px}}
+@media(max-width:860px){.wrap{grid-template-columns:minmax(0,1fr)}.proof{position:static;order:-1}}
+</style>
+</head>
+<body>
+<header>
+<h1>그래프 기본 서식</h1>
+<span id="msg" role="status"></span>
+<p class="lead">새 그래프가 처음 열릴 때의 서식이다. 항목을 누르면 오른쪽 그림이 바로 바뀐다. 주황 표시가 추천이다. 고른 값은 자동 저장되고 Claude가 읽는다. 다 고르면 대화창에 "골랐어"라고 적어 주세요.</p>
+</header>
+<div class="wrap">
+<div class="set" id="set"></div>
+<div class="proof">
+<div class="zoom"><span>보기</span><button type="button" data-z="1" aria-pressed="true">실제 크기</button><button type="button" data-z="2" aria-pressed="false">2배</button></div>
+<div class="paper"><div class="figs"><div><svg class="fig" id="figA"></svg><p class="cap">(a) Line Series</p></div><div><svg class="fig" id="figB"></svg><p class="cap">(b) Scatter + Y error + 직선 맞춤</p></div></div></div>
+<p class="cap">폭 90 mm(한 단). 모니터에 따라 실제 길이와 조금 다를 수 있다.</p>
+<table id="sum"></table>
+<label class="row"><span class="lab">메모</span><textarea id="note" rows="3" placeholder="더 바꾸고 싶은 점"></textarea></label>
+</div>
+</div>
+<script>
+{
+const OPTS = [
+  {k: 'aspect', label: '가로세로 비', rec: '4:3', opts: [['4:3', '4:3'], ['3:2', '3:2'], ['1:1', '1:1']]},
+  {k: 'frame', label: '축 틀', rec: 'box', opts: [['box', '상자(4면)'], ['l', 'L자(2면)']]},
+  {k: 'ticks', label: '눈금 방향', rec: 'in', opts: [['in', '안쪽'], ['out', '바깥쪽'], ['cross', '양쪽']]},
+  {k: 'minor', label: '보조 눈금', rec: 'on', opts: [['on', '있음'], ['off', '없음']]},
+  {k: 'font', label: '글꼴', rec: 'Arial', opts: [['Arial', 'Arial'], ['Times New Roman', 'Times New Roman']]},
+  {k: 'size', label: '글자 크기 (축 제목 / 눈금 숫자)', rec: '9/8', opts: [['8/7', '8 / 7 pt'], ['9/8', '9 / 8 pt'], ['10/9', '10 / 9 pt']]},
+  {k: 'lines', label: '선 굵기 (축 / 데이터)', rec: '0.75/1', opts: [['0.5/0.75', '0.5 / 0.75 pt'], ['0.75/1', '0.75 / 1 pt'], ['1/1.5', '1 / 1.5 pt']]},
+  {k: 'symbol', label: '기호 크기', rec: '5', opts: [['4', '4 pt'], ['5', '5 pt'], ['6', '6 pt']]},
+  {k: 'fill', label: '기호 채움', rec: 'solid', opts: [['solid', '채움'], ['open', '속 빔']]},
+  {k: 'colors', label: '색 순서', rec: 'xy', opts: [['xy', 'XYplane'], ['print', '흑백 인쇄 우선'], ['cb', '색각 이상 배려']]},
+  {k: 'legend', label: '범례', rec: 'in', opts: [['in', '안쪽, 틀 없음'], ['inbox', '안쪽, 틀 있음'], ['out', '바깥 오른쪽']]},
+  {k: 'grid', label: '격자', rec: 'off', opts: [['off', '없음'], ['on', '주 눈금에 옅게']]},
+  {k: 'unit', label: '단위 표기', rec: 'paren', opts: [['paren', 'Stress (MPa)'], ['slash', 'Stress / MPa'], ['bracket', 'Stress [MPa]']]},
+  {k: 'export', label: '내보내기 기본 형식', rec: 'pdf', opts: [['pdf', 'PDF (벡터)'], ['svg', 'SVG'], ['png', 'PNG 300 dpi']]},
+];
+const PALETTES = {
+  xy: ['#0B2242', '#FF6D1A', '#0992AA', '#6A4C93', '#2E8B57', '#C1272D'],
+  print: ['#000000', '#C0392B', '#1F5FBF', '#2E8B57', '#7F7F7F', '#8E44AD'],
+  cb: ['#000000', '#E69F00', '#56B4E9', '#009E73', '#0072B2', '#D55E00'],
+};
+const PT = 25.4 / 72;
+const cfg = Object.fromEntries(OPTS.map((o) => [o.k, o.rec]));
+let zoom = 1;
+let note = '';
+const el = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+
+const curve = (su, e0, end) => Array.from({length: 61}, (_, i) => { const e = end * i / 60; return [e, su * (1 - Math.exp(-e / e0))]; });
+const NOISE = [0.4, -0.6, 0.3, 0.8, -0.5, 0.2, -0.9, 0.6, -0.2];
+const PANELS = {
+  figA: {corner: 'br', xr: [0, 12], yr: [0, 500], xmaj: 2, xmin: 1, ymaj: 100, ymin: 50, xt: 'Strain', xu: '%', yt: 'Stress', yu: 'MPa',
+    series: [{name: 'Specimen 1', type: 'line', pts: curve(470, 1.6, 11)}, {name: 'Specimen 2', type: 'line', pts: curve(430, 1.4, 12)},
+      {name: 'Specimen 3', type: 'line', pts: curve(490, 1.9, 9.5)}]},
+  figB: {corner: 'tl', xr: [0, 5], yr: [0, 25], xmaj: 1, xmin: 0.5, ymaj: 5, ymin: 2.5, xt: 'Displacement', xu: 'mm', yt: 'Load', yu: 'kN',
+    series: [{name: 'Measured', type: 'scatter', pts: NOISE.map((n, i) => [0.5 * (i + 1), 5.05 * 0.5 * (i + 1) + 0.2 + n]), err: NOISE.map((n, i) => 0.6 + 0.08 * i)},
+      {name: 'Linear fit', type: 'fit', pts: [[0, 0.2], [4.8, 24.44]]}]},
+};
+
+function title(t, u) {
+  return cfg.unit === 'slash' ? `${t} / ${u}` : cfg.unit === 'bracket' ? `${t} [${u}]` : `${t} (${u})`;
+}
+function range(a, b, step) { const out = []; for (let v = a; v <= b + 1e-9; v += step) out.push(+v.toFixed(6)); return out; }
+function fmt(v) { return String(+v.toFixed(2)); }
+
+function symbol(shape, x, y, d, color, lw) {
+  const fill = cfg.fill === 'solid' ? color : '#FFFFFF';
+  const r = d / 2;
+  const a = `fill="${fill}" stroke="${color}" stroke-width="${lw}"`;
+  if (shape === 1) return `<rect x="${x - r * 0.9}" y="${y - r * 0.9}" width="${r * 1.8}" height="${r * 1.8}" ${a}/>`;
+  if (shape === 2) return `<path d="M${x} ${y - r * 1.1}L${x + r} ${y + r * 0.7}H${x - r}z" ${a}/>`;
+  return `<circle cx="${x}" cy="${y}" r="${r}" ${a}/>`;
+}
+
+function draw(id) {
+  const p = PANELS[id];
+  const [rw, rh] = cfg.aspect.split(':').map(Number);
+  const W = 90, H = W * rh / rw;
+  const [ft, fn] = cfg.size.split('/').map((v) => Number(v) * PT);
+  const [la, ld] = cfg.lines.split('/').map((v) => Number(v) * PT);
+  const sym = Number(cfg.symbol) * PT;
+  const colors = PALETTES[cfg.colors];
+  const tmaj = 1.2, tmin = 0.7;
+  const out = cfg.ticks === 'out' ? tmaj : cfg.ticks === 'cross' ? tmaj / 2 : 0;
+  const ylabW = Math.max(...range(p.yr[0], p.yr[1], p.ymaj).map((v) => fmt(v).length)) * fn * 0.56;
+  const names = p.series.map((s) => s.name);
+  const legW = 6.5 + Math.max(...names.map((n) => n.length)) * fn * 0.52;
+  const left = 1 + ft + 1.2 + ylabW + 0.8 + out;
+  const bottom = 1 + ft + 1.2 + fn + 0.6 + out;
+  const top = 2.5, right = 3 + (cfg.legend === 'out' ? legW + 1 : 0);
+  const x0 = left, x1 = W - right, y0 = top, y1 = H - bottom;
+  const sx = (v) => x0 + (v - p.xr[0]) / (p.xr[1] - p.xr[0]) * (x1 - x0);
+  const sy = (v) => y1 - (v - p.yr[0]) / (p.yr[1] - p.yr[0]) * (y1 - y0);
+  const box = cfg.frame === 'box';
+  let g = '', t = '';
+
+  if (cfg.grid === 'on') {
+    g += range(p.xr[0], p.xr[1], p.xmaj).slice(1, -1).map((v) => `M${sx(v)} ${y0}V${y1}`).join('');
+    g += range(p.yr[0], p.yr[1], p.ymaj).slice(1, -1).map((v) => `M${x0} ${sy(v)}H${x1}`).join('');
+    g = `<path d="${g}" stroke="#D5DCE6" stroke-width="${0.35 * PT}"/>`;
+  }
+  const tick = (len, axis) => {
+    const inn = cfg.ticks === 'in' ? len : cfg.ticks === 'cross' ? len / 2 : 0;
+    const ext = cfg.ticks === 'out' ? len : cfg.ticks === 'cross' ? len / 2 : 0;
+    return {inn, ext, axis};
+  };
+  let td = '';
+  const marks = (vals, len, horizontal) => vals.forEach((v) => {
+    const {inn, ext} = tick(len);
+    if (horizontal) {
+      const x = sx(v);
+      td += `M${x} ${y1 + ext}V${y1 - inn}`;
+      if (box) td += `M${x} ${y0 - ext}V${y0 + inn}`;
+    } else {
+      const y = sy(v);
+      td += `M${x0 - ext} ${y}H${x0 + inn}`;
+      if (box) td += `M${x1 + ext} ${y}H${x1 - inn}`;
+    }
+  });
+  const xmaj = range(p.xr[0], p.xr[1], p.xmaj), ymaj = range(p.yr[0], p.yr[1], p.ymaj);
+  marks(xmaj, tmaj, true); marks(ymaj, tmaj, false);
+  if (cfg.minor === 'on') {
+    marks(range(p.xr[0], p.xr[1], p.xmin).filter((v) => !xmaj.includes(v)), tmin, true);
+    marks(range(p.yr[0], p.yr[1], p.ymin).filter((v) => !ymaj.includes(v)), tmin, false);
+  }
+  const frame = box ? `M${x0} ${y0}H${x1}V${y1}H${x0}z` : `M${x0} ${y0}V${y1}H${x1}`;
+  g += `<path d="${frame}${td}" stroke="#000000" stroke-width="${la}" fill="none" stroke-linecap="square"/>`;
+
+  const style = `font-family="${esc(cfg.font)}, sans-serif" fill="#000000"`;
+  xmaj.forEach((v) => { t += `<text x="${sx(v)}" y="${y1 + out + 0.6 + fn * 0.78}" font-size="${fn}" text-anchor="middle" ${style}>${fmt(v)}</text>`; });
+  ymaj.forEach((v) => { t += `<text x="${x0 - out - 0.8}" y="${sy(v) + fn * 0.35}" font-size="${fn}" text-anchor="end" ${style}>${fmt(v)}</text>`; });
+  t += `<text x="${(x0 + x1) / 2}" y="${H - 1.2}" font-size="${ft}" text-anchor="middle" ${style}>${esc(title(p.xt, p.xu))}</text>`;
+  t += `<text transform="translate(${1 + ft * 0.8} ${(y0 + y1) / 2}) rotate(-90)" font-size="${ft}" text-anchor="middle" ${style}>${esc(title(p.yt, p.yu))}</text>`;
+
+  let d = '';
+  p.series.forEach((s, i) => {
+    const c = s.type === 'fit' ? colors[0] : colors[i % colors.length];
+    if (s.type !== 'scatter') {
+      const dash = s.type === 'fit' ? ` stroke-dasharray="${2 * ld * 2.5} ${ld * 2.5}"` : '';
+      d += `<path d="M${s.pts.map(([x, y]) => `${sx(x).toFixed(2)} ${sy(y).toFixed(2)}`).join('L')}" stroke="${c}" stroke-width="${ld}" fill="none" stroke-linejoin="round"${dash}/>`;
+    } else {
+      const cap = sym * 0.8;
+      d += `<path d="${s.pts.map(([x, y], k) => `M${sx(x)} ${sy(y + s.err[k])}V${sy(y - s.err[k])}M${sx(x) - cap / 2} ${sy(y + s.err[k])}h${cap}M${sx(x) - cap / 2} ${sy(y - s.err[k])}h${cap}`).join('')}" stroke="${c}" stroke-width="${la}"/>`;
+      d += s.pts.map(([x, y]) => symbol(i % 3, sx(x), sy(y), sym, c, la)).join('');
+    }
+  });
+
+  const lh = fn * 1.35;
+  const legH = names.length * lh;
+  const br = cfg.legend !== 'out' && p.corner === 'br';
+  const lx = cfg.legend === 'out' ? x1 + 2 : br ? x1 - legW - 3.5 : x0 + 2.2;
+  const ly = cfg.legend === 'out' ? y0 + 1 : br ? y1 - legH - 2 : y0 + 2;
+  let lg = '';
+  if (cfg.legend === 'inbox') lg += `<rect x="${lx - 1}" y="${ly - 0.8}" width="${legW + 1.2}" height="${legH + 1}" fill="#FFFFFF" stroke="#000000" stroke-width="${la}"/>`;
+  p.series.forEach((s, i) => {
+    const c = s.type === 'fit' ? colors[0] : colors[i % colors.length];
+    const y = ly + lh * (i + 0.5);
+    if (s.type === 'scatter') lg += symbol(i % 3, lx + 2.5, y, sym, c, la);
+    else lg += `<path d="M${lx} ${y}h5" stroke="${c}" stroke-width="${ld}"${s.type === 'fit' ? ` stroke-dasharray="${2 * ld * 2.5} ${ld * 2.5}"` : ''}/>`;
+    lg += `<text x="${lx + 6.5}" y="${y + fn * 0.35}" font-size="${fn}" ${style}>${esc(s.name)}</text>`;
+  });
+
+  const svg = el(id);
+  svg.setAttribute('viewBox', `0 0 ${W} ${H.toFixed(2)}`);
+  svg.style.width = `${W * zoom}mm`;
+  svg.style.height = `${H * zoom}mm`;
+  svg.innerHTML = g + d + lg + t;
+}
+
+function summary() {
+  const [ft, fn] = cfg.size.split('/');
+  const [la, ld] = cfg.lines.split('/');
+  const [rw, rh] = cfg.aspect.split(':').map(Number);
+  const rows = [['크기', `90 × ${(90 * rh / rw).toFixed(1)} mm`], ['축 제목 / 눈금 숫자', `${ft} / ${fn} pt`],
+    ['축 선 / 데이터 선', `${la} / ${ld} pt`], ['주 눈금 / 보조 눈금 길이', '1.2 / 0.7 mm'], ['기호', `${cfg.symbol} pt`]];
+  el('sum').innerHTML = rows.map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('');
+}
+
+function paintControls() {
+  document.querySelectorAll('.seg button').forEach((b) => b.setAttribute('aria-pressed', String(cfg[b.dataset.k] === b.dataset.v)));
+  if (document.activeElement !== el('note')) el('note').value = note;
+}
+function redraw() { draw('figA'); draw('figB'); summary(); paintControls(); }
+
+el('set').innerHTML = OPTS.map((o) => `<div class="row"><span class="lab">${o.label}</span><div class="seg" role="group" aria-label="${o.label}">` +
+  o.opts.map(([v, l]) => `<button type="button" data-k="${o.k}" data-v="${esc(v)}" aria-pressed="false">${esc(l)}${v === o.rec ? '<span class="rec">추천</span>' : ''}</button>`).join('') +
+  '</div></div>').join('');
+
+let db = null, col = null, notes = null, status = '';
+const queues = {}, timers = {};
+const show = (s) => { status = s; el('msg').textContent = s; };
+function save(key, data) {
+  if (!col) return;
+  const ref = key === '_note' ? notes : col.doc(key);
+  queues[key] = (queues[key] || Promise.resolve()).then(() => ref.set(data)).then(() => show('저장됨')).catch(() => show('저장 실패'));
+}
+document.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => {
+  cfg[b.dataset.k] = b.dataset.v;
+  redraw();
+  save(b.dataset.k, {value: b.dataset.v, at: Date.now()});
+}));
+document.querySelectorAll('.zoom button').forEach((b) => b.addEventListener('click', () => {
+  zoom = Number(b.dataset.z);
+  document.querySelectorAll('.zoom button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+  redraw();
+}));
+el('note').addEventListener('input', () => {
+  note = el('note').value;
+  clearTimeout(timers.n);
+  timers.n = setTimeout(() => save('_note', {text: note, at: Date.now()}), 700);
+});
+redraw();
+
+(async () => {
+  try { db = await window.claude?.use('db'); } catch (e) { db = null; }
+  if (!db) { show('저장소에 연결할 수 없다. 고른 값이 저장되지 않는다'); return; }
+  col = db.collection('choices');
+  notes = db.collection('notes').doc('main');
+  show('불러오는 중');
+  const timer = setTimeout(() => show('저장소 응답이 늦다'), 10000);
+  col.onSnapshot((snap) => {
+    clearTimeout(timer);
+    snap.docs.forEach((d) => {
+      const v = (d.data() || {}).value;
+      const o = OPTS.find((x) => x.k === d.id);
+      if (o && o.opts.some(([ov]) => ov === v)) cfg[d.id] = v;
+    });
+    if (status === '불러오는 중') show('');
+    redraw();
+  }, () => show('저장소 연결이 끊겼다'));
+  db.collection('notes').onSnapshot((snap) => {
+    const d = snap.docs.find((x) => x.id === 'main');
+    const v = d ? (d.data() || {}).text : '';
+    if (typeof v === 'string') { note = v; paintControls(); }
+  }, () => {});
+})();
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320">
+  <defs>
+    <linearGradient id="bg-dark-logo" x1="15%" y1="5%" x2="85%" y2="95%">
+      <stop offset="0%" stop-color="#0D345D"/>
+      <stop offset="50%" stop-color="#082344"/>
+      <stop offset="100%" stop-color="#05172E"/>
+    </linearGradient>
+    <linearGradient id="curve-grad-logo" x1="230" y1="785" x2="675" y2="365" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#18E5E0"/>
+      <stop offset="38%" stop-color="#2CE0C8"/>
+      <stop offset="68%" stop-color="#F29E38"/>
+      <stop offset="100%" stop-color="#FF761E"/>
+    </linearGradient>
+    <linearGradient id="wing-mint-logo" x1="610" y1="295" x2="835" y2="195" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22F0E2"/>
+      <stop offset="100%" stop-color="#0AC2CF"/>
+    </linearGradient>
+    <linearGradient id="fold-teal-logo" x1="675" y1="325" x2="835" y2="195" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B7E96"/>
+      <stop offset="100%" stop-color="#089BB2"/>
+    </linearGradient>
+    <linearGradient id="wing-orange-logo" x1="710" y1="360" x2="835" y2="195" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF6D1A"/>
+      <stop offset="100%" stop-color="#FFA63B"/>
+    </linearGradient>
+    <linearGradient id="xy-accent-dark" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#22F0E2"/>
+      <stop offset="100%" stop-color="#FF8C32"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Dark Banner Background -->
+  <rect x="0" y="0" width="1200" height="320" rx="32" fill="#061426"/>
+
+  <!-- Embedded Icon (scaled 0.25x at x=44, y=32 -> 256x256) -->
+  <g transform="translate(44, 32) scale(0.25)">
+    <rect x="40" y="40" width="944" height="944" rx="212" ry="212" fill="url(#bg-dark-logo)"/>
+    <rect x="42" y="42" width="940" height="940" rx="210" ry="210" fill="none" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="6"/>
+    <g stroke="#5FA8D3" stroke-opacity="0.18" stroke-width="4">
+      <line x1="296" y1="260" x2="296" y2="796"/>
+      <line x1="368" y1="260" x2="368" y2="796"/>
+      <line x1="440" y1="260" x2="440" y2="796"/>
+      <line x1="512" y1="260" x2="512" y2="796"/>
+      <line x1="584" y1="260" x2="584" y2="796"/>
+      <line x1="656" y1="260" x2="656" y2="796"/>
+      <line x1="728" y1="260" x2="728" y2="796"/>
+      <line x1="224" y1="724" x2="770" y2="724"/>
+      <line x1="224" y1="652" x2="770" y2="652"/>
+      <line x1="224" y1="580" x2="770" y2="580"/>
+      <line x1="224" y1="508" x2="770" y2="508"/>
+      <line x1="224" y1="436" x2="770" y2="436"/>
+      <line x1="224" y1="364" x2="770" y2="364"/>
+      <line x1="224" y1="292" x2="770" y2="292"/>
+    </g>
+    <g stroke="#FFFFFF" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="224,218 224,796 802,796" fill="none" stroke-width="16"/>
+      <g stroke-width="9">
+        <line x1="224" y1="724" x2="246" y2="724"/>
+        <line x1="224" y1="652" x2="246" y2="652"/>
+        <line x1="224" y1="580" x2="246" y2="580"/>
+        <line x1="224" y1="508" x2="246" y2="508"/>
+        <line x1="224" y1="436" x2="246" y2="436"/>
+        <line x1="224" y1="364" x2="246" y2="364"/>
+        <line x1="224" y1="292" x2="246" y2="292"/>
+        <line x1="296" y1="796" x2="296" y2="774"/>
+        <line x1="368" y1="796" x2="368" y2="774"/>
+        <line x1="440" y1="796" x2="440" y2="774"/>
+        <line x1="512" y1="796" x2="512" y2="774"/>
+        <line x1="584" y1="796" x2="584" y2="774"/>
+        <line x1="656" y1="796" x2="656" y2="774"/>
+        <line x1="728" y1="796" x2="728" y2="774"/>
+      </g>
+    </g>
+    <polygon points="224,172 198,224 250,224" fill="#FFFFFF"/>
+    <polygon points="848,796 796,770 796,822" fill="#FFFFFF"/>
+    <path d="M 238 784 C 385 782, 470 658, 548 524 C 594 445, 628 404, 666 368"
+          fill="none" stroke="url(#curve-grad-logo)" stroke-width="24" stroke-linecap="round"/>
+    <polygon points="834,196 606,294 676,326" fill="url(#wing-mint-logo)"/>
+    <polygon points="834,196 676,326 686,396 714,346" fill="url(#fold-teal-logo)"/>
+    <polygon points="686,396 714,346 734,358" fill="#C94B12"/>
+    <polygon points="834,196 714,346 782,386" fill="url(#wing-orange-logo)"/>
+  </g>
+
+  <!-- Wordmark -->
+  <text x="348" y="176"
+        font-family="'Inter', 'Segoe UI', 'Helvetica Neue', 'DejaVu Sans', Arial, sans-serif"
+        font-size="136"
+        letter-spacing="-2">
+    <tspan font-weight="800" fill="#FFFFFF">XY</tspan><tspan font-weight="300" fill="#D5E4F5">plane</tspan>
+  </text>
+
+  <!-- Accent Underline Bar & Tagline -->
+  <rect x="352" y="236" width="140" height="5" rx="2.5" fill="url(#xy-accent-dark)"/>
+  <text x="512" y="247"
+        font-family="'Inter', 'Segoe UI', 'Helvetica Neue', 'DejaVu Sans', Arial, sans-serif"
+        font-size="24"
+        font-weight="400"
+        letter-spacing="2.2"
+        fill="#7EA1C4">SCIENTIFIC GRAPHING &amp; ANALYSIS</text>
+</svg>

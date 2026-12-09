@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>XYplane 개발 위키</title>
+<style>
+/* VOICE work: a calm engineering logbook, dense and exact
+   IDEA the project's own XY plot: development steps as points on an axis, filled when done
+   PICTURE the 8-step track across the top band, done in teal, current in orange, ahead hollow
+   COLOUR navy band #0B2242, white ground, teal #0992AA for done, orange #FF6D1A for now
+   TYPE Segoe UI Variable / Malgun Gothic, four sizes
+   LAYOUT navy band with title and track; below, tasks beside the log, then decisions and links; one column under 760px */
+:root{color-scheme:light dark;--bg:light-dark(#FFFFFF,#0A1424);--ink:light-dark(#0B2242,#E6EDF6);--sub:light-dark(#3B5578,#A9BBD1);--line:light-dark(#DDE6F0,#24344D);--panel:light-dark(#F4F7FB,#101D31);--band:#0B2242;--teal:#0992AA;--teal2:light-dark(#E3F4F6,#0F3440);--org:#FF6D1A;--org2:light-dark(#FFF1E8,#3A2414);--frame:#8A9BB2}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 'Segoe UI Variable Text','Segoe UI','Malgun Gothic','Apple SD Gothic Neo',system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:1240px;margin:0 auto;padding-left:max(4vw,16px);padding-right:max(4vw,16px)}
+.top{background:var(--band);color:#FFFFFF;padding:28px 0 30px}
+.head{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 28px}
+h1{margin:0;font-size:clamp(30px,4vw,42px);line-height:1.05;letter-spacing:-.02em;font-weight:650}
+.now{font-size:16px;color:#C9D6E6}
+.now b{color:#FFFFFF;font-weight:600}
+.tally{margin-left:auto;display:flex;gap:18px;font-size:14px;color:#C9D6E6}
+.tally b{display:block;font-size:26px;line-height:1.1;color:#FFFFFF;font-variant-numeric:tabular-nums}
+.track{list-style:none;margin:28px 0 0;padding:0;display:grid;grid-template-columns:repeat(8,minmax(0,1fr));position:relative}
+.track::before{content:"";position:absolute;left:6.25%;right:6.25%;top:11px;height:2px;background:#3B5578}
+.track .fill{position:absolute;left:6.25%;top:11px;height:2px;background:var(--teal)}
+.st{position:relative;display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;padding:0 4px}
+.dot{width:24px;height:24px;border-radius:50%;border:2px solid #8A9BB2;background:var(--band);display:grid;place-items:center;font-size:12px;font-weight:600;color:#C9D6E6}
+.st.done .dot{background:var(--teal);border-color:var(--teal);color:#FFFFFF}
+.st.active .dot{background:var(--org);border-color:var(--org);color:#FFFFFF;box-shadow:0 0 0 5px rgba(255,109,26,.28)}
+.st .nm{font-size:14px;line-height:1.3;color:#E6EDF6}
+.st.todo .nm{color:#9FB1C7}
+.st .ct{font-size:13px;color:#9FB1C7}
+nav{border-bottom:1px solid var(--line);background:var(--bg)}
+nav .wrap{display:flex;gap:4px;overflow-x:auto}
+nav a{flex:none;padding:12px 12px;color:var(--sub);text-decoration:none;font-size:15px;border-bottom:2px solid transparent}
+nav a:hover,nav a:focus-visible{color:var(--ink);border-bottom-color:var(--teal);outline:none}
+@media(min-width:900px){nav{position:sticky;top:0;z-index:2}}
+html{scroll-padding-top:60px}
+main{padding:28px 0 56px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px}
+h2{font-size:20px;margin:0 0 12px;font-weight:650;letter-spacing:-.01em}
+h3{font-size:15px;margin:18px 0 8px;color:var(--sub);font-weight:600}
+section{margin-bottom:36px}
+.muted{color:var(--sub);font-size:14px}
+.task{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:start;padding:10px 0;border-top:1px solid var(--line)}
+.tag{font-size:13px;padding:1px 8px;border-radius:4px;white-space:nowrap;border:1px solid var(--line);color:var(--sub)}
+.tag.doing{background:var(--org2);border-color:transparent;color:var(--ink)}
+.tag.done{background:var(--teal2);border-color:transparent;color:var(--ink)}
+.task .t{font-weight:600;font-size:15px}
+.task .n{font-size:14px;color:var(--sub)}
+.task .s{font-size:13px;color:var(--sub);white-space:nowrap}
+.task.done .t{font-weight:500;color:var(--sub)}
+.log{border-left:2px solid var(--line);padding-left:18px;margin-left:5px}
+.entry{position:relative;padding-bottom:18px}
+.entry::before{content:"";position:absolute;left:-25px;top:7px;width:10px;height:10px;border-radius:50%;background:var(--teal);border:2px solid var(--bg)}
+.entry .d{font-size:13px;color:var(--sub);white-space:nowrap}
+.entry .t{font-weight:600;font-size:16px;margin:2px 0 4px}
+.entry ul{margin:0;padding-left:18px;font-size:15px}
+.entry li{margin:2px 0}
+.files{margin-top:4px;font-size:13px;color:var(--sub)}
+code{font-family:'Cascadia Mono',Consolas,monospace;font-size:.9em;background:var(--panel);padding:1px 4px;border-radius:3px;overflow-wrap:anywhere}
+.dec{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:12px 32px}
+.dec .box{border-top:2px solid var(--ink);padding-top:8px}
+.dec .box h3{margin:0 0 6px;color:var(--ink);font-size:16px}
+.dec ul{margin:0;padding-left:18px;font-size:15px}
+.dec li{margin:3px 0}
+.open li::marker{color:var(--org)}
+.links{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:12px}
+.links a{display:block;padding:12px 14px;border:1px solid var(--line);border-radius:6px;color:var(--ink);text-decoration:none;min-height:44px}
+.links a:hover,.links a:focus-visible{border-color:var(--teal);outline:none}
+.links .n{font-size:14px;color:var(--sub)}
+#status{font-size:13px;color:#C9D6E6}
+@media(max-width:760px){.grid{grid-template-columns:minmax(0,1fr)}.tally{margin-left:0}}
+@media(max-width:600px){
+.track{grid-template-columns:minmax(0,1fr);gap:10px}
+.track::before,.track .fill{display:none}
+.st{flex-direction:row;text-align:left;align-items:center}
+.st .ct{margin-left:auto}
+}
+</style>
+</head>
+<body>
+<header class="top">
+<div class="wrap">
+<div class="head">
+<div>
+<h1>XYplane 개발 위키</h1>
+<div class="now" id="now">불러오는 중</div>
+</div>
+<div class="tally" id="tally"></div>
+</div>
+<ol class="track" id="track" aria-label="진행 단계"></ol>
+<div id="status" role="status"></div>
+</div>
+</header>
+<nav aria-label="섹션"><div class="wrap">
+<a href="#tasks">할 일</a><a href="#log">변경 기록</a><a href="#decisions">결정</a><a href="#open">남은 결정</a><a href="#links">자료</a>
+</div></nav>
+<main class="wrap">
+<div class="grid">
+<section id="tasks"><h2>할 일</h2><div id="taskList"><p class="muted">불러오는 중</p></div></section>
+<section id="log"><h2>변경 기록</h2><div class="log" id="logList"><p class="muted">불러오는 중</p></div></section>
+</div>
+<section id="decisions"><h2>결정된 사항</h2><p class="muted">요약이다. 원문은 <code>DESIGN.md</code>.</p><div class="dec" id="decList"></div></section>
+<section id="open" class="open"><h2>남은 결정</h2><ul id="openList"></ul></section>
+<section id="links"><h2>자료</h2><div class="links" id="linkList"></div></section>
+</main>
+<script>
+{
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const codeify = (v) => esc(v).replace(/`([^`]+)`/g, '<code>$1</code>');
+const data = {steps: [], tasks: [], log: [], decisions: [], links: []};
+const loaded = new Set();
+const el = (id) => document.getElementById(id);
+const STATUS = {doing: '진행 중', todo: '할 일', done: '완료'};
+
+function renderTop() {
+  const steps = [...data.steps].sort((a, b) => a.n - b.n);
+  const cur = steps.find((s) => s.status === 'active');
+  el('now').innerHTML = cur ? `지금: <b>${esc(cur.n)}단계 ${esc(cur.title)}</b>` : (steps.length ? '진행 중인 단계 없음' : '단계 기록 없음');
+  const count = (st) => data.tasks.filter((t) => t.status === st).length;
+  el('tally').innerHTML = ['doing', 'todo', 'done'].map((s) => `<div><b>${count(s)}</b>${STATUS[s]}</div>`).join('');
+  const done = steps.filter((s) => s.status === 'done').length;
+  const span = steps.length > 1 ? Math.min(done, steps.length - 1) / (steps.length - 1) : 0;
+  el('track').style.gridTemplateColumns = steps.length ? `repeat(${steps.length},minmax(0,1fr))` : '';
+  el('track').innerHTML = `<span class="fill" style="width:${(87.5 * span).toFixed(2)}%"></span>` + steps.map((s) => {
+    const open = data.tasks.filter((t) => t.step === s.n && t.status !== 'done').length;
+    const cls = ['done', 'active'].includes(s.status) ? s.status : 'todo';
+    return `<li class="st ${cls}"><span class="dot">${esc(s.n)}</span><span class="nm">${esc(s.title)}</span>` +
+      `<span class="ct">${s.status === 'done' ? '완료' : open ? '할 일 ' + open : ''}</span></li>`;
+  }).join('');
+  const times = Object.values(data).flat().map((d) => d.at || 0);
+  const last = Math.max(0, ...times);
+  if (last) {
+    const d = new Date(last);
+    el('status').textContent = `마지막 갱신 ${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+}
+
+function renderTasks() {
+  const order = {doing: 0, todo: 1, done: 2};
+  const list = [...data.tasks].sort((a, b) => (order[a.status] ?? 1) - (order[b.status] ?? 1) || (a.step ?? 99) - (b.step ?? 99) || (b.at || 0) - (a.at || 0));
+  el('taskList').innerHTML = list.length ? list.map((t) => {
+    const st = STATUS[t.status] ? t.status : 'todo';
+    return `<div class="task ${st}"><span class="tag ${st}">${STATUS[st]}</span>` +
+      `<div><div class="t">${codeify(t.title)}</div>${t.note ? `<div class="n">${codeify(t.note)}</div>` : ''}</div>` +
+      `<span class="s">${t.step ? esc(t.step) + '단계' : ''}</span></div>`;
+  }).join('') : '<p class="muted">할 일이 없다.</p>';
+}
+
+function renderLog() {
+  const list = [...data.log].sort((a, b) => String(b.date).localeCompare(String(a.date)) || (b.at || 0) - (a.at || 0));
+  el('logList').innerHTML = list.length ? list.map((e) => `<div class="entry"><div class="d">${esc(e.date)}</div><div class="t">${codeify(e.title)}</div>` +
+    `<ul>${(Array.isArray(e.items) ? e.items : []).map((i) => `<li>${codeify(i)}</li>`).join('')}</ul>` +
+    (Array.isArray(e.files) && e.files.length ? `<div class="files">${e.files.map((f) => `<code>${esc(f)}</code>`).join(' ')}</div>` : '') +
+    '</div>').join('') : '<p class="muted">기록이 없다.</p>';
+}
+
+function renderDecisions() {
+  const closed = data.decisions.filter((d) => !d.open).sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+  const groups = [...new Set(closed.map((d) => d.area))];
+  el('decList').innerHTML = groups.length ? groups.map((g) => `<div class="box"><h3>${esc(g)}</h3><ul>` +
+    closed.filter((d) => d.area === g).map((d) => `<li>${codeify(d.text)}</li>`).join('') + '</ul></div>').join('') : '<p class="muted">기록이 없다.</p>';
+  const open = data.decisions.filter((d) => d.open).sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+  el('openList').innerHTML = open.length ? open.map((d) => `<li><b>${esc(d.area)}</b>: ${codeify(d.text)}</li>`).join('') : '<li>없음</li>';
+}
+
+function renderLinks() {
+  const list = [...data.links].sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+  el('linkList').innerHTML = list.length ? list.map((l) => {
+    const url = String(l.url || '');
+    const body = `<div>${esc(l.title)}</div>${l.note ? `<div class="n">${codeify(l.note)}</div>` : ''}`;
+    return url.startsWith('https://') ? `<a href="${esc(url)}" target="_blank" rel="noopener">${body}</a>` : `<a role="note">${body}</a>`;
+  }).join('') : '<p class="muted">자료가 없다.</p>';
+}
+
+const RENDER = {steps: renderTop, tasks: () => { renderTasks(); renderTop(); }, log: () => { renderLog(); renderTop(); }, decisions: renderDecisions, links: renderLinks};
+
+(async () => {
+  let db = null;
+  try { db = await window.claude?.use('db'); } catch (e) { db = null; }
+  if (!db) { el('now').textContent = '저장소에 연결할 수 없다. claude.ai에 로그인해서 열어야 한다.'; return; }
+  const timer = setTimeout(() => { if (loaded.size < 5) el('status').textContent = '저장소 응답이 늦다'; }, 10000);
+  Object.keys(data).forEach((name) => {
+    db.collection(name).onSnapshot((snap) => {
+      data[name] = snap.docs.map((d) => ({id: d.id, ...(d.data() || {})}));
+      loaded.add(name);
+      if (loaded.size === 5) clearTimeout(timer);
+      RENDER[name]();
+    }, () => { el('status').textContent = '저장소 연결이 끊겼다'; });
+  });
+})();
+}
+</script>
+</body>
+</html>

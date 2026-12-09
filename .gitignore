@@ -1,0 +1,11 @@
+CLAUDE.local.md
+.venv/
+__pycache__/
+*.pyc
+dist/
+build/
+.pytest_cache/
+*.zip
+icons/svg/
+.claude/settings.local.json
+tests/io/data/*.opju
