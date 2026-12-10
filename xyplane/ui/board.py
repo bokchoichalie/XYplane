@@ -1028,6 +1028,40 @@ class BoardCanvas(QWidget):
         self._hover = None
         self._press = None
         self._drag = None
+        self._graph_drag = None
+
+    def _graph_view(self, graph_id):
+        get_target = getattr(self.editor, "graph_target", None)
+        ed = get_target() if get_target is not None else None
+        if ed is None or ed.graph.id != graph_id:
+            return None
+        geo = self.geometry_now()
+        card = next((pl for pl in geo.layout.placements if pl.graph_id == graph_id), None)
+        if card is None:
+            return None
+        ed.view.card_transform = (geo.scale * card.scale / st.PT_PER_MM, geo.to_view(card.origin))
+        return ed.view
+
+    def fit_graph(self):
+        target = self.editor.graph_target()
+        geo = self.geometry_now()
+        card = next((p for p in geo.layout.placements if p.graph_id == target.graph.id), None)
+        if card is None:
+            return
+        if self.editor.is_free():
+            fit = min((self.width() - 2 * FREE_MARGIN_PX) / card.card.width(),
+                      (self.height() - 2 * FREE_MARGIN_PX) / card.card.height())
+            self.editor.zoom = min(max(fit / FREE_PX_PER_MM, ZOOM_RANGE[0]), ZOOM_RANGE[1])
+            center = card.card.center() * self.editor.free_scale()
+            self.editor.pan = [self.width() / 2 - center.x(), self.height() / 2 - center.y()]
+            self.editor._view_moved()
+        else:
+            center = card.cell.center() * geo.scale
+            if geo.scroll_x:
+                self._scroll[0] = max(0, center.x() - self.width() / 2)
+            if geo.scroll_y:
+                self._scroll[1] = max(0, center.y() - (self.height() - TAB_H) / 2)
+            self.invalidate()
 
     # Geometry
 
@@ -1159,6 +1193,15 @@ class BoardCanvas(QWidget):
         selected = set(self.editor.selected)
         for pl in lay.placements:
             if pl.graph_id in selected:
+                view = self._graph_view(pl.graph_id)
+                if view is not None:
+                    scale, origin = view.page_transform()
+                    p.save()
+                    p.setClipRect(geo.rect_to_view(pl.card), Qt.IntersectClip)
+                    p.translate(origin)
+                    p.scale(scale, scale)
+                    view._paint_overlay(p, view.editor.scene, scale)
+                    p.restore()
                 p.setPen(QPen(QColor(theme.ORANGE), 2))
                 p.setBrush(Qt.NoBrush)
                 p.drawRect(geo.rect_to_view(pl.card).adjusted(-1, -1, 1, 1))
@@ -1221,6 +1264,10 @@ class BoardCanvas(QWidget):
 
     def mouseMoveEvent(self, event):
         pos = event.position()
+        if self._graph_drag is not None:
+            self._graph_drag.mouseMoveEvent(event)
+            self.update()
+            return
         press = self._press
         if press is not None and event.buttons() & (Qt.LeftButton | Qt.MiddleButton):
             if not press["active"] and (pos - press["start"]).manhattanLength() > DRAG_PX:
@@ -1298,12 +1345,31 @@ class BoardCanvas(QWidget):
                            "active": False, "additive": False}
             return
         additive = bool(event.modifiers() & (Qt.ControlModifier | Qt.ShiftModifier))
+        already_selected = gid in self.editor.selected
         if additive:
             self.editor.select([gid], additive=True)
         elif free and gid in self.editor.selected:
             pass
         elif gid not in self.editor.selected or len(self.editor.selected) > 1:
             self.editor.select([gid])
+        if kind == "card" and not additive:
+            view = self._graph_view(gid)
+            if view is not None:
+                ed = view.editor
+                target = ed.scene.hit_test(view.to_page(pos))
+                if not already_selected:
+                    if target is not None:
+                        ed.select(target)
+                    else:
+                        ed.deselect()
+                elif not free or ed.tool != "pointer" or (target and target[0] == "annot"):
+                    view.mousePressEvent(event)
+                    if view._drag:
+                        self._graph_drag = view
+                    self.update()
+                    return
+                elif target is not None:
+                    ed.select(target)
         if free:
             self._press = {"kind": "move", "id": gid, "ids": list(self.editor.selected) or [gid], "notes": [],
                            "start": pos, "pos": pos, "active": False, "additive": additive}
@@ -1311,6 +1377,11 @@ class BoardCanvas(QWidget):
             self._press = {"kind": "handle", "id": gid, "start": pos, "pos": pos, "active": False}
 
     def mouseReleaseEvent(self, event):
+        if self._graph_drag is not None:
+            view, self._graph_drag = self._graph_drag, None
+            view.mouseReleaseEvent(event)
+            self.update()
+            return
         press, self._press, self._drag = self._press, None, None
         preview, self.editor.preview_move = self.editor.preview_move, None
         resized, self.editor.preview_resize = self.editor.preview_resize, None
@@ -1346,6 +1417,12 @@ class BoardCanvas(QWidget):
         if hit[0] == "note":
             self.editor.edit_note_dialog(hit[1])
         elif hit[0] == "card":
+            view = self._graph_view(hit[1])
+            if view is not None:
+                target = view.editor.scene.hit_test(view.to_page(event.position()))
+                if target and target[0] == "annot" and view.editor.annotation(target[1]).get("type") == "text":
+                    view.begin_text_edit(target[1], host=self)
+                    return
             graph = next((g for g in self.editor.graphs() if g.id == hit[1]), None)
             if graph is not None:
                 self.editor.main_window.open_item(graph)
@@ -1357,7 +1434,16 @@ class BoardCanvas(QWidget):
         super().leaveEvent(event)
 
     def keyPressEvent(self, event):
-        if event.key() == Qt.Key_Delete and (self.editor.selected or self.editor.selected_notes):
+        view = self._graph_view(self.editor.selected[-1]) if self.editor.selected else None
+        if view is not None and event.key() == Qt.Key_Escape:
+            if self._graph_drag is not None:
+                self._graph_drag._drag = None
+                self._graph_drag = None
+            view.editor.set_tool("pointer")
+            self.update()
+        elif view is not None and event.key() == Qt.Key_Delete and view.editor.target[0] == "annot":
+            view.editor.delete_selected()
+        elif event.key() == Qt.Key_Delete and (self.editor.selected or self.editor.selected_notes):
             self.editor.remove_selected()
         elif event.key() == Qt.Key_A and event.modifiers() & Qt.ControlModifier:
             self.editor.select_all()
@@ -1366,6 +1452,15 @@ class BoardCanvas(QWidget):
 
     def wheelEvent(self, event):
         delta = event.angleDelta().y() or event.angleDelta().x()
+        hit = self.hit(event.position())
+        if hit is not None and hit[0] == "card" and not event.modifiers() & Qt.ControlModifier:
+            view = self._graph_view(hit[1])
+            if view is not None and view.editor.tool == "pan_scale":
+                point = view.to_page(event.position())
+                if view.editor.scene.frame.contains(point):
+                    axis = "x" if event.modifiers() & Qt.ShiftModifier else "y"
+                    view.editor.wheel_axis(axis, delta / 120, point)
+                    return
         if self.editor.is_free():
             self.editor.set_zoom(self.editor.zoom * ZOOM_STEP ** (delta / 120), event.position())
             return

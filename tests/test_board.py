@@ -881,8 +881,7 @@ def test_overview_graph_buttons_and_properties_follow_the_selected_graph(window)
     assert isinstance(target, GraphEditor) and target.graph is window.graphs[1]
     assert overview.graph_target() is target
     assert reg.get("graph.rescale").is_enabled()
-    # The tools and Fit page need a graph view, which the Overview does not give.
-    assert not reg.get("graph.pointer").is_enabled() and not reg.get("graph.fit_page").is_enabled()
+    assert reg.get("graph.pointer").is_enabled() and reg.get("graph.fit_page").is_enabled()
     assert panel._stack.currentWidget() is target.properties and not panel.graph_title.isHidden()
     assert panel.graph_title.text() == "Graph: G2"
 
@@ -902,6 +901,42 @@ def test_overview_graph_buttons_and_properties_follow_the_selected_graph(window)
     overview.select([])
     assert overview.graph_target() is None and panel.graph_title.isHidden()
     assert panel._stack.currentWidget() is panel._hint
+
+
+def test_overview_draws_on_the_selected_graph_and_preserves_undo_stacks(window, tmp_path):
+    window.set_overview(True)
+    overview = window.current_editor()
+    graph = window.graphs[0]
+    overview.select([graph.id])
+    view = overview.canvas._graph_view(graph.id)
+    start = view.to_widget(view.editor.scene.frame.center()).toPoint()
+    window.commands.run("graph.arrow")
+    before = window.undo_stack.count()
+    QTest.mousePress(overview.canvas, Qt.LeftButton, pos=start)
+    QTest.mouseMove(overview.canvas, start + QPoint(25, 18))
+    QTest.mouseRelease(overview.canvas, Qt.LeftButton, pos=start + QPoint(25, 18))
+    assert graph.settings["annotations"][0]["type"] == "arrow"
+    assert window.undo_stack.count() == before + 1 and overview.undo_stack.count() == 0
+    window.undo_stack.undo()
+    assert not graph.settings.get("annotations")
+    window.undo_stack.redo()
+    assert graph.settings["annotations"]
+    window.commands.run("graph.text")
+    text_at = start - QPoint(25, 18)
+    QTest.mouseClick(overview.canvas, Qt.LeftButton, pos=text_at)
+    assert [a["type"] for a in graph.settings["annotations"]] == ["arrow", "text"]
+    assert window.commands.action("graph.pointer").isChecked()
+    text_view = overview.canvas._graph_view(graph.id)
+    annotation = text_view.editor.scene.annotations[-1]
+    QTest.mouseDClick(overview.canvas, Qt.LeftButton, pos=text_view.to_widget(annotation.bounds.center()).toPoint())
+    assert text_view._edit is not None and text_view._edit.parentWidget() is overview.canvas
+    text_view._edit.setText("Sample note")
+    QTest.keyClick(text_view._edit, Qt.Key_Return)
+    assert graph.settings["annotations"][-1]["text"] == "Sample note"
+    path = tmp_path / "overview-tools.xyp"
+    assert window.save_project(path)
+    reopened = xypfile.load(path)
+    assert next(node for node in reopened.root.children if node.id == graph.id).settings == graph.settings
 
 
 def test_graph_buttons_are_hidden_on_a_board_tab_and_shown_in_the_overview(window):

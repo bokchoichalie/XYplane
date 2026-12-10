@@ -153,6 +153,8 @@ class GraphView(QWidget):
     # Geometry
 
     def page_transform(self):
+        if getattr(self, "card_transform", None) is not None:
+            return self.card_transform
         scene = self.editor.scene
         avail_w, avail_h = max(self.width() - 2 * VIEW_MARGIN, 1), max(self.height() - 2 * VIEW_MARGIN, 1)
         s = min(avail_w / scene.page_w, avail_h / scene.page_h) * self.zoom
@@ -220,7 +222,7 @@ class GraphView(QWidget):
                 ss = scene.series_by_index(t[1])
                 if ss is not None:
                     p.save()
-                    p.setClipRect(scene.frame.adjusted(-8, -8, 8, 8))
+                    p.setClipRect(scene.frame.adjusted(-8, -8, 8, 8), Qt.IntersectClip)
                     highlight_series(p, ss)
                     p.restore()
             else:
@@ -369,13 +371,13 @@ class GraphView(QWidget):
 
     # Text editing on the graph
 
-    def begin_text_edit(self, ann_id):
+    def begin_text_edit(self, ann_id, host=None):
         self.end_text_edit(commit=False)
         rect = next((a.bounds for a in self.editor.scene.annotations if a.ann["id"] == ann_id), None)
         if rect is None:
             return None
         s, _ = self.page_transform()
-        edit = _TextEdit(self)
+        edit = _TextEdit(host or self)
         edit.setText(self.editor.annotation(ann_id).get("text", ""))
         top_left = self.to_widget(rect.topLeft())
         edit.setGeometry(int(top_left.x()), int(top_left.y()), max(int(rect.width() * s) + 40, 120), 26)
@@ -394,7 +396,8 @@ class GraphView(QWidget):
             self.editor.set_value(self.editor.annotation_path(self._edit_id, "text"), edit.text(), "Change text")
         edit.hide()
         edit.deleteLater()
-        self.setFocus()
+        if edit.parentWidget().isVisible():
+            edit.parentWidget().setFocus()
 
 
 class GraphEditor(QWidget):
@@ -962,9 +965,6 @@ def install(window):
     def in_graph():
         return _graph_editor(window) is not None
 
-    def in_graph_tab():
-        return _graph_tab(window) is not None
-
     def call(fn, find=_graph_editor):
         def run():
             ed = find(window)
@@ -980,8 +980,7 @@ def install(window):
     group = QActionGroup(window)
     group.setExclusive(True)
     for cid, text, icon, tool, tip in TOOLS:
-        # Tools work on the graph view, which only a graph tab has.
-        reg(Command(cid, text, icon, "", tip, call(lambda ed, t=tool: ed.set_tool(t), _graph_tab), in_graph_tab))
+        reg(Command(cid, text, icon, "", tip, call(lambda ed, t=tool: ed.set_tool(t)), in_graph))
         action = window.commands.action(cid)
         action.setCheckable(True)
         group.addAction(action)
@@ -990,8 +989,14 @@ def install(window):
             ("graph.rescale_x", "Rescale X", "Rescale_X", "x", "Fit the X axis to the data"),
             ("graph.rescale_y", "Rescale Y", "Rescale_Y", "y", "Fit the Y axis to the data")):
         reg(Command(cid, text, icon, "", tip, call(lambda ed, w=which: ed.rescale(w)), in_graph))
-    reg(Command("graph.fit_page", "Fit page", "Fit_to_Window", "", "Fit the page to the window",
-                call(lambda ed: ed.view.fit_page(), _graph_tab), in_graph_tab))
+    def fit_page():
+        tab = _graph_tab(window)
+        if tab is not None:
+            tab.view.fit_page()
+        else:
+            window.current_editor().canvas.fit_graph()
+
+    reg(Command("graph.fit_page", "Fit page", "Fit_to_Window", "", "Fit the page to the window", fit_page, in_graph))
 
     reg(Command("plot.add_data", "Add Data to Graph…", "", "", "Add the selected columns to a graph as new series",
                 lambda: add_data_dialog(window), lambda: selected_columns(window) is not None))
@@ -1030,15 +1035,17 @@ def install(window):
     tool_actions = {tool: window.commands.action(cid) for cid, _, _, tool, _ in TOOLS}
 
     def sync(*_):
-        ed = _graph_tab(window)
+        ed = _graph_editor(window)
+        if ed is not None and not getattr(ed, "_synced", False):
+            ed.tool_changed.connect(sync)
+            ed._synced = True
         for tool, action in tool_actions.items():
             action.setChecked(ed is not None and ed.tool == tool)
 
     def on_current(editor):
-        if isinstance(editor, GraphEditor):
-            if not getattr(editor, "_synced", False):
-                editor.tool_changed.connect(sync)
-                editor._synced = True
+        if callable(getattr(editor, "graph_target", None)) and not getattr(editor, "_graph_tools_synced", False):
+            editor.selection_changed.connect(sync)
+            editor._graph_tools_synced = True
         sync()
 
     window.current_editor_changed.connect(on_current)

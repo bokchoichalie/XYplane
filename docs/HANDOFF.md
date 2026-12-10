@@ -14,8 +14,9 @@
 - Plot 선택판은 검색, 분류 탐색, 선택한 열의 미리보기를 제공한다. Plot 하위 메뉴에서 사용 가능한 종류를 고르면 즉시 그린다.
 - Overview와 보드의 Full screen은 현재 배열을 읽기 전용으로 보여 준다. Free에서는 Fit 배열을 쓴다. Save as board는 Overview 뒤, 그래프 도구 앞에 있다.
 - Project 트리의 Overview 항목으로도 작업판을 열 수 있다. 항목은 프로젝트를 다시 열 때 생성한다.
+- Overview에서 선택한 그래프에 포인터, 축 이동·확대, 글자와 도형 도구를 쓴다. Fit page는 Free에서 해당 카드를 화면에 맞추고 Grid에서는 카드가 보이도록 스크롤한다. 그래프 편집은 프로젝트 Undo에 기록한다.
 - PCA 분석은 점수·적재·바이플롯·스크리 중 하나를 그린다. 선택판에서도 네 종류를 고를 수 있다.
-- 끝난 웨이브: 1, 1b, 2, 3, 4, 5. 최종 offscreen 전체 테스트 687개 통과.
+- 끝난 웨이브: 1, 1b, 2, 3, 4, 5. 최종 offscreen 전체 테스트 688개 통과.
 
 ### 이어서 할 일
 
@@ -23,7 +24,6 @@
 2. **Windows 수동 검증**. 실제 화면의 125%·150% DPI와 모니터 이동, 탭 드래그와 Esc 취소, 독립 창의 최소화와 앞뒤 순서를 확인한다.
 3. **Assistant 후속**. 실제 클라우드·로컬 모델의 도구 호출과 사용량을 확인한다. 외부 MCP 서버와 Windows 자격 증명 관리자 연동이 남았다.
 4. **그래프 후속**. 기존 계열의 Properties에서 통계 그래프로 전환하는 UI가 남았다.
-5. **Overview 후속**. Overview 안에서 포인터·글자 같은 그래프 도구와 Fit page 지원이 남아 있다.
 
 ## 1. 먼저 읽을 것
 
@@ -95,7 +95,7 @@
 |---|---|---|---|
 | A1 | 분석 미리보기 곡선(빨강), 선택 곡선 3 pt, Output의 Show on graph | `plot/render.py`, `ui/graph.py`, `ui/analysis_panel.py` | 완료 |
 | A2 | 결과 시트 맨 위 출처 줄, Show graph, "Source deleted" | `ui/sheet.py`, `ui/analysis_core.py` | 완료(결과 탭을 원본 오른쪽에 여는 것은 못 함: 탭 위치 API 없음) |
-| B1 | 보드: Overview 토글, Save as board, 트리 번호 표시, 카드 크기 조절, Full screen | `ui/board.py`, `ui/mainwindow.py` | 전체 화면, Save as board 순서, 트리의 Overview 열기 검증. 일부 그래프 도구는 남음 |
+| B1 | 보드: Overview 토글, Save as board, 트리 번호 표시, 카드 크기 조절, Full screen, 그래프 도구 | `ui/board.py`, `ui/mainwindow.py`, `ui/graph.py` | 완료. 트리에서 열기, Fit page, 그래프에 주석을 넣고 Undo/Redo 및 .xyp 저장 검증 |
 | B2 | 상태 줄: 화면 배율, 고른 셀 통계(개수, 평균, 표준편차) | `ui/statusbar.py`, `ui/sheet.py`, `ui/graph.py`, `ui/board.py` | 완료 |
 | B3 | 탭 떼어 내기(별도 창) | `ui/mainwindow.py` `_DetachedWindow` | 독립 창 후속 수정 완료 |
 | B4 | 트리에서 항목 삭제를 undo로 되돌리기, Delete 키, Book 삭제 시 그래프 목록 | `ui/mainwindow.py` `RemoveNodesCommand` | 완료 |
