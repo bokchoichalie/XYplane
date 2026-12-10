@@ -39,7 +39,7 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
-from xyplane import plot
+from xyplane import plot, prefs
 from xyplane.model import Board, Folder, Graph
 from xyplane.plot import settings as st
 from xyplane.ui import figure, theme
@@ -91,10 +91,13 @@ def layout_settings(settings):
 
 def export_settings(settings):
     raw = settings.get("export") if isinstance(settings.get("export"), dict) else {}
+    default_dpi = prefs.default_export_dpi()
     out = dict(DEFAULT_EXPORT)
+    out["format"] = prefs.default_export_format()
+    out["dpi"] = default_dpi
     if raw.get("format") in figure.FIGURE_FORMATS:
         out["format"] = raw["format"]
-    out["dpi"] = _number(raw.get("dpi"), 300, 1, 2400, int)
+    out["dpi"] = _number(raw.get("dpi"), default_dpi, 1, 2400, int)
     out["width_mm"] = _number(raw.get("width_mm"), DEFAULT_EXPORT["width_mm"], 0.0, 10000.0)
     out["panel_letters"] = raw.get("panel_letters") is True
     return out

@@ -184,7 +184,7 @@ def test_drop_event_on_window(window, tmp_path, qapp):
 def test_menus_and_commands(window):
     file_menu = window.menu("File")
     subs = {a.text(): a.menu() for a in file_menu.actions() if a.menu()}
-    assert list(subs) == ["Import", "Export"]
+    assert list(subs) == ["Open Recent", "Import", "Export"]
     assert [a.text() for a in subs["Import"].actions()] == [
         "CSV/Text…", "Excel…", "Project archive (.opju)…"]
     assert [a.text() for a in subs["Export"].actions()] == ["Current sheet as CSV…", "Current book as Excel…"]

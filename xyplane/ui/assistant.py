@@ -554,8 +554,6 @@ def install(window):
     panel.content = chat
     panel.body.addWidget(chat, 1)
     chat.setVisible(not panel.collapsed)
-    settings = window.commands.get("file.settings")
-    settings.run, settings.enabled = chat.show_settings, True
 
     def graph_range(axis=None, minimum=None, maximum=None):
         editor = _graph_editor(window)

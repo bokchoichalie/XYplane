@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 
 from shiboken6 import isValid
 
-from xyplane import __version__, xypfile
+from xyplane import __version__, prefs, xypfile
 from xyplane.model import Board, Book, Column, Folder, Graph, Note, Project, Sheet
 from xyplane.ui import theme
 from xyplane.ui.commands import Command, CommandButton, CommandPalette, CommandRegistry, TipButton
@@ -115,6 +115,9 @@ def _badge_icon(base, badge):
 def _make_node(kind, name):
     if kind == "book":
         return Book(name, [Sheet("Sheet1", [Column("A", role="X"), Column("B")])])
+    if kind == "graph":
+        font = prefs.default_font()
+        return Graph(name, {"text": {"family": font}} if font != "Arial" else {})
     return _KINDS[kind][0](name)
 
 
@@ -717,6 +720,8 @@ class MainWindow(QMainWindow):
         self._overview_factory = None
         self._overview_tree_item = None
         self._overview_on = False
+        self._persist_window_state = False
+        self._recent_menu = None
 
         self.commands = CommandRegistry(self)
         self.commands.registered.connect(lambda c: self.addAction(self.commands.action(c.id)))
@@ -1271,6 +1276,9 @@ class MainWindow(QMainWindow):
             self.show_error(f"Could not open {Path(path).name}.", str(e))
             return False
         self._set_project(project, Path(path))
+        prefs.add_recent_file(path)
+        prefs.set_last_dir(Path(path).parent)
+        self._rebuild_recent_menu()
         self.status_message(f"Opened {Path(path).name}")
         return True
 
@@ -1288,6 +1296,9 @@ class MainWindow(QMainWindow):
         self.undo_stack.setClean()
         self.mark_modified(False)
         self._update_title()
+        prefs.add_recent_file(path)
+        prefs.set_last_dir(path.parent)
+        self._rebuild_recent_menu()
         self.status_message(f"Saved {path.name}")
         return True
 
@@ -1613,6 +1624,8 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         if self.confirm_discard():
+            if self._persist_window_state:
+                self.save_window_state()
             self.closing.emit()
             for win in list(self._detached.values()):
                 self._discard_detached(win)
@@ -1654,8 +1667,7 @@ class MainWindow(QMainWindow):
         r(Command("window.return", "Return to main window", "Detach_Tab", "",
                   "Bring the editor of a separate window back as a tab", self.return_to_main,
                   lambda: bool(self._detached)))
-        r(Command("file.settings", "Settings", "Settings", "", "Change XYplane settings",
-                  lambda: self.status_message("Settings are not available yet."), enabled=False))
+        r(Command("file.settings", "Settings", "Settings", "", "Change XYplane settings", self.show_settings))
         r(Command("file.exit", "Exit", "", "Ctrl+Q", "Close XYplane", self.close))
         r(Command("edit.undo", "Undo", "Undo", "Ctrl+Z", "Undo the last change",
                   lambda: self.active_undo_stack.undo(), lambda: self.active_undo_stack.canUndo()))
@@ -1698,6 +1710,48 @@ class MainWindow(QMainWindow):
 
     def show_palette(self):
         self._palette.popup()
+
+    def show_settings(self):
+        from xyplane.ui.settings_dialog import SettingsDialog
+        dialog = SettingsDialog(self)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def save_window_state(self, settings=None):
+        prefs.save_window_state(self, settings)
+
+    def restore_window_state(self, settings=None):
+        prefs.restore_window_state(self, settings)
+
+    def _rebuild_recent_menu(self):
+        if self._recent_menu is None:
+            return
+        self._recent_menu.clear()
+        recent = prefs.prune_recent_files()
+        if not recent:
+            empty = self._recent_menu.addAction("(No recent projects)")
+            empty.setEnabled(False)
+            return
+        for idx, file_path in enumerate(recent, start=1):
+            p = Path(file_path)
+            action = self._recent_menu.addAction(f"{idx}. {p.name}")
+            action.setToolTip(str(p))
+            action.triggered.connect(lambda _checked=False, target=file_path: self._open_recent(target))
+        self._recent_menu.addSeparator()
+        clear_act = self._recent_menu.addAction("Clear Recent")
+        clear_act.triggered.connect(self._clear_recent)
+
+    def _open_recent(self, path):
+        if not Path(path).is_file():
+            prefs.remove_recent_file(path)
+            self._rebuild_recent_menu()
+            self.show_error(f"Could not open {Path(path).name}.", "The file no longer exists.")
+            return False
+        return self.open_project(path)
+
+    def _clear_recent(self):
+        prefs.clear_recent_files()
+        self._rebuild_recent_menu()
 
     def _show_shortcuts(self):
         QMessageBox.information(
@@ -1751,8 +1805,13 @@ class MainWindow(QMainWindow):
         self.setMenuWidget(row)
 
         file_menu = self._menus["File"]
-        for command_id in ("file.new", "file.open", "file.save", "file.save_as"):
-            self.add_to_menu("File", command_id)
+        self.add_to_menu("File", "file.new")
+        self.add_to_menu("File", "file.open")
+        self._recent_menu = file_menu.addMenu("Open Recent")
+        self._recent_menu.aboutToShow.connect(self._rebuild_recent_menu)
+        self._rebuild_recent_menu()
+        self.add_to_menu("File", "file.save")
+        self.add_to_menu("File", "file.save_as")
         file_menu.addSeparator()
         for command_id in ("file.new_folder", "file.new_book", "file.new_graph", "file.new_board", "file.new_note"):
             self.add_to_menu("File", command_id)
@@ -2233,4 +2292,9 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"{name}[*] - {theme.APP_NAME}")
 
     def _start_dir(self):
-        return str(self._path.parent) if self._path else str(Path.home())
+        if self._path:
+            return str(self._path.parent)
+        remembered = prefs.last_dir()
+        if remembered and Path(remembered).is_dir():
+            return remembered
+        return str(Path.home())

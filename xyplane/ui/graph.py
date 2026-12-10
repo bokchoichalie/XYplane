@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QLineEdit, QMenu, QPushButton, QSpinBox, QVBoxLayout, QWidget,
 )
 
-from xyplane import plot
+from xyplane import plot, prefs
 from xyplane.model import Graph
 from xyplane.plot.render import highlight_series
 from xyplane.plot.export import pixel_size
@@ -416,7 +416,8 @@ class GraphEditor(QWidget):
         self.target = ("frame",)
         self.tool = "pointer"
         self.show_selection = True
-        self.export_format, self.export_dpi = "png", 300
+        self.export_format = prefs.default_export_format()
+        self.export_dpi = prefs.default_export_dpi()
         self._scene = None
         self._last_zoom = None
         self.overlays = []
@@ -832,6 +833,9 @@ def create_graph(window, book, sheet, columns, kind="line+symbol", *, picker_id=
     """Add a Graph item to the project, plot the columns in it and open it. X is the X-role column,
     the other numeric Y columns are Y. Raises ValueError when there is no Y column."""
     settings = plot_settings(book, sheet, columns, kind)
+    font = prefs.default_font()
+    if font != "Arial":
+        settings.setdefault("text", {}).setdefault("family", font)
     graph = Graph(window.next_name("Graph"), settings)
     window.push_add_nodes([graph], f"Plot {graph.name}")
     window.open_item(graph)

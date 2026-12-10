@@ -67,6 +67,8 @@ def main():
         step("Loading interface…", 25)
         step("Preparing the project…", 60)
         window = build_window()
+        window._persist_window_state = True
+        window.restore_window_state()
         step("Opening the window…", 90)
         window.show()
     except Exception:
