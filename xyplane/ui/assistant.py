@@ -515,6 +515,7 @@ class Assistant(QWidget):
         failures = Counter()
         results = []
         stack = self.window.undo_stack
+        previous_index = stack.index()
         grouped = all(c["command"] in EDITS for c in calls)
         changes = stack.group_changes("Assistant request") if grouped else nullcontext()
         self.executing = True
@@ -538,6 +539,9 @@ class Assistant(QWidget):
                     results.append({"command": command.id, "status": "completed" if ok else "failed"})
                     self.add_message(command.text + (" ✓" if ok else " — failed or cancelled"))
         finally:
+            use_project_undo = getattr(self.window.current_editor(), "use_project_undo", None)
+            if stack.index() > previous_index and callable(use_project_undo):
+                use_project_undo()
             self.executing = False
             self.refresh()
         return {"status": "failed" if failures else "completed", "results": results}

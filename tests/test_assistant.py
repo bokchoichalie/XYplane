@@ -283,13 +283,13 @@ def test_mcp_graph_batch_round_trips_with_one_undo(chat, mcp, location, tmp_path
     assert request("run_commands", commands=commands)["status"] == "completed"
     assert window.undo_stack.index() == before + 1
     assert node.settings["layers"][0]["y_range"] == [0, 8]
-    window.undo_stack.undo()
+    window.commands.action("edit.undo").trigger()
     assert "y_range" not in (node.settings.get("layers") or [{}])[0]
     bad = {**commands[0], "maximum": -1}
     result = request("run_commands", commands=[bad] * 4)
     assert [step["status"] for step in result["results"]] == ["failed", "failed", "failed", "skipped"]
     assert window.undo_stack.index() == before and window.undo_stack.canRedo()
-    window.undo_stack.redo()
+    window.commands.action("edit.redo").trigger()
     assert node.settings["layers"][0]["x_range"] == [0, 8]
 
     path = tmp_path / "project.xyp"
