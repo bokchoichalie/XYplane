@@ -22,11 +22,12 @@
 - Overview에서 선택한 그래프에 포인터, 축 이동·확대, 글자와 도형 도구를 쓴다. Fit page는 Free에서 해당 카드를 화면에 맞추고 Grid에서는 카드가 보이도록 스크롤한다. 그래프 편집은 프로젝트 Undo에 기록한다.
 - PCA 분석은 점수·적재·바이플롯·스크리 중 하나를 그린다. 선택판에서도 네 종류를 고를 수 있다.
 - 빈 프로젝트에서 DOE 계획의 미리보기를 열 수 있다. 계획 Book은 Apply에서만 생성한다. 기존 계획을 다시 적용할 때 새 인자 이름이 사용자 열과 겹치면 오류를 표시하고 기존 데이터와 Undo/Redo 기록을 보존한다.
+- 새 Taguchi L16 계획의 6–8인자 기본 열은 Ross의 기준표에 따라 1, 2, 4, 7, 8, 11, 13, 14 순서에서 필요한 수만큼 고른다. 이전 .xyp는 저장된 열을 사용하며, 같은 배열과 인자 수로 다시 Apply해도 실행 순서와 응답의 행 대응을 유지한다. [기준표 49쪽](https://srehsv.com/wp-content/uploads/2017/11/RAM10-C4_Martin-Farrington-Whats-the-Point-of-DOE.pdf#page=49)
 - Reliability 메뉴에서 Probability Plot, Reliability and Hazard Plots, Accelerated Life 뒤에 Fatigue 하위 메뉴를 둔다. 독립 창과 Overview에서 같은 순서를 확인했다.
 - 그래프 분석에서 새 결과 시트를 만들면 원본 그래프 바로 오른쪽에 Book 탭을 열어 결과를 표시한다. 기존 Book 탭은 재사용하며 결과 시트 이름과 분석 이름을 탭 제목과 도움말에 표시한다. 원본이나 Book이 독립 창에 있으면 기존 창 배치를 사용한다.
 - 분석이 처음 만든 결과 그래프는 프로젝트 트리에 추가한 뒤 새 탭으로 연다. 같은 분석을 다시 Apply하면 기존 결과 그래프를 갱신하며 현재 탭을 유지한다.
 - Properties의 Plot type에서 통계 그래프를 고르면 원본 시트의 열로 현재 탭을 변환한다. 여러 계열과 축 설정을 Undo 한 번으로 되돌릴 수 있다.
-- 끝난 웨이브: 1, 1b, 2, 3, 4, 5. 최종 offscreen 전체 테스트 704개 통과.
+- 끝난 웨이브: 1, 1b, 2, 3, 4, 5. 최종 offscreen 전체 테스트 711개 통과.
 
 ### 이어서 할 일
 
@@ -108,7 +109,7 @@
 | B2 | 상태 줄: 화면 배율, 고른 셀 통계(개수, 평균, 표준편차) | `ui/statusbar.py`, `ui/sheet.py`, `ui/graph.py`, `ui/board.py` | 완료 |
 | B3 | 탭 떼어 내기(별도 창) | `ui/mainwindow.py` `_DetachedWindow` | 독립 창 후속 수정 완료 |
 | B4 | 트리에서 항목 삭제를 undo로 되돌리기, Delete 키, Book 삭제 시 그래프 목록 | `ui/mainwindow.py` `RemoveNodesCommand` | 완료 |
-| C1 | DOE 메뉴: 계획, 다구치, 반응표면, 최적화 | `calc/doe.py`, `ui/doe_ops.py`, `ui/analysis.py`, `ui/analysis_panel.py` | 완료. 빈 프로젝트의 계획 미리보기, Apply Undo/Redo, .xyp 재열기 및 기존 열과의 인자 이름 충돌 검증 |
+| C1 | DOE 메뉴: 계획, 다구치, 반응표면, 최적화 | `calc/doe.py`, `ui/doe_ops.py`, `ui/analysis.py`, `ui/analysis_panel.py` | 완료. L16 6–8인자 기준표와 저장된 배치 호환성 검증. 빈 프로젝트의 미리보기, 충돌 처리 및 Apply Undo/Redo 검증 |
 | C2 | Reliability 메뉴: Weibull, 확률지, 가속 수명, 피로 S–N, 열화, 신뢰성 성장, 시스템 | `calc/reliability.py`, `ui/reliability_ops.py`, `ui/analysis.py`, `ui/analysis_ops.py` | 완료. 설계 순서대로 메뉴를 배치하고 독립 창·Overview에서 확인 |
 | C3 | Statistics ▸ Multivariate: PCA, 계층 군집, K-means, LDA, PLS, 상관 행렬 | `calc/multivariate.py`, `ui/analysis_ops.py` | 완료 |
 | C4 | Weibull 확률지, 등고선·반응표면, 파레토 2종, PCA 점수·적재·바이플롯·스크리, 덴드로그램, 산점도 행렬, 주효과·교호작용 | `plot/statistical.py`, `plot/render.py`, `ui/picker.py`, `ui/properties.py`, 분석 모듈 | 완료. Properties에서 현재 그래프 전환과 한 단계 Undo/Redo 검증 |
@@ -126,7 +127,7 @@
 
 ## 8. 알려진 작은 문제
 
-- Taguchi L8, L16, L27에서 다섯째 이후 인자의 열 순서는 선형 그래프 관례로 정했고 표 출처로 확인하지 않았다(`calc/doe.py` `_TAGUCHI_ORDER`).
+- L16 9–15인자 등의 Taguchi 기본 배치는 기존 순서를 사용한다. 이번 기준표 반영 범위는 L16 6–8인자다.
 - Overview에서 여러 그래프를 고르면 마지막으로 고른 그래프가 Properties 대상이다.
 - 떨어진 창에는 ANALYSIS 패널과 상태 줄이 없다. 메인 창의 것을 쓴다.
 - 삭제를 undo하면 편집기를 새로 만든다. 시트 선택 같은 편집기 안 상태는 사라진다. 비어서 닫힌 분할 영역은 다시 만들지 않는다.

@@ -236,6 +236,7 @@
   - 항목 이름과 나눔은 계산 코드를 옮길 때 실제 함수에 맞춰 고친다.
 - Statistics 메뉴: Recent, Descriptive(Descriptive Statistics, Row Statistics, Frequency Count, 2D Frequency, Distribution, Normalize), Tests(Hypothesis Test, Normality Test, Correlation, Outlier Test: Grubbs, Q test), ANOVA(One-way, Two-way), Multivariate(새로 만든다: PCA 점수·적재·바이플롯·스크리 그림, 계층 군집과 덴드로그램, K-means, 판별 분석 LDA, PLS 회귀, 상관 행렬과 산점도 행렬).
 - DOE 메뉴(새로 만든다): Create Design(Full Factorial, Fractional Factorial, Taguchi Array L4–L27, Central Composite, Box–Behnken), Modify Design(중심점 추가, 실행 순서 무작위화), Analyze(Factorial, Taguchi S/N 비: 망대·망소·망목, Response Surface 2차 모델), Plots(주효과, 교호작용, 효과 파레토, 등고선과 곡면), Optimize(최적 조건, desirability). 계획표는 인자와 수준 정보를 가진 Book으로 저장하고 분석 명령이 읽는다.
+  - 새 Taguchi L16 계획에서 인자가 6–8개이면 기본 열은 1, 2, 4, 7, 8, 11, 13, 14 순서로 필요한 수만큼 고른다. 저장된 L16 계획을 같은 배열과 인자 수로 다시 적용할 때는 저장된 열 배치와 실행 순서를 사용한다.
 - Reliability 메뉴(새로 만든다): Life Data(Weibull Analysis: 모수 추정, 중도절단, B10 수명; Distribution Comparison: Weibull, Lognormal, Exponential), Probability Plot(신뢰구간), Reliability and Hazard Plots, Accelerated Life(Arrhenius, 역거듭제곱), Fatigue(S–N 곡선 Basquin, 피로 한도), Degradation Analysis, Reliability Growth, System Reliability(직렬, 병렬).
 - DOE, Reliability, Multivariate 그래프(Weibull 확률지, 주효과, 교호작용, 파레토, 반응표면, PCA 점수·바이플롯, 덴드로그램)는 그래프 선택판의 Statistics & Quality 분류에도 넣는다.
   - 범주 파레토는 Label 값의 빈도를 내림차순으로 그리고 오른쪽 축에 누적 백분율을 표시한다. 효과 파레토는 절대 효과를 그린다. DOE 분석 결과에는 Lenth의 ME와 SME 기준선을 표시한다.

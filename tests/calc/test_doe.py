@@ -126,6 +126,24 @@ def test_taguchi_default_columns_hold_independent_factors(array, k, levels):
     assert len(d.meta["columns"]) == k
 
 
+@pytest.mark.parametrize("expected", [
+    [1, 2, 4, 7, 8, 11],
+    [1, 2, 4, 7, 8, 11, 13],
+    [1, 2, 4, 7, 8, 11, 13, 14],
+])
+def test_taguchi_l16_assignments_match_the_factor_assignment_table(expected):
+    design = doe.taguchi("L16", n_factors=len(expected))
+    assert design.meta["columns"] == expected
+    near(design.actual, doe.taguchi_array("L16")[:, np.asarray(expected) - 1])
+    for a, b in itertools.combinations(design.coded.T, 2):
+        near((a * b) @ design.coded, np.zeros(design.k))
+
+
+def test_taguchi_l16_other_default_sizes_keep_the_previous_columns():
+    assert doe.taguchi("L16", n_factors=5).meta["columns"] == [1, 2, 4, 8, 15]
+    assert doe.taguchi("L16", n_factors=9).meta["columns"] == [1, 2, 4, 8, 15, 3, 5, 6, 7]
+
+
 def test_taguchi_columns_argument():
     d = doe.taguchi("L8", columns=[1, 2, 3])
     oa = doe.taguchi_array("L8")

@@ -83,13 +83,43 @@ def _make_frac(p):
                                           _ranges(p["ranges"], p["factors"])))
 
 
-def _make_taguchi(p):
+def make_design(op, params, book):
+    if op.id == "doe.taguchi":
+        return _make_taguchi(params, book)
+    return op.make(params)
+
+
+def _make_taguchi(p, book=None):
+    array = p["array"]
     k = p["factors"] or None
     sets = _level_sets(p["levels"])
     names = _names(p["names"])
     if sets is not None and k is not None and len(sets) != k:
         raise AnalysisError(f"Give the levels of {k} factors, separated by commas. Got {len(sets)}.")
-    return _plan(doe.taguchi(p["array"], names, sets, k))
+    count = k or len(names or sets or ())
+    if book is not None and array == "L16" and count in doe.TAGUCHI_L16_MODERATE_COUNTS:
+        previous = doe.from_meta(book.meta["doe"])
+        if previous.meta.get("array") == array and previous.k == count:
+            return _reapply_l16(book, previous, names, sets)
+    return _plan(doe.taguchi(array, names, sets, k))
+
+
+def _reapply_l16(book, previous, names, levels):
+    columns = previous.meta.get("columns")
+    if not columns:
+        raise AnalysisError("The saved L16 design has no column assignment.")
+    check_table(book, previous)
+    design = doe.taguchi("L16", names, levels, previous.k, columns=columns)
+    design.run_order = previous.run_order
+    design.meta.update(previous.meta)
+    made = _plan(design)
+    # Responses follow the displayed rows, which may have been sorted by run order.
+    _, by_name = _design_columns(book, previous)
+    row_by_run = {run: index for index, run in enumerate(previous.run_order)}
+    rows = [row_by_run[run] for run in by_name[RUN_ORDER].values]
+    for col in made.columns[:-1]:
+        col.values = col.values[rows]
+    return made
 
 
 def _make_ccd(p):

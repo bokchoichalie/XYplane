@@ -34,13 +34,15 @@ _L18 = [
 
 _PB12 = "++-+++---+-"
 
-# Independent columns come first, so no factor lands on an interaction column of an
-# earlier one (L8: C = A x B would confound them). Orders follow the standard linear graphs.
+# Prefer independent columns for the first factors (for example, L8 column 3 is the interaction of 1 and 2).
 _TAGUCHI_ORDER = {
     "L8": (1, 2, 4, 7, 3, 5, 6),
     "L16": (1, 2, 4, 8, 15, 3, 5, 6, 7, 9, 10, 11, 12, 13, 14),
     "L27": (1, 2, 5, 9, 3, 4, 6, 7, 8, 10, 11, 12, 13),
 }
+# Pick the L16 columns together for 6–8 factors so main effects stay clear of two-factor interactions.
+_TAGUCHI_L16_MODERATE_COLUMNS = (1, 2, 4, 7, 8, 11, 13, 14)
+TAGUCHI_L16_MODERATE_COUNTS = range(6, 9)
 
 
 @dataclass(frozen=True)
@@ -362,8 +364,7 @@ def taguchi_array(name):
 
 
 def taguchi(array, names=None, levels=None, n_factors=None, columns=None):
-    """Taguchi design. Factors take array columns in the order of _TAGUCHI_ORDER for
-    L8, L16 and L27 (independent columns first), and the first columns for the other arrays.
+    """Taguchi design, with default columns chosen for the array and the number of factors.
     columns: 1-based array columns, one per factor, to override that order.
     levels: per factor a sequence of actual values, one per array level."""
     oa = taguchi_array(array)
@@ -381,7 +382,10 @@ def taguchi(array, names=None, levels=None, n_factors=None, columns=None):
     if not 1 <= k <= ncol:
         raise ValueError(f"{array.upper()} takes 1 to {ncol} factors")
     if columns is None:
-        cols = list(_TAGUCHI_ORDER.get(array.upper(), range(1, ncol + 1)))[:k]
+        order = _TAGUCHI_ORDER.get(array.upper(), range(1, ncol + 1))
+        if array.upper() == "L16" and k in TAGUCHI_L16_MODERATE_COUNTS:
+            order = _TAGUCHI_L16_MODERATE_COLUMNS
+        cols = list(order[:k])
     else:
         cols = [int(c) for c in columns]
         if len(cols) != k:

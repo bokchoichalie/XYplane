@@ -144,9 +144,9 @@ def _find_book(project, book_id):
 def _apply_make(window, owner, record, op, view, form, index):
     """Run an operation that builds a book (a DOE plan). The record lives in the new book, so its Apply again
     updates that book. The record and the book change in one undo step."""
-    made = op.make(op.resolve(view.get("params")))
-    applied = {"fingerprint": fingerprint(op, view, index), "inputs": {}, "params": copy.deepcopy(view["params"])}
     existing = _find_book(window.project, (record.get("outputs") or {}).get("book"))
+    made = doe_ops.make_design(op, op.resolve(view.get("params")), existing)
+    applied = {"fingerprint": fingerprint(op, view, index), "inputs": {}, "params": copy.deepcopy(view["params"])}
     with window.undo_stack.group_changes(op.title):
         if existing is not None:
             book, note = _update_design(window, owner, record, op, existing, made, form, applied)

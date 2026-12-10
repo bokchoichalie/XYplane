@@ -1677,6 +1677,46 @@ def test_applying_a_design_record_again_updates_the_book_in_place(window):
     assert [c.name for c in sh.columns] == ["Run order", "T", "P", "Response"]
 
 
+@pytest.mark.parametrize("count", [6, 7, 8])
+def test_saved_l16_keeps_legacy_assignment_and_response_alignment(window, tmp_path, count):
+    book, sh = make_design(window, "doe.taguchi", {"array": "L16", "factors": count})
+    columns = [1, 2, 4, 8, 15, 3, 5, 6][:count]
+    legacy = doe.randomize_run_order(doe.taguchi("L16", columns=columns), seed=9)
+    book.meta["doe"] = doe.to_meta(legacy)
+    order = np.argsort(legacy.run_order)
+    sh.columns[0].values = legacy.run_order[order].astype(float)
+    for i, factor in enumerate(legacy.names):
+        column(sh, factor).values = legacy.actual[order, i].copy()
+    column(sh, "Response").values = (10 * order + 1).astype(float)
+    old_values = {c.id: c.values.copy() for c in sh.columns}
+    path = tmp_path / "legacy-l16.xyp"
+    assert window.save_project(path) and window.open_project(path)
+    saved = next(node for node in window.project.root.children if node.id == book.id)
+    sheet = saved.sheets[0]
+    assert saved.meta["doe"] == doe.to_meta(legacy)
+    for col in sheet.columns:
+        np.testing.assert_array_equal(col.values, old_values[col.id])
+
+    window.open_item(saved)
+    window.analysis_panel.apply_button.click()
+    assert not window.analysis_panel.error.text()
+    assert saved.meta["doe"] == doe.to_meta(legacy)
+    for col in sheet.columns:
+        np.testing.assert_array_equal(col.values, old_values[col.id])
+
+    params = dict(saved.meta["analyses"][0]["params"], names=", ".join(f"Factor {i}" for i in range(count)))
+    window.analysis_panel.fields["names"][1].setText(params["names"])
+    window.analysis_panel.apply_button.click()
+    assert saved.meta["doe"]["meta"]["columns"] == columns
+    assert sheet.columns[1].name == "Factor 0"
+    for col in sheet.columns:
+        np.testing.assert_array_equal(col.values, old_values[col.id])
+    window.undo_stack.undo()
+    assert saved.meta["doe"] == doe.to_meta(legacy) and sheet.columns[1].name == "A"
+    window.undo_stack.redo()
+    assert sheet.columns[1].name == "Factor 0"
+
+
 def test_show_toggle_error_goes_to_the_panel_and_unchecks(window, monkeypatch):
     from xyplane.ui import analysis_panel
     decay_graph(window)
