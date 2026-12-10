@@ -290,7 +290,10 @@ def test_undo_refreshes_reopened_and_split_editors(editor, window):
     assert reopened.model.columnCount() == 4
 
     other = SheetEditor(book, window)
-    other.setParent(window)
+    window._tabs.addTab(other, "Second view")
+    detached = window.detach_tab(reopened)
+    assert detached.parent() is None
+    assert set(window.all_editors("book")) == {other, reopened}
     book.sheets[0].columns.pop()
     refresh_book_editors(window, book)
     assert other.model.columnCount() == reopened.model.columnCount() == 3
@@ -298,7 +301,7 @@ def test_undo_refreshes_reopened_and_split_editors(editor, window):
 
 def test_edit_in_one_editor_refreshes_the_other(editor, window):
     other = SheetEditor(editor.book, window)
-    other.setParent(window)
+    window._tabs.addTab(other, "Second view")
     editor.model.setData(editor.model.index(data_row(0), 0), "42")
     assert other.model.data(other.model.index(data_row(0), 0)) == "42"
 

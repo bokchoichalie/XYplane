@@ -455,8 +455,8 @@ def _restore(book, graph, snap):
 
 def _show(window, book, graph, show=None):
     if show is not None and show in book.sheets:
-        for editor in window.findChildren(SheetEditor):
-            if editor.book is book:
+        for editor in window.all_editors("book"):
+            if isinstance(editor, SheetEditor) and editor.book is book:
                 editor.sheet_index = book.sheets.index(show)
     refresh_book_editors(window, book)
     if graph is not None:

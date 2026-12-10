@@ -51,8 +51,8 @@ Detached windows                        window.detach_tab(editor, pos=None) show
                                          editor, so commands, toolbar groups and Properties follow it; activating the main
                                          window gives current_editor() back to the main tabs. window.return_to_main(target=None)
                                          or closing the window makes the editor a tab again. A new or opened project, and
-                                         deleting the item, close the windows. window.detached_windows lists them. Detached
-                                         editors are children of the main window, so findChildren still finds them.
+                                         deleting the item, close the windows. window.detached_windows lists them.
+window.all_editors(kind=None)           Editors in all main tab areas and independent windows, optionally filtered by kind.
 window.set_overview(on), window.toggle_overview(), window.overview_active
                                          Overview fills the center and hides the tab areas. While it is on,
                                          window.current_editor() is the Overview editor (editor_kind 'board'), so board

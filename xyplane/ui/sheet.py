@@ -222,8 +222,8 @@ def refresh_book_editors(window, book, skip=None):
     `skip` is an editor that is already up to date."""
     if not isValid(window):
         return
-    for editor in window.findChildren(SheetEditor):
-        if editor.book is book and editor is not skip:
+    for editor in window.all_editors("book"):
+        if isinstance(editor, SheetEditor) and editor.book is book and editor is not skip:
             editor.after_restore()
 
 

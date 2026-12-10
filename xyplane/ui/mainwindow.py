@@ -457,12 +457,10 @@ class AnalysisPanel(_Panel):
 
 
 class _DetachedWindow(QMainWindow):
-    """A tab of the main window in a window of its own. It has a Properties panel of its own, so the main window
-    stays free for its other tabs. The main window owns the window (it is a child, so that code which searches
-    the window for editors still finds this one) and the project."""
+    """An independent window sharing the main window's project."""
 
     def __init__(self, main, editor, node_id, text, icon):
-        super().__init__(main, Qt.Window)
+        super().__init__()
         self.main, self.editor, self.node_id = main, editor, node_id
         self.tab_text, self.tab_icon = text, icon
         self.toolbar_actions = []
@@ -706,6 +704,11 @@ class MainWindow(QMainWindow):
         self._update_toolbar()
         self.refresh_properties(editor)
         self.commands.refresh()
+
+    def all_editors(self, kind=None):
+        editors = [area.widget(i) for area in self.tab_areas for i in range(area.count())]
+        editors.extend(win.editor for win in self._detached.values())
+        return [editor for editor in editors if kind is None or getattr(editor, "editor_kind", None) == kind]
 
     def current_editor(self):
         """The editor of the active detached window while there is one. Otherwise the Overview while it is on,

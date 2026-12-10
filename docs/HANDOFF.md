@@ -4,21 +4,14 @@
 
 ## 0. 지금 상태 (여기서 이어서 한다)
 
-- 마지막 커밋: 웨이브 3 (B2 상태 줄, B3 탭 떼어 내기, B4 트리 삭제 undo, 검토 수정). 저장소 `main` 브랜치에 push했다.
+- 최근 작업: B3 후속 완료. 떨어진 창은 부모가 없는 독립 창이다. `all_editors(kind=None)`가 메인 탭과 독립 창의 편집기를 찾는다. 로컬 커밋이다.
 - 테스트 646개가 모두 통과한다(약 2분).
 - 끝난 웨이브: 1, 1b, 2, 3. 남은 웨이브: 4(F1, D1), 5(E1). 그 밖에 C4와 아래 "이어서 할 일"이 남았다.
 - 시험용 빌드는 Releases `v0.1.1`(웨이브 1 이전 상태)뿐이다. 웨이브 1–3이 든 새 빌드는 아직 만들지 않았다.
 
 ### 이어서 할 일 (순서대로)
 
-1. **떨어진 창이 메인 창 위에 늘 뜨는 문제** (B3 후속, 작음)
-   - 원인: `ui/mainwindow.py` `_DetachedWindow.__init__`이 `super().__init__(main, Qt.Window)`로 메인 창을 부모로 둔다. Windows에서 소유 창이 되어 늘 위에 뜨고, 메인 창을 최소화하면 같이 숨는다.
-   - 고칠 방법:
-     1. 부모 없이 만들고 메인 창의 `_detached` 목록으로 추적한다.
-     2. MainWindow에 `all_editors(kind=None)`를 둔다. 메인 탭 영역과 떨어진 창의 편집기를 모두 돌려준다.
-     3. `window.findChildren(SheetEditor)`로 편집기를 찾는 곳을 `all_editors`로 바꾼다. 알려진 곳: `ui/sheet.py` `refresh_book_editors`(225줄 부근), `ui/analysis_core.py`(458줄 부근). 다른 곳은 `findChildren(`로 찾는다.
-     4. 메인 창을 닫으면 떨어진 창도 닫히는지 확인한다.
-   - 테스트: 떨어진 창의 `parent()`가 None, 떨어진 시트가 `refresh_book_editors`로 갱신됨, 메인 창 닫기.
+1. **떨어진 창 독립**: 완료. 부모, 시트 갱신, 메인 창 닫기를 offscreen에서 확인했다.
 2. **웨이브 4**: F1 시트 머리 행 고정, D1 좁은 창과 DPI 배율 테스트.
 3. **웨이브 5**: E1 Assistant 패널.
 4. **C4**: 새 그래프 종류.
@@ -98,7 +91,7 @@
 | A2 | 결과 시트 맨 위 출처 줄, Show graph, "Source deleted" | `ui/sheet.py`, `ui/analysis_core.py` | 완료(결과 탭을 원본 오른쪽에 여는 것은 못 함: 탭 위치 API 없음) |
 | B1 | 보드: Overview 토글, Save as board, 트리 번호 표시, 카드 크기 조절 | `ui/board.py`, `ui/mainwindow.py` | 완료(트리의 Overview 항목 없음. Overview에서 포인터·글자 같은 도구 단추와 Fit page는 꺼짐) |
 | B2 | 상태 줄: 화면 배율, 고른 셀 통계(개수, 평균, 표준편차) | `ui/statusbar.py`, `ui/sheet.py`, `ui/graph.py`, `ui/board.py` | 완료 |
-| B3 | 탭 떼어 내기(별도 창) | `ui/mainwindow.py` `_DetachedWindow` | 완료. 후속: 늘 위에 뜨는 문제(0절 1번) |
+| B3 | 탭 떼어 내기(별도 창) | `ui/mainwindow.py` `_DetachedWindow` | 독립 창 후속 수정 완료 |
 | B4 | 트리에서 항목 삭제를 undo로 되돌리기, Delete 키, Book 삭제 시 그래프 목록 | `ui/mainwindow.py` `RemoveNodesCommand` | 완료 |
 | C1 | DOE 메뉴: 계획, 다구치, 반응표면, 최적화 | `calc/doe.py`, `ui/doe_ops.py` | 완료 |
 | C2 | Reliability 메뉴: Weibull, 확률지, 가속 수명, 피로 S–N, 열화, 신뢰성 성장, 시스템 | `calc/reliability.py`, `ui/reliability_ops.py` | 완료 |
