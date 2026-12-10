@@ -1199,3 +1199,25 @@ def test_delete_undo_brings_back_the_source_line_of_a_result(qapp):
     finally:
         w.setWindowModified(False)
         w.close()
+
+
+def test_build_window_opens_starter_project_tree_and_book(qapp):
+    from xyplane.app import build_window
+    from xyplane.ui.sheet import HEADER_ROWS, MIN_DATA_ROWS, SheetEditor
+
+    w = build_window()
+    try:
+        assert not w.isWindowModified() and w.undo_stack.isClean()
+        p_item = w._tree.topLevelItem(0)
+        assert p_item is not None and p_item.text(0) == "Project1" and p_item.isExpanded()
+        f_item = p_item.child(0)
+        assert f_item is not None and f_item.text(0) == "Folder 1" and f_item.isExpanded()
+        b_item = f_item.child(0)
+        assert b_item is not None and b_item.text(0) == "Book 1"
+        assert w._tree.currentItem() is b_item
+        editor = w.current_editor()
+        assert isinstance(editor, SheetEditor) and editor.book.name == "Book 1"
+        assert editor.model.rowCount() >= HEADER_ROWS + MIN_DATA_ROWS
+    finally:
+        w.setWindowModified(False)
+        w.close()

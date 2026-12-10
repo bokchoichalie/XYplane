@@ -561,3 +561,26 @@ def test_snapshot_book_keeps_the_origin_of_a_result_sheet(window):
     assert sheet.origin == {"owner": "g", "record": "r"}
     sheet.origin = {"owner": "x", "record": "y"}
     assert snap[0][3] == {"owner": "g", "record": "r"}
+
+
+def test_new_book_shows_editable_blank_rows_below_headers(window):
+    from xyplane.ui.sheet import MIN_DATA_ROWS
+
+    book = window.new_item("book")
+    editor = window._open[book.id]
+    assert editor.row_count() == 0
+    assert editor.model.rowCount() == HEADER_ROWS + MIN_DATA_ROWS
+    assert editor.model.headerData(HEADER_ROWS, Qt.Vertical) == "1"
+    # Committing an empty string on a virtual blank row does not grow data or dirty the project.
+    window.mark_modified(False)
+    assert not editor.model.setData(editor.model.index(HEADER_ROWS, 0), "")
+    assert editor.row_count() == 0 and len(editor.sheet.columns[0].values) == 0
+    assert not window.isWindowModified()
+    # Typing a value in row 1 commits data and supports Undo/Redo.
+    assert editor.model.setData(editor.model.index(HEADER_ROWS, 0), "12.5")
+    assert list(editor.sheet.columns[0].values) == [12.5]
+    assert editor.row_count() == 1
+    window.undo_stack.undo()
+    assert editor.row_count() == 0 and len(editor.sheet.columns[0].values) == 0
+    window.undo_stack.redo()
+    assert list(editor.sheet.columns[0].values) == [12.5]

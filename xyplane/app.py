@@ -5,11 +5,43 @@ import traceback
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
+from xyplane.model import Book, Column, Folder, Project, Sheet
 from xyplane.ui import theme
 from xyplane.ui.splash import SplashScreen
 
 APP_NAME = theme.APP_NAME
 ICON_PATH = theme.ROOT / "branding" / "windows" / "xyplane-light.ico"
+
+
+def starter_project():
+    """Return the initial workspace tree: Project1 > Folder 1 > Book 1."""
+    book = Book("Book 1", [Sheet("Sheet1", [Column("A", role="X"), Column("B")])])
+    return Project(Folder("Project", [Folder("Project1", [Folder("Folder 1", [book])])]))
+
+
+def build_window(project=None):
+    """Create a MainWindow with all UI modules installed and, by default, the starter project opened."""
+    from xyplane.ui import analysis, assistant, board, graph, importer, sheet, statusbar
+    from xyplane.ui.mainwindow import MainWindow, iter_nodes
+
+    starter = project is None
+    window = MainWindow(starter_project() if starter else project)
+    # The order sets the order of toolbar groups. The Book toolbar reads Plot | column buttons | kind
+    # buttons, so graph adds its last group after sheet. Menus have a fixed order.
+    for module in (graph, sheet):
+        module.install(window)
+    graph.install_kind_buttons(window)
+    for module in (board, importer, analysis, statusbar, assistant):
+        module.install(window)
+    if starter:
+        book = next((node for node in iter_nodes(window.project.root) if isinstance(node, Book)), None)
+        if book is not None:
+            window.open_item(book)
+            item = window._tree_items.get(book.id)
+            if item is not None:
+                window._tree.setCurrentItem(item)
+        window.mark_modified(False)
+    return window
 
 
 def main():
@@ -33,19 +65,8 @@ def main():
     try:
         step("Starting…", 5)
         step("Loading interface…", 25)
-        from xyplane.ui.mainwindow import MainWindow
-
-        from xyplane.ui import analysis, assistant, board, graph, importer, sheet, statusbar
-
         step("Preparing the project…", 60)
-        window = MainWindow()
-        # The order sets the order of toolbar groups. The Book toolbar reads Plot | column buttons | kind
-        # buttons, so graph adds its last group after sheet. Menus have a fixed order.
-        for module in (graph, sheet):
-            module.install(window)
-        graph.install_kind_buttons(window)
-        for module in (board, importer, analysis, statusbar, assistant):
-            module.install(window)
+        window = build_window()
         step("Opening the window…", 90)
         window.show()
     except Exception:

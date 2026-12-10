@@ -25,6 +25,7 @@ from xyplane.ui.commands import Command
 from xyplane.units import UNITS, conversion
 
 HEADER_ROWS = 4
+MIN_DATA_ROWS = 32
 UNIT_ROW = 1
 ZOOM_RANGE = (0.25, 4.0)
 ROW_HEIGHT, HEADER_HEIGHT, COLUMN_WIDTH = 24, 28, 96
@@ -122,6 +123,8 @@ def _with_text(values, i, text):
 
 
 def _put(col, i, text):
+    if i >= len(col.values) and (not text.strip() if col.is_numeric else not text):
+        return
     values = _pad(col.values, i + 1)
     if col.is_numeric:
         stripped = text.strip()
@@ -241,7 +244,9 @@ class SheetModel(QAbstractTableModel):
         self.shape = (0, 0)
 
     def rowCount(self, parent=QModelIndex()):
-        return 0 if parent.isValid() else HEADER_ROWS + _row_count(self.editor.sheet)
+        if parent.isValid():
+            return 0
+        return HEADER_ROWS + max(_row_count(self.editor.sheet) + 1, MIN_DATA_ROWS)
 
     def columnCount(self, parent=QModelIndex()):
         return 0 if parent.isValid() else len(self.editor.sheet.columns)
