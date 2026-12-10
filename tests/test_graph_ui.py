@@ -433,15 +433,24 @@ def test_picker_tiles_reasons_and_recent(window):
     assert {t.icon for t in picker_mod.PLOT_TYPES} == {p.stem for p in (theme.ROOT / "icons" / "plot48").glob("*.svg")}
     available = {"Line", "Scatter", "Line_and_Symbol", "Column", "Area", "Probability_Plot", "Main_Effects",
                  "PCA_Scores", "Biplot", "Dendrogram"}
-    assert all(picker.cell(t.id).tile.isEnabled() == (t.id in available)
-               for t in picker_mod.PLOT_TYPES)
+    for index, category in enumerate(picker_mod.CATEGORIES, start=1):
+        picker.categories.setCurrentRow(index)
+        assert all(picker.cell(t.id).tile.isEnabled() == (t.id in available)
+                   for t in picker_mod.PLOT_TYPES if t.category == category)
+    picker.categories.setCurrentRow(4)
     assert picker.cell("Contour").note.text() == "Needs numeric X, Y and Z columns."
+    assert picker.cell("Heatmap").note.text() == "Needs a Z column."
+    picker.categories.setCurrentRow(1)
     assert picker.cell("Line_Series").note.text() == "Needs a Label column."
     assert picker.cell("Fill_Between").note.text() == "Needs two Y columns."
-    assert picker.cell("Heatmap").note.text() == "Needs a Z column."
+    picker.categories.setCurrentRow(3)
     assert picker.cell("Box").note.text() == "Not available yet."
     assert [c for c in picker_mod.CATEGORIES] == ["2D", "Multi-axis & Panels", "Statistics & Quality", "Contour & 3D",
                                                   "Special Coordinates"]
+    picker.search.setText("sCaTtEr")
+    assert {cell.ptype.id for cell in picker.cells.values()} == {"Scatter", "Scatter_Matrix", "3D_Scatter"}
+    picker._hovered(picker_mod.BY_ID["Scatter_Matrix"])
+    assert picker.preview.text() == "Needs three numeric columns."
     picker._hovered(picker_mod.BY_ID["Scatter"])
     assert picker.preview.pixmap() is not None and not picker.preview.pixmap().isNull()
     picker.cell("Scatter").tile.click()
@@ -449,6 +458,10 @@ def test_picker_tiles_reasons_and_recent(window):
     g = window.current_editor().graph
     assert g.settings["series"][0]["kind"] == "scatter"
     assert not picker.isVisible()
+    window.open_item(window.book)
+    window.commands.run("plot.picker")
+    assert window.plot_picker.categories.currentItem().text() == "Recent"
+    assert window.plot_picker.cell("Scatter").tile.isEnabled()
 
 
 def test_picker_without_selection(window):
@@ -695,10 +708,19 @@ def test_plot_menu_has_recent_and_category_submenus(window):
     sheet_ed = window.open_item(window.book)
     sheet_ed.selection = (window.book, sh, [sh.columns[0], sh.columns[2]])
     before = len(window.project.root.children)
+    recent_menu.aboutToShow.emit()
     recent_menu.actions()[0].trigger()
     assert len(window.project.root.children) == before + 1
-    subs["Statistics & Quality"].actions()[0].trigger()
-    assert window.plot_picker.isVisible()
+    window.open_item(window.book)
+    stats = subs["Statistics & Quality"]
+    stats.aboutToShow.emit()
+    actions = {a.text(): a for a in stats.actions()}
+    assert not actions["Box"].isEnabled()
+    assert actions["PCA Scores"].isEnabled()
+    actions["PCA Scores"].trigger()
+    assert window.current_editor().graph.settings["stat_plot"]["kind"] == "pca-scores"
+    assert len(window.project.root.children) == before + 2
+    assert getattr(window, "plot_picker", None) is None
 
 
 @pytest.mark.parametrize("width", [240, 270, 400])

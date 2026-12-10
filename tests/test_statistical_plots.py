@@ -75,6 +75,7 @@ def test_pareto_round_trip_overview_detached_and_undo(qapp, tmp_path):
         sh = book.sheets[0]
         window.open_item(book)
         window.commands.run("plot.picker")
+        window.plot_picker.search.setText("pareto")
         window.plot_picker.cell("Pareto").tile.click()
         editor = window.current_editor()
         g = editor.graph

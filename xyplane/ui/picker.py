@@ -7,7 +7,8 @@ from typing import Callable, Optional
 from PySide6.QtCore import QRectF, QSize, Qt
 from PySide6.QtGui import QIcon, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
-    QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QScrollArea, QToolButton, QVBoxLayout, QWidget,
+    QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QScrollArea,
+    QToolButton, QVBoxLayout, QWidget,
 )
 
 from xyplane import plot
@@ -17,9 +18,11 @@ from xyplane.plot import statistical
 from xyplane.ui import theme
 
 PLOT48_DIR = theme.ROOT / "icons" / "plot48"
-COLUMNS = 4
+COLUMNS = 5
 RECENT_MAX = 6
 CATEGORIES = ("2D", "Multi-axis & Panels", "Statistics & Quality", "Contour & 3D", "Special Coordinates")
+PREVIEW_HINT = "Hover a graph type to preview it with the selected data."
+PREVIEW_SIZE = QSize(236, 170)
 recent = []
 
 
@@ -159,17 +162,27 @@ class _Cell(QWidget):
         super().__init__()
         self.ptype, self.reason = ptype, reason
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(4, 4, 4, 4)
-        layout.setSpacing(2)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
         self.tile = QToolButton()
-        self.tile.setIcon(icon_for(ptype))
-        self.tile.setIconSize(QSize(48, 48))
-        self.tile.setText(ptype.label)
-        self.tile.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
-        self.tile.setFixedSize(92, 82)
+        self.tile.setFixedSize(88, 76)
         self.tile.setEnabled(not reason)
         self.tile.setAccessibleName(ptype.label)
+        self.tile.setFocusPolicy(Qt.StrongFocus)
         self.tile.clicked.connect(lambda: on_click(ptype))
+        tile_layout = QVBoxLayout(self.tile)
+        tile_layout.setContentsMargins(4, 6, 4, 6)
+        tile_layout.setSpacing(4)
+        picture = QLabel()
+        picture.setPixmap(icon_for(ptype).pixmap(32, 32, QIcon.Disabled if reason else QIcon.Normal))
+        picture.setAttribute(Qt.WA_TransparentForMouseEvents)
+        name = QLabel(ptype.label)
+        name.setWordWrap(True)
+        name.setAlignment(Qt.AlignHCenter | Qt.AlignVCenter)
+        name.setAttribute(Qt.WA_TransparentForMouseEvents)
+        name.setStyleSheet(f"font-size: 11px; color: {theme.DISABLED if reason else theme.INK};")
+        tile_layout.addWidget(picture, 0, Qt.AlignHCenter)
+        tile_layout.addWidget(name, 1)
         self.tile.setStyleSheet(
             f"QToolButton {{ border: 1px solid {theme.LINE}; border-radius: 6px; background: #FFFFFF; font-size: 11px; }}"
             f"QToolButton:hover {{ border-color: {theme.ACCENT}; background: {theme.ACCENT_BG}; }}"
@@ -182,14 +195,14 @@ class _Cell(QWidget):
         self.note.setWordWrap(True)
         self.note.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
         self.note.setStyleSheet("font-size: 10px;")
-        self.note.setFixedWidth(92)
+        self.note.setFixedWidth(self.tile.width())
         self.note.setVisible(bool(reason))
         layout.addWidget(self.note, 0, Qt.AlignHCenter)
         if reason:
             self.tile.setToolTip(reason)
 
     def eventFilter(self, obj, event):
-        if obj is self.tile and event.type() == event.Type.Enter and not self.reason:
+        if obj is self.tile and event.type() in (event.Type.Enter, event.Type.FocusIn):
             self._on_hover(self.ptype)
         return super().eventFilter(obj, event)
 
@@ -201,40 +214,72 @@ class PlotPicker(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Plot")
         self.setModal(False)
-        self.resize(760, 560)
+        self.resize(956, 620)
         self.selection = selection
         self._on_pick = on_pick
         self.cells = {}
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(12, 12, 12, 12)
-        outer.setSpacing(8)
+        outer.setSpacing(12)
+        top = QHBoxLayout()
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search plot types")
+        self.search.setAccessibleName("Search plot types")
+        self.search.setClearButtonEnabled(True)
+        self.search.setFixedWidth(260)
+        top.addWidget(self.search)
         self.summary = QLabel(self._summary_text())
+        self.summary.setTextFormat(Qt.PlainText)
         self.summary.setWordWrap(True)
-        outer.addWidget(self.summary)
+        top.addWidget(self.summary, 1)
+        outer.addLayout(top)
 
         body = QHBoxLayout()
+        body.setSpacing(12)
         outer.addLayout(body, 1)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+
+        self.categories = QListWidget()
+        self.categories.setAccessibleName("Plot categories")
+        self.categories.addItems(("Recent", *CATEGORIES))
+        self.categories.setFixedWidth(172)
+        for row in range(self.categories.count()):
+            self.categories.item(row).setSizeHint(QSize(0, 32))
+        self.categories.setCurrentRow(0 if recent else 1)
+        body.addWidget(self.categories)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll.setMinimumWidth(COLUMNS * 88 + (COLUMNS - 1) * 6 + 18)
         host = QWidget()
         self._host_layout = QVBoxLayout(host)
-        self._host_layout.setContentsMargins(0, 0, 8, 0)
-        scroll.setWidget(host)
-        body.addWidget(scroll, 1)
+        self._host_layout.setContentsMargins(0, 0, 0, 0)
+        self.scroll.setWidget(host)
+        body.addWidget(self.scroll, 1)
 
-        side = QVBoxLayout()
-        self.preview = QLabel("Hover a graph type to preview it with the selected data.")
+        preview_panel = QWidget()
+        preview_panel.setFixedWidth(252)
+        preview_panel.setStyleSheet(f"QWidget#PlotPreview {{ border-left: 1px solid {theme.LINE}; }}")
+        preview_panel.setObjectName("PlotPreview")
+        side = QVBoxLayout(preview_panel)
+        side.setContentsMargins(12, 0, 0, 0)
+        self.preview_title = QLabel("Preview")
+        self.preview_title.setObjectName("PanelTitle")
+        side.addWidget(self.preview_title)
+        self.preview = QLabel(PREVIEW_HINT)
         self.preview.setObjectName("EmptyHint")
         self.preview.setWordWrap(True)
         self.preview.setAlignment(Qt.AlignCenter)
-        self.preview.setFixedSize(300, 225)
+        self.preview.setFixedSize(PREVIEW_SIZE + QSize(2, 2))
         self.preview.setStyleSheet(f"background: #FFFFFF; border: 1px solid {theme.LINE2};")
         side.addWidget(self.preview)
         side.addStretch(1)
-        body.addLayout(side)
+        body.addWidget(preview_panel)
+        self.categories.itemSelectionChanged.connect(self._category_changed)
+        self.categories.itemClicked.connect(lambda _: self.search.clear())
+        self.search.textChanged.connect(self.populate)
         self.populate()
 
     def _columns(self):
@@ -252,16 +297,34 @@ class PlotPicker(QDialog):
         self.summary.setText(self._summary_text())
         self.populate()
 
+    def _category_changed(self):
+        if self.search.text():
+            self.search.clear()
+        else:
+            self.populate()
+
     def populate(self):
         while self._host_layout.count():
             item = self._host_layout.takeAt(0)
             if item.widget():
+                item.widget().hide()
                 item.widget().deleteLater()
         self.cells = {}
-        self._category("Recent", [BY_ID[i] for i in recent if i in BY_ID], "Nothing plotted yet.")
-        for cat in CATEGORIES:
-            self._category(cat, [t for t in PLOT_TYPES if t.category == cat])
+        query = self.search.text().casefold().split()
+        if query:
+            self._category("Search results",
+                           [t for t in PLOT_TYPES if all(word in t.label.casefold() for word in query)],
+                           "No matching plot types.")
+        else:
+            cat = self.categories.currentItem().text()
+            if cat == "Recent":
+                self._category(cat, [BY_ID[i] for i in recent if i in BY_ID], "Nothing plotted yet.")
+            else:
+                self._category(cat, [t for t in PLOT_TYPES if t.category == cat])
         self._host_layout.addStretch(1)
+        self.scroll.verticalScrollBar().setValue(0)
+        self.preview_title.setText("Preview")
+        self.preview.setText(PREVIEW_HINT)
 
     def _category(self, title, types, empty=""):
         head = QLabel(title)
@@ -275,7 +338,7 @@ class PlotPicker(QDialog):
         grid_host = QWidget()
         grid = QGridLayout(grid_host)
         grid.setContentsMargins(0, 0, 0, 0)
-        grid.setSpacing(4)
+        grid.setSpacing(6)
         for n, t in enumerate(types):
             cell = _Cell(t, unavailable_reason(t, self._columns()), self._clicked, self._hovered)
             grid.addWidget(cell, n // COLUMNS, n % COLUMNS, Qt.AlignTop | Qt.AlignLeft)
@@ -284,20 +347,23 @@ class PlotPicker(QDialog):
         self._host_layout.addWidget(grid_host)
 
     def cell(self, ptype_id, category=None):
-        category = category or BY_ID[ptype_id].category
-        return self.cells[(category, ptype_id)]
+        return next(cell for (group, key), cell in self.cells.items()
+                    if key == ptype_id and (category is None or group == category))
 
     def _clicked(self, ptype):
-        remember(ptype.id)
-        self._on_pick(ptype)
-        self.close()
+        if self._on_pick(ptype):
+            self.close()
 
     def _hovered(self, ptype):
-        if not self.selection or not ptype.kind:
+        self.preview_title.setText(ptype.label)
+        reason = unavailable_reason(ptype, self._columns())
+        if reason:
+            self.preview.setText(reason)
             return
         book, sheet, cols = self.selection
         try:
-            image = preview_image(book, sheet, cols, ptype.kind)
-        except ValueError:
+            image = preview_image(book, sheet, cols, ptype.kind, PREVIEW_SIZE)
+        except ValueError as error:
+            self.preview.setText(str(error))
             return
         self.preview.setPixmap(QPixmap.fromImage(image))

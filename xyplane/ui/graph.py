@@ -23,7 +23,9 @@ from xyplane.plot import settings as st
 from xyplane.ui import theme
 from xyplane.ui.commands import Command
 from xyplane.ui.mainwindow import iter_nodes
-from xyplane.ui.picker import BY_ID, CATEGORIES, PLOT_TYPES, PlotPicker, icon_for, plot_settings, recent, remember
+from xyplane.ui.picker import (
+    BY_ID, CATEGORIES, PLOT_TYPES, PlotPicker, PlotType, icon_for, plot_settings, recent, remember, unavailable_reason,
+)
 from xyplane.ui.properties import (
     FlowLayout, PropertiesPanel, annotation_path, clipboard, copy_series_style, paste_series_style,
 )
@@ -40,8 +42,7 @@ VIEW_BACKGROUND = "#E9EEF5"
 EXPORT_FORMATS = (("png", "PNG"), ("tif", "TIF"), ("jpg", "JPG"), ("pdf", "PDF"), ("svg", "SVG"))
 FILE_FILTERS = {"png": "PNG image (*.png)", "tif": "TIFF image (*.tif)", "jpg": "JPEG image (*.jpg)",
                 "pdf": "PDF document (*.pdf)", "svg": "SVG image (*.svg)"}
-KIND_TO_PICKER = {"line": "Line", "scatter": "Scatter", "line+symbol": "Line_and_Symbol", "column": "Column",
-                  "area": "Area"}
+KIND_TO_PICKER = {t.kind: t.id for t in reversed(PLOT_TYPES) if t.implemented}
 
 # (command id, text, icon, tool name, tip)
 TOOLS = (
@@ -738,26 +739,27 @@ def selected_columns(window):
     return sel if sel and sel[2] else None
 
 
-def create_graph(window, book, sheet, columns, kind="line+symbol"):
+def create_graph(window, book, sheet, columns, kind="line+symbol", *, picker_id=None):
     """Add a Graph item to the project, plot the columns in it and open it. X is the X-role column,
     the other numeric Y columns are Y. Raises ValueError when there is no Y column."""
     settings = plot_settings(book, sheet, columns, kind)
     graph = Graph(window.next_name("Graph"), settings)
     window.push_add_nodes([graph], f"Plot {graph.name}")
     window.open_item(graph)
-    if kind in KIND_TO_PICKER:
-        remember(KIND_TO_PICKER[kind])
+    recent_id = picker_id or KIND_TO_PICKER.get(kind)
+    if recent_id:
+        remember(recent_id)
     window.status_message(f"Created {graph.name}")
     return graph
 
 
-def plot_selected(window, kind):
+def plot_selected(window, kind, picker_id=None):
     sel = selected_columns(window)
     if sel is None:
         window.status_message("Select columns in a sheet first.")
         return None
     try:
-        return create_graph(window, *sel, kind)
+        return create_graph(window, *sel, kind, picker_id=picker_id)
     except ValueError as e:
         window.status_message(str(e))
         return None
@@ -830,13 +832,19 @@ def open_picker(window):
         def on_pick(ptype):
             # The click must plot what the preview showed, not what the sheet selects by now.
             current = window.plot_picker.selection
-            if current is None or not current[2]:
-                window.status_message("Select columns in a sheet first.")
-                return
+            if current is None:
+                return None
+            book, sheet, columns = current
+            if (not any(book is node for node in iter_nodes(window.project.root))
+                    or not any(sheet is item for item in book.sheets)
+                    or not {c.id for c in columns} <= {c.id for c in sheet.columns}):
+                window.status_message("The source columns changed. Open the Plot picker again.")
+                return None
             try:
-                create_graph(window, *current, ptype.kind)
+                return create_graph(window, *current, ptype.kind, picker_id=ptype.id)
             except ValueError as e:
                 window.status_message(str(e))
+                return None
         picker = PlotPicker(sel, on_pick, window)
         window.plot_picker = picker
     picker.show()
@@ -907,13 +915,11 @@ def install(window):
     recent_menu = plot_menu.addMenu("Recent")
     recent_menu.aboutToShow.connect(lambda: _fill_recent_menu(window, recent_menu))
     _fill_recent_menu(window, recent_menu)
-    sub = plot_menu.addMenu("2D")
-    for cid, *_ in PLOT_COMMANDS:
-        sub.addAction(window.commands.action(cid))
-    for category in CATEGORIES[1:]:
-        sub = plot_menu.addMenu(category)
-        for ptype in (t for t in PLOT_TYPES if t.category == category):
-            sub.addAction(icon_for(ptype), ptype.label).triggered.connect(lambda _=False: open_picker(window))
+    for category in CATEGORIES:
+        types = [t for t in PLOT_TYPES if t.category == category]
+        if category == "2D":
+            types.append(PlotType("Bar", "Bar", "", "2D", "bar", "y"))
+        _add_plot_types(window, plot_menu.addMenu(category), types)
     plot_menu.addSeparator()
     window.add_to_menu("Plot", "plot.add_data")
     plot_menu.aboutToShow.connect(window.commands.refresh)
@@ -968,8 +974,31 @@ def _fill_recent_menu(window, menu):
         menu.addAction("Nothing plotted yet").setEnabled(False)
         return
     for ptype in types:
-        menu.addAction(icon_for(ptype), ptype.label).triggered.connect(
-            lambda _=False, k=ptype.kind: plot_selected(window, k))
+        _plot_type_action(window, menu, ptype)
+
+
+def _plot_type_action(window, menu, ptype):
+    action = menu.addAction(icon_for(ptype), ptype.label)
+    action.triggered.connect(lambda _=False: plot_selected(window, ptype.kind, ptype.id if ptype.id in BY_ID else None))
+    _refresh_plot_type(window, action, ptype)
+    return action
+
+
+def _refresh_plot_type(window, action, ptype):
+    selection = selected_columns(window)
+    reason = unavailable_reason(ptype, selection[2] if selection is not None else [])
+    action.setEnabled(not reason)
+    action.setStatusTip(reason)
+
+
+def _add_plot_types(window, menu, types):
+    entries = [(ptype, _plot_type_action(window, menu, ptype)) for ptype in types]
+
+    def refresh():
+        for ptype, action in entries:
+            _refresh_plot_type(window, action, ptype)
+
+    menu.aboutToShow.connect(refresh)
 
 
 def _tool_button(window, command_id):
