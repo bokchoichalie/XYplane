@@ -10,8 +10,9 @@ from xyplane.calc import multivariate, reliability
 from xyplane.plot.data import SeriesData
 
 
-PLOT_KINDS = {"pareto", "effects-pareto", "probability", "contour", "surface", "biplot", "pca-scores",
-              "dendrogram", "scatter-matrix", "main-effects", "interaction"}
+PCA_KINDS = {"biplot", "pca-scores", "pca-loadings", "pca-scree"}
+PLOT_KINDS = {"pareto", "effects-pareto", "probability", "contour", "surface", "dendrogram", "scatter-matrix",
+              "main-effects", "interaction"} | PCA_KINDS
 
 
 def selected_inputs(kind, columns):
@@ -30,7 +31,7 @@ def selected_inputs(kind, columns):
         return selected if all(c is not None for c in selected) else []
     if kind == "probability":
         return [c for c in numeric if c.role == "Y"][:1]
-    if kind in ("pca-scores", "biplot") and len(numeric) < 2:
+    if kind in PCA_KINDS and len(numeric) < 2:
         return []
     if kind == "scatter-matrix" and len(numeric) < 3:
         return []
@@ -43,6 +44,7 @@ NEEDS = {
     "surface": "Needs numeric X, Y and Z columns.", "main-effects": "Needs numeric X and Y columns.",
     "interaction": "Needs two X columns and one Y column.", "pca-scores": "Needs two numeric columns.",
     "biplot": "Needs two numeric columns.", "scatter-matrix": "Needs three numeric columns.",
+    "pca-loadings": "Needs two numeric columns.", "pca-scree": "Needs two numeric columns.",
     "dendrogram": "Needs a numeric column.",
 }
 
@@ -114,7 +116,7 @@ def prepare(spec, columns):
         if len(columns) < 2 or any(not c.is_numeric for c in columns):
             raise ValueError(NEEDS[kind])
         data.geometry = (kind, (columns,))
-    elif kind in ("biplot", "pca-scores"):
+    elif kind in PCA_KINDS:
         _pca(data, columns, kind, report)
     elif kind == "dendrogram":
         _dendrogram(data, columns, report)
@@ -151,23 +153,41 @@ def _pareto(data, columns, effects, report):
 
 def _pca(data, columns, kind, report):
     data.titles = ("PC1", "PC2")
+    fit = None if report else multivariate.pca(_complete(columns), standardize=False)
+    if kind == "pca-scree":
+        if report:
+            components, values = _complete(columns).T
+        else:
+            values = fit["eigenvalues"]
+            components = np.arange(1, len(values) + 1)
+        data.titles = ("Component", "Eigenvalue")
+        data.x_labels = (components, [f"PC{v:g}" for v in components])
+        data.extents = ((), [0])
+        data.add("Eigenvalue", components, values, "line+symbol", {"markersize": 5.0})
+        return
+
+    if kind == "pca-loadings":
+        loadings = _paired(columns[:2]) if report else fit["loadings"][:, :2]
+        names = columns[2].values if report else [c.name for c in columns]
+        _loading_vectors(data, loadings, names)
+        return
+
     if report:
         scores = _complete(columns[:2])
-        loadings = _paired(columns[2:4])
-        names = columns[4].values
     else:
-        a = _complete(columns)
-        # Centered PCA also accepts measured variables with zero variance.
-        fit = multivariate.pca(a, standardize=False, n_components=2)
-        scores = fit["biplot_scores"] if kind == "biplot" else fit["scores"]
-        loadings = fit["biplot_loadings"]
-        names = [c.name for c in columns]
+        scores = (fit["biplot_scores"] if kind == "biplot" else fit["scores"])[:, :2]
     data.add("Scores", scores[:, 0], scores[:, 1], "scatter", {"markersize": 5.0})
     if kind == "biplot":
-        for (x, y), name in zip(loadings, names):
-            if np.isfinite(x) and np.isfinite(y) and str(name).strip():
-                data.labels.append((x, y, str(name)))
-        data.extents = ([0] + [p[0] for p in data.labels], [0] + [p[1] for p in data.labels])
+        loadings = _paired(columns[2:4]) if report else fit["biplot_loadings"][:, :2]
+        names = columns[4].values if report else [c.name for c in columns]
+        _loading_vectors(data, loadings, names)
+
+
+def _loading_vectors(data, loadings, names):
+    data.labels = [(x, y, str(name)) for (x, y), name in zip(loadings, names)
+                   if np.isfinite(x) and np.isfinite(y) and str(name).strip()]
+    # Reserve room inside the axes for the labels at the arrow tips.
+    data.extents = ([0] + [1.2 * x for x, _, _ in data.labels], [0] + [1.2 * y for _, y, _ in data.labels])
 
 
 def _dendrogram(data, columns, report):

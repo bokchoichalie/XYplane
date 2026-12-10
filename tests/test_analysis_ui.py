@@ -1012,6 +1012,26 @@ def test_pca_leaves_gaps_for_incomplete_rows(window):
     assert "PCA_PC3" not in [c.name for c in window.sheet.columns]
 
 
+def test_pca_plot_options_use_the_same_analysis_and_reapply_in_place(window):
+    from xyplane.plot import build_scene
+
+    multivariate_columns(window)
+    out = analysis.execute(window, "stats.pca", source(window, "P1", "P2", "P3"), params={"plot": "pca-loadings"})
+    graph = out.plot
+    scene = build_scene(graph, window.project)
+    assert [name for _, _, name in scene.statistical.labels] == ["P1", "P2", "P3"]
+    assert [x for x, _, _ in scene.statistical.labels] == pytest.approx(column(out.sheet, "PC1").values)
+    record = window.book.meta["analyses"][-1]
+    analysis.apply_record(window, window.book, record, form={"params": {**record["params"], "plot": "pca-scree"}})
+    scene = build_scene(graph, window.project)
+    assert scene.axes["x"].labels == ["PC1", "PC2", "PC3"]
+    assert scene.series[0].data.y == pytest.approx(column(out.sheet, "Eigenvalue").values)
+    window.undo_stack.undo()
+    assert graph.settings["stat_plot"]["kind"] == "pca-loadings"
+    window.undo_stack.redo()
+    assert graph.settings["stat_plot"]["kind"] == "pca-scree"
+
+
 def test_other_multivariate_items_write_results(window):
     a, b, c = multivariate_columns(window)
     cols = ("P1", "P2", "P3")

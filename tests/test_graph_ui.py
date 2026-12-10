@@ -429,10 +429,10 @@ def test_picker_tiles_reasons_and_recent(window):
     window.commands.run("plot.picker")
     picker = window.plot_picker
     assert picker.isVisible()
-    assert len(picker_mod.PLOT_TYPES) == 51
+    assert len(picker_mod.PLOT_TYPES) == 53
     assert {t.icon for t in picker_mod.PLOT_TYPES} == {p.stem for p in (theme.ROOT / "icons" / "plot48").glob("*.svg")}
     available = {"Line", "Scatter", "Line_and_Symbol", "Column", "Area", "Probability_Plot", "Main_Effects",
-                 "PCA_Scores", "Biplot", "Dendrogram"}
+                 "PCA_Scores", "PCA_Loadings", "Biplot", "Scree", "Dendrogram"}
     for index, category in enumerate(picker_mod.CATEGORIES, start=1):
         picker.categories.setCurrentRow(index)
         assert all(picker.cell(t.id).tile.isEnabled() == (t.id in available)

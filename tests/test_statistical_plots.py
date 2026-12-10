@@ -35,6 +35,7 @@ def data_book():
 @pytest.mark.parametrize("tile_id, indices", [
     ("Pareto", [4]), ("Effects_Pareto", [4, 1]), ("Probability_Plot", [1]), ("Contour", [0, 5, 2]),
     ("Response_Surface", [0, 5, 2]), ("PCA_Scores", [0, 1]), ("Biplot", [0, 1]),
+    ("PCA_Loadings", [0, 1]), ("Scree", [0, 1]),
     ("Dendrogram", [0, 1]), ("Scatter_Matrix", [0, 1, 2]), ("Main_Effects", [0, 1]),
     ("Interaction", [0, 3, 1]),
 ])
@@ -50,7 +51,7 @@ def test_picker_preview_and_export_draw_statistical_data(qapp, tile_id, indices)
     proj = Project(Folder("Project", [book, g]))
     scene = plot.build_scene(g, proj)
     assert scene.statistical is not None
-    assert scene.series or scene.statistical.geometry
+    assert scene.series or scene.statistical.geometry or scene.statistical.labels
     image = plot.render_image(g, proj, dpi=72)
     blank = plot.render_image(Graph("Empty"), proj, dpi=72)
     assert image != blank

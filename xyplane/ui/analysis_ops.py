@@ -869,12 +869,17 @@ def _run_pca(inp, p):
     text = f"PCA of {_names(cols)}, {'standardized' if p['standardize'] else 'centered'}, {len(a)} observations"
     curves = [Curve(f"PCA_{pc}", _spread(mask, r["scores"][:, j]), long_name=f"{pc} score", comment=text, plot=False)
               for j, pc in enumerate(pcs)]
-    graph = None
-    if k >= 2:
-        graph = {"name": "PCA Biplot", "legend": False,
-                 "stat_plot": {"kind": "biplot", "report": True,
-                               "columns": ["Biplot Score PC1", "Biplot Score PC2",
-                                           "Biplot Loading PC1", "Biplot Loading PC2", "Biplot Variable"]}}
+    kind = p["plot"] if k >= 2 else "pca-scree"
+    if kind == "pca-scores":
+        tables.extend([("Score PC1", r["scores"][:, 0]), ("Score PC2", r["scores"][:, 1])])
+    title, plot_columns = {
+        "biplot": ("PCA Biplot", ["Biplot Score PC1", "Biplot Score PC2",
+                                 "Biplot Loading PC1", "Biplot Loading PC2", "Biplot Variable"]),
+        "pca-loadings": ("PCA Loadings", ["PC1", "PC2", "Variable"]),
+        "pca-scores": ("PCA Scores", ["Score PC1", "Score PC2"]),
+        "pca-scree": ("Scree Plot", ["Component", "Eigenvalue"]),
+    }[kind]
+    graph = {"name": title, "legend": False, "stat_plot": {"kind": kind, "report": True, "columns": plot_columns}}
     return Result(tables, curves, text, graph=graph)
 
 
@@ -1332,7 +1337,10 @@ _OPS = (
     Op("stats.pca", "Principal Component Analysis", ("Statistics", "Multivariate"), "PCA", _run_pca,
        (Input("cols", "Variables", "nums"),),
        (Field("standardize", "Standardize the variables", "bool", True),
-        Field("ncomp", "Components", "int", 0, lo=0, hi=1000, tip="0: all components")),
+        Field("ncomp", "Components", "int", 0, lo=0, hi=1000, tip="0: all components"),
+        Field("plot", "Plot", "choice", "biplot", (("biplot", "Biplot"), ("pca-scores", "Scores"),
+                                                    ("pca-loadings", "Loadings"), ("pca-scree", "Scree")),
+              tip="Two-component views use PC1 and PC2. With one component, show the scree plot.")),
        tables=True, curves=True, tip="Scores, loadings, explained variance, scree and biplot data"),
     Op("stats.hcluster", "Hierarchical Clustering", ("Statistics", "Multivariate"), "HClust", _run_hcluster,
        (Input("cols", "Variables", "nums"),),
