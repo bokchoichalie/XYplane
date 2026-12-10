@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>XYplane 공학용 그래프 종류</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#0B2242}a:hover{color:#3B5578}
+</style>
+</helmet>
+<div style="width: 1280px; min-height: 2840px; box-sizing: border-box; padding: 40px; background: #F8FAFD; color: #0B2242; font-family: 'Segoe UI Variable Text', 'Segoe UI', 'Malgun Gothic', system-ui, sans-serif; font-size: 12px; display: flex; flex-direction: column; gap: 28px">
+<header style="display: flex; flex-direction: column; gap: 6px">
+<h1 style="margin: 0; font-size: 26px; font-weight: 600">공학용 그래프 종류: 9개 분류, 51종</h1>
+<p style="margin: 0; font-size: 13px; color: #3B5578">그림은 <code>icons/svg</code>의 아이콘입니다. 아래쪽 회색 글자는 그래프 종류로 따로 두지 않고 Inspector 옵션으로 돌린 변형입니다.</p>
+</header>
+<sc-for list="{{sections}}" as="s" hint-placeholder-count="9">
+<section style="display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: baseline; gap: 10px; border-bottom: 1px solid #CBD8E6; padding-bottom: 6px">
+<h2 style="margin: 0; font-size: 17px; font-weight: 600">{{s.title}}</h2>
+<span style="font-size: 12px; color: #3B5578">{{s.count}}</span>
+</div>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px">
+<sc-for list="{{s.items}}" as="t" hint-placeholder-count="5">
+<article style="display: flex; gap: 12px; padding: 12px; background: #FFFFFF; border: 1px solid #DDE6F0; border-radius: 6px">
+<div style="width: 56px; height: 56px; flex: none; display: flex; align-items: center; justify-content: center; border-radius: 4px; background: #F8FAFD; border: 1px {{t.frame}} #CBD8E6">
+<sc-if value="{{t.has}}" hint-placeholder-val="{{true}}"><img src="{{t.icon}}" alt="" width="44" height="44"></sc-if>
+<sc-if value="{{t.missing}}" hint-placeholder-val="{{false}}"><span style="font-size: 10px; color: #3B5578; text-align: center; line-height: 1.2">No icon</span></sc-if>
+</div>
+<div style="min-width: 0; display: flex; flex-direction: column; gap: 4px">
+<h3 style="margin: 0; font-size: 13px; font-weight: 600">{{t.name}}</h3>
+<p style="margin: 0; line-height: 1.4">{{t.desc}}</p>
+<sc-if value="{{t.hasOpt}}" hint-placeholder-val="{{false}}"><p style="margin: 0; font-size: 11px; color: #3B5578; line-height: 1.35">{{t.opt}}</p></sc-if>
+</div>
+</article>
+</sc-for>
+</div>
+</section>
+</sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":2840}}'>
+const B = (id) => (id ? '/_blob/' + id : '');
+const SECTIONS = [
+  ['1. Basic 2D', [
+    ['Line', '42b6c91db6baeb64e213ef7c53c0f457', '측정점을 선으로 잇습니다. 연속 측정 곡선.', 'Connect: Straight, Step H, Step V, Spline, Segment'],
+    ['Scatter', '0a969c5678163770d801e88ce21f4d87', '점만 찍습니다. 측정점의 퍼짐을 봅니다.', ''],
+    ['Line + Symbol', 'da9110c2e19172ed367905ddbe12af08', '측정점과 추세를 같이 봅니다.', 'Connect 옵션 같음'],
+    ['Line Series', 'eaa28eee111b803882eb20a855f958da', 'X 하나에 Y 여러 개를 겹쳐 그립니다.', ''],
+    ['Drop Lines', 'f7241b6f238913b8af82bacdc0849ce0', '각 점에서 X축까지 수직선을 내립니다. 피크 위치 표시.', ''],
+    ['Area', '8e01f2cfa139c23330cdeafc8dac06bc', '곡선 아래를 채웁니다. 적분량, 누적량.', 'Stack'],
+    ['Fill Between', 'a99ee2e9e1881b9278d1c0f609491f2e', '두 곡선 사이를 채웁니다. 상한과 하한 범위.', '']
+  ]],
+  ['2. Error & Uncertainty', [
+    ['Y Error', '78afcec1de3527836e1696758a634861', 'Y 오차 막대를 그립니다.', ''],
+    ['X Y Error', 'cf83ed2a400b9bf3e8a9173803f77a4d', 'X와 Y 오차 막대를 같이 그립니다.', ''],
+    ['Error Band', '', '오차를 곡선 주위의 띠로 그립니다. 반복 측정의 평균 ± 표준편차.', '']
+  ]],
+  ['3. Third Variable on 2D', [
+    ['Bubble', 'c668349bcc5ef56c8018db221276f120', '점 크기로 세 번째 값을 나타냅니다.', 'Color by column'],
+    ['Color Mapped', 'bd0b94631a87d21e7ab6c960b981e120', '점 색으로 세 번째 값을 나타냅니다.', ''],
+    ['Colormapped Line Series', '1a68c7e5eb0065556244ce754dbae1d5', '조건(온도, 하중)에 따라 곡선 색을 바꿉니다.', ''],
+    ['Density Scatter', '', '점이 아주 많을 때 겹친 정도를 색으로 보여 줍니다.', 'Dots, Binned']
+  ]],
+  ['4. Multi-axis & Panels', [
+    ['Double Y', '0c1d9d68574ed88f80635cdb9a874a9f', '왼쪽과 오른쪽에 Y축이 하나씩 있습니다. 단위가 다른 두 값.', ''],
+    ['Multiple Y Axes', '6c71c6aa60cefdcdaa792560d32afe1e', 'Y축 3~4개를 한 그래프에 둡니다.', 'Layout: Y-YY, Y-Y-Y, Y-YYY, YY-YY'],
+    ['Panels', 'f567a20d4ce9fb892a21317b3f088534', '그래프 여러 개를 격자로 배치합니다.', 'Layout: 2 vertical, 2 horizontal, 2×2, 3×3'],
+    ['Stacked Panels', 'fcc407e4db4bd2860b376e676e594451', 'X축을 공유하고 위아래로 쌓습니다. 시간축 신호 여러 개.', ''],
+    ['Offset Lines', '0c9997652338e58aaecc81ac8b100a58', '곡선을 일정 간격으로 올려 쌓습니다. XRD, 라만 스펙트럼 비교.', ''],
+    ['Waterfall', '3226c59e577b537467f5a28b01e75586', '곡선을 비스듬히 겹쳐 깊이감을 줍니다.', 'Color: none, by Y, by Z'],
+    ['3D Waterfall', '825bc9905552ee490500281c032e8517', '곡선들을 3D 공간에 나란히 놓습니다.', 'Color: none, by Y, by Z']
+  ]],
+  ['5. Column & Bar', [
+    ['Column', '87b3817193ce99f8918e60ed374678e9', '세로 막대로 조건별 값을 비교합니다.', 'Horizontal, Stack, 100% Stack, Value labels'],
+    ['Grouped Columns', '5a18534e0c7d91b3c8b4323681cba526', '그룹별 막대를 나란히 둡니다.', ''],
+    ['Floating Column', 'd526f0b397f608b6d8fa11d90767e222', '최솟값부터 최댓값까지의 범위를 막대로 그립니다.', 'Horizontal']
+  ]],
+  ['6. Statistics & Quality', [
+    ['Histogram', 'adfa3521980513bcd9e4044e6e8ba7f6', '값의 분포를 구간별 개수로 그립니다.', 'Distribution curve, Rug, Probabilities'],
+    ['Box', '4cc587f55aa7d155a5a79596305972d5', '중앙값, 사분위 범위, 이상값을 보여 줍니다.', ''],
+    ['Violin', 'c01d3239257133b0044d270693394d0a', '분포 모양과 상자 그림을 같이 보여 줍니다.', ''],
+    ['Grouped Box', '2eb04c4d067bbbe87c1edcef243a193d', '그룹이나 조건별로 상자 그림을 나란히 둡니다.', 'Data: indexed, raw'],
+    ['Strip', 'c1d679c700a60d0d4e29ba2d02c89c06', '그룹별로 원래 데이터 점을 모두 찍습니다.', ''],
+    ['Interval Plot', '32a7ccb1bc8fb26ed8bff40cd2c1663a', '그룹별 평균과 신뢰 구간을 그립니다.', ''],
+    ['Q-Q Plot', 'd9278b02941a80244ef0e8e069b12a19', '데이터가 정규 분포를 따르는지 확인합니다.', ''],
+    ['Probability Plot', 'a28d7291d7a6b3654addd08c76ef39a0', '확률지에 그립니다. Weibull 수명 분석.', 'Distribution: Normal, Weibull, Lognormal'],
+    ['Scatter Matrix', 'bd8d6d41e599edd8cadbccf82220d04f', '여러 변수의 모든 짝을 산점도로 그립니다.', ''],
+    ['Marginal Plot', 'afb06e6977995378d34c9646a9c7ef32', '산점도 가장자리에 각 축의 분포를 붙입니다.', 'Margin: histogram, box'],
+    ['2D Kernel Density', 'd37817bcda53513fd47703ad5ee93ddd', '2차원 분포를 등고선으로 그립니다.', ''],
+    ['Parallel Plot', '060d709975cd1f40ed214d561992d754', '여러 변수를 나란한 축에 두고 선으로 잇습니다. 실험 계획 비교.', ''],
+    ['Control Chart', 'ad752e0ab291ce83a5afb1158189d7bb', '공정 평균과 범위를 관리 한계선과 같이 그립니다.', 'X-bar R'],
+    ['Pareto', '25d3484c509391ae719870ab6cff9009', '불량 원인을 큰 순서의 막대와 누적선으로 그립니다.', 'Data: binned, raw']
+  ]],
+  ['7. Contour & Map (XYZ columns)', [
+    ['Contour', 'e2802137e4925fabc23d0cfe58c50b9c', 'XYZ 값을 등고선 지도로 그립니다. 온도장, 응력 분포.', 'Fill, Lines + labels, Gray'],
+    ['Heatmap', 'b7dce6a2c23b2a13b4fc2840c32d7415', '격자 칸의 색으로 값을 나타냅니다.', 'Value labels'],
+    ['Polar Contour', 'a62203d9856d64757889a5f686b0db50', '각도와 반지름 좌표에서 등고선을 그립니다.', 'Swap r and θ'],
+    ['Ternary Contour', 'c110c5f9c88f1724a2d17c594916f973', '3성분 조성에 대한 값 지도를 그립니다.', '']
+  ]],
+  ['8. 3D', [
+    ['3D Scatter', '5d3edd1f644a1b72411a5ad145f96839', 'X, Y, Z 점을 3D 공간에 찍습니다.', 'Z error bars'],
+    ['3D Trajectory', '6bd57e3a03c32568343c2f8d133ba86f', '3D 공간의 경로를 선으로 그립니다.', ''],
+    ['3D Surface', '206bfdb42a46b860d59bb3761a9025a5', 'Z = f(X, Y) 표면을 그립니다.', 'Colormap, Color fill, Wire frame, Projection, X/Y constant'],
+    ['3D Bars', '6acf5fbecd187217fb1aeaabf8de8715', '3D 막대로 값을 비교합니다.', 'Data: XYZ, XYY; Stack, 100% Stack'],
+    ['3D Vector', '05ecd641338a84e29c602beafaf2c5c8', '3D 화살표를 그립니다. 3D 유동장, 힘.', 'Input: XYZ XYZ, XYZ dXdYdZ']
+  ]],
+  ['9. Special Coordinates', [
+    ['Polar', 'd5bc76eda8892ae0812d86f68b3a66ff', '각도와 반지름 좌표. 안테나 패턴, 진동 방향.', 'Swap r and θ'],
+    ['Ternary', 'a73a0c3caed21f97d62790921b439c16', '3성분 조성의 삼각 좌표. 상태도.', ''],
+    ['Smith Chart', '4498f93b2f32c01e54dea1ad2a3ca3c0', 'RF 임피던스 정합을 그립니다.', ''],
+    ['Vector', '43c5eb917ae683fa66cddde374227553', '2D 화살표를 그립니다. 유동장, 변위장.', 'Input: XY angle magnitude, XY XY']
+  ]]
+];
+class Component extends DCLogic {
+  renderVals() {
+    const sections = SECTIONS.map(([title, items]) => ({
+      title,
+      count: items.length + '종',
+      items: items.map(([name, icon, desc, opt]) => ({
+        name, desc,
+        opt: opt ? 'Options: ' + opt : '',
+        hasOpt: opt !== '',
+        icon: B(icon), has: icon !== '', missing: icon === '',
+        frame: icon ? 'solid' : 'dashed'
+      }))
+    }));
+    return { sections };
+  }
+}
+</script>
+</body>
+</html>

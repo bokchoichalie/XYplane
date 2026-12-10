@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>XYplane plot picker, option B</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+button,input,select{font:inherit;color:inherit}
+button{background:none;border:0;margin:0;padding:0;cursor:default}
+.lbl{font-size:11px;color:#3B5578}
+.sep{width:1px;height:20px;background:#DDE6F0;margin:0 6px}
+.chip{height:24px;display:flex;align-items:center;gap:6px;padding:0 8px;border-radius:12px;border:1px solid #CBD8E6;background:#FFFFFF;font-size:11px}
+a{color:#0B2242;text-decoration:none}a:hover{color:#3B5578}
+</style>
+</helmet>
+<div style="width: 980px; height: 740px; position: relative; background: #F8FAFD; color: #0B2242; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; font-size: 12px; overflow: hidden">
+
+<div role="toolbar" aria-label="Tools" style="height: 38px; display: flex; align-items: center; gap: 2px; padding: 0 8px; background: #FFFFFF; border-bottom: 1px solid #DDE6F0">
+<button aria-haspopup="dialog" aria-expanded="true" style="height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 4px; background: #E3F4F6; box-shadow: inset 0 0 0 1px #0992AA; font-weight: 600"><img src="/_blob/42b6c91db6baeb64e213ef7c53c0f457" alt="" width="18" height="18">Plot</button>
+<div style="flex: 1"></div>
+<span style="font-size: 12px; font-weight: 600; padding-right: 8px">{{variantNote}}</span>
+</div>
+
+<section role="dialog" aria-label="Plot" style="position: absolute; top: 46px; left: 12px; width: 956px; height: 682px; display: flex; flex-direction: column; background: #FFFFFF; border: 1px solid #CBD8E6; border-radius: 8px; box-shadow: 0 12px 32px rgba(11,34,66,.18); overflow: hidden">
+
+<div style="height: 52px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid #DDE6F0">
+<label style="width: 260px; height: 30px; box-sizing: border-box; display: flex; align-items: center; gap: 6px; padding: 0 10px; border: 1px solid #CBD8E6; border-radius: 4px">
+<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#3B5578" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-4-4"></path></svg>
+<input aria-label="Search plot types" placeholder="{{searchHint}}" value="{{q}}" onChange="{{onSearch}}" style="flex: 1; min-width: 0; border: 0; outline: none; background: transparent">
+</label>
+<div style="flex: 1"></div>
+<span class="lbl">Columns</span>
+<span class="chip" style="border-color: #0992AA; background: #E3F4F6"><b>A</b>Strain · X</span>
+<span class="chip" style="border-color: #FF6D1A; background: #FFF1E8"><b>B</b>Stress · Y</span>
+<button class="chip" aria-pressed="{{withC}}" onClick="{{toggleC}}" style="background: {{chipC}}"><b>C</b>Std. error · YErr<span aria-hidden="true">{{markC}}</span></button>
+<button class="chip" aria-pressed="{{withE}}" onClick="{{toggleE}}" style="border-color: {{chipEBorder}}; background: {{chipE}}"><b>E</b>Temperature · Z<span aria-hidden="true">{{markE}}</span></button>
+</div>
+
+<div style="flex: 1; min-height: 0; display: flex">
+<nav aria-label="Plot categories" style="width: 188px; flex: none; padding: 8px 0; border-right: 1px solid #DDE6F0; background: #F8FAFD">
+<sc-for list="{{cats}}" as="c" hint-placeholder-count="6">
+<button aria-current="{{c.current}}" onClick="{{c.pick}}" style="width: 100%; height: 32px; display: flex; align-items: center; justify-content: space-between; padding: 0 14px; background: {{c.bg}}; box-shadow: {{c.mark}}; font-weight: {{c.weight}}"><span>{{c.label}}</span><span class="lbl">{{c.count}}</span></button>
+</sc-for>
+</nav>
+
+<div style="flex: 1; min-width: 0; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; align-items: baseline; gap: 8px"><h2 style="margin: 0; font-size: 14px; font-weight: 600">{{gridTitle}}</h2><span class="lbl">{{gridNote}}</span></div>
+<div style="flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px">
+<sc-for list="{{groups}}" as="g" hint-placeholder-count="2">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<sc-if value="{{g.hasTitle}}" hint-placeholder-val="{{true}}"><h3 style="margin: 0; font-size: 11px; font-weight: 600; color: #3B5578">{{g.title}}</h3></sc-if>
+<div role="listbox" aria-label="{{g.aria}}" style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px">
+<sc-for list="{{g.tiles}}" as="t" hint-placeholder-count="5">
+<button role="option" aria-selected="{{t.sel}}" aria-disabled="{{t.off}}" title="{{t.reason}}" onClick="{{t.pick}}" style="min-height: 76px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 6px 4px; border-radius: 6px; border: 1px solid {{t.border}}; background: {{t.bg}}; opacity: {{t.opacity}}">
+<sc-if value="{{t.hasIcon}}" hint-placeholder-val="{{true}}"><img src="{{t.icon}}" alt="" width="32" height="32"></sc-if>
+<sc-if value="{{t.missing}}" hint-placeholder-val="{{false}}"><span style="width: 32px; height: 32px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; border: 1px dashed #CBD8E6; border-radius: 4px; font-size: 8px; color: #3B5578">No icon</span></sc-if>
+<span style="font-size: 11px; line-height: 1.25; text-align: center">{{t.name}}</span>
+<sc-if value="{{t.hasSub}}" hint-placeholder-val="{{false}}"><span style="font-size: 10px; line-height: 1.2; text-align: center; color: #0992AA">{{t.sub}}</span></sc-if>
+</button>
+</sc-for>
+</div>
+</div>
+</sc-for>
+</div>
+</div>
+
+<aside aria-label="Preview" style="width: 268px; flex: none; padding: 14px 16px; border-left: 1px solid #DDE6F0; display: flex; flex-direction: column; gap: 10px">
+<h2 style="margin: 0; font-size: 14px; font-weight: 600">{{pv.name}}</h2>
+<sc-if value="{{pv.off}}" hint-placeholder-val="{{false}}">
+<div style="padding: 8px 10px; border-radius: 4px; background: #FFF1E8; box-shadow: inset 3px 0 0 #FF6D1A; font-size: 11px">{{pv.reason}}</div>
+</sc-if>
+<div style="height: 160px; flex: none; border: 1px solid #DDE6F0; border-radius: 4px; display: flex; align-items: center; justify-content: center; background: #FFFFFF">
+<sc-if value="{{pv.chart}}" hint-placeholder-val="{{true}}">
+<svg viewBox="0 0 236 158" width="236" height="158" role="img" aria-label="Preview of stress against strain">
+<path d="{{pv.area}}" fill="#0992AA" fill-opacity="0.15"></path>
+<path d="{{pv.band}}" fill="#0992AA" fill-opacity="0.18"></path>
+<path d="{{pv.bars}}" fill="#0992AA"></path>
+<path d="M34 8V130H226" fill="none" stroke="#0B2242" stroke-width="1"></path>
+<text x="34" y="142" font-size="9" fill="#3B5578" text-anchor="middle">0</text>
+<text x="121" y="142" font-size="9" fill="#3B5578" text-anchor="middle">0.1</text>
+<text x="209" y="142" font-size="9" fill="#3B5578" text-anchor="middle">0.2</text>
+<text x="29" y="133" font-size="9" fill="#3B5578" text-anchor="end">0</text>
+<text x="29" y="71" font-size="9" fill="#3B5578" text-anchor="end">125</text>
+<text x="29" y="11" font-size="9" fill="#3B5578" text-anchor="end">250</text>
+<text x="130" y="155" font-size="9" fill="#3B5578" text-anchor="middle">Strain (mm/mm)</text>
+<text x="226" y="122" font-size="9" fill="#3B5578" text-anchor="end">{{pv.legend}}</text>
+<path d="{{pv.drop}}" fill="none" stroke="#8A9BB2" stroke-width="1"></path>
+<path d="{{pv.err}}" fill="none" stroke="#3B5578" stroke-width="1"></path>
+<polyline points="{{pv.line}}" fill="none" stroke="#0992AA" stroke-width="1.5"></polyline>
+<path d="{{pv.m0}}" fill="{{pv.c0}}" fill-opacity="{{pv.mo}}"></path>
+<path d="{{pv.m1}}" fill="{{pv.c1}}" fill-opacity="{{pv.mo}}"></path>
+<path d="{{pv.m2}}" fill="{{pv.c2}}" fill-opacity="{{pv.mo}}"></path>
+<path d="{{pv.m3}}" fill="{{pv.c3}}" fill-opacity="{{pv.mo}}"></path>
+<path d="{{pv.m4}}" fill="{{pv.c4}}" fill-opacity="{{pv.mo}}"></path>
+</svg>
+</sc-if>
+<sc-if value="{{pv.iconOnly}}" hint-placeholder-val="{{false}}">
+<img src="{{pv.src}}" alt="" width="72" height="72">
+</sc-if>
+<sc-if value="{{pv.blank}}" hint-placeholder-val="{{false}}">
+<span class="lbl">No preview</span>
+</sc-if>
+</div>
+<sc-if value="{{hasOpts}}" hint-placeholder-val="{{false}}">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<h3 style="margin: 0; font-size: 11px; font-weight: 600; color: #3B5578">Options</h3>
+<sc-for list="{{opts}}" as="o" hint-placeholder-count="3">
+<div style="display: flex; flex-direction: column; gap: 2px">
+<div style="display: grid; grid-template-columns: 70px 1fr; align-items: center">
+<span class="lbl">{{o.label}}</span>
+<div role="radiogroup" aria-label="{{o.label}}" style="display: flex; padding-left: 1px">
+<sc-for list="{{o.choices}}" as="c" hint-placeholder-count="2">
+<button role="radio" aria-checked="{{c.on}}" disabled="{{c.off}}" onClick="{{c.pick}}" style="height: 24px; padding: 0 9px; margin-left: -1px; border: 1px solid {{c.border}}; background: {{c.bg}}; font-size: 11px; font-weight: {{c.weight}}; opacity: {{c.opacity}}">{{c.text}}</button>
+</sc-for>
+</div>
+</div>
+<sc-if value="{{o.hasNote}}" hint-placeholder-val="{{false}}"><span style="font-size: 10px; color: #3B5578; padding-left: 70px">{{o.note}}</span></sc-if>
+</div>
+</sc-for>
+</div>
+</sc-if>
+<div style="display: grid; grid-template-columns: 44px 1fr; row-gap: 4px">
+<sc-for list="{{pv.map}}" as="m" hint-placeholder-count="2">
+<span class="lbl">{{m.role}}</span><span>{{m.col}}</span>
+</sc-for>
+</div>
+</aside>
+</div>
+
+<div style="height: 52px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 16px; border-top: 1px solid #DDE6F0">
+<label style="display: flex; align-items: center; gap: 8px"><span class="lbl">Plot into</span>
+<select style="height: 28px; border: 1px solid #CBD8E6; border-radius: 4px; padding: 0 6px; background: #FFFFFF"><option>New graph</option><option>Stress–Strain (active graph)</option></select></label>
+<div style="flex: 1"></div>
+<a href="Main.dc.html" style="height: 30px; display: flex; align-items: center; padding: 0 14px; border: 1px solid #CBD8E6; border-radius: 4px">Cancel</a>
+<button disabled="{{pv.off}}" style="height: 30px; padding: 0 18px; border-radius: 4px; background: {{plotBg}}; color: #FFFFFF; font-weight: 600">Plot</button>
+</div>
+</section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":980,"height":740}}'>
+const VARIANT = 'B';
+const I = (id) => (id ? '/_blob/' + id : '');
+const TYPES = {};
+[
+  ['line', 'Line', '42b6c91db6baeb64e213ef7c53c0f457', ''],
+  ['scatter', 'Scatter', '0a969c5678163770d801e88ce21f4d87', ''],
+  ['linesym', 'Line + Symbol', 'da9110c2e19172ed367905ddbe12af08', ''],
+  ['series', 'Line Series', 'eaa28eee111b803882eb20a855f958da', '2y'],
+  ['drop', 'Drop Lines', 'f7241b6f238913b8af82bacdc0849ce0', ''],
+  ['area', 'Area', '8e01f2cfa139c23330cdeafc8dac06bc', ''],
+  ['fill', 'Fill Between', 'a99ee2e9e1881b9278d1c0f609491f2e', '2y'],
+  ['yerr', 'Y Error', '78afcec1de3527836e1696758a634861', 'yerr'],
+  ['xyerr', 'X Y Error', 'cf83ed2a400b9bf3e8a9173803f77a4d', 'xerr'],
+  ['band', 'Error Band', '', 'yerr'],
+  ['bubble', 'Bubble', 'c668349bcc5ef56c8018db221276f120', 'z'],
+  ['cmap', 'Color Mapped', 'bd0b94631a87d21e7ab6c960b981e120', 'z'],
+  ['cmseries', 'Colormapped Line Series', '1a68c7e5eb0065556244ce754dbae1d5', '2y'],
+  ['density', 'Density Scatter', '', ''],
+  ['column', 'Column', '87b3817193ce99f8918e60ed374678e9', ''],
+  ['gcol', 'Grouped Columns', '5a18534e0c7d91b3c8b4323681cba526', '2y'],
+  ['floatcol', 'Floating Column', 'd526f0b397f608b6d8fa11d90767e222', '2y'],
+  ['doubley', 'Double Y', '0c1d9d68574ed88f80635cdb9a874a9f', '2y'],
+  ['multiy', 'Multiple Y Axes', '6c71c6aa60cefdcdaa792560d32afe1e', '2y'],
+  ['panels', 'Panels', 'f567a20d4ce9fb892a21317b3f088534', '2y'],
+  ['stacked', 'Stacked Panels', 'fcc407e4db4bd2860b376e676e594451', '2y'],
+  ['offset', 'Offset Lines', '0c9997652338e58aaecc81ac8b100a58', '2y'],
+  ['waterfall', 'Waterfall', '3226c59e577b537467f5a28b01e75586', '2y'],
+  ['wf3d', '3D Waterfall', '825bc9905552ee490500281c032e8517', '2y'],
+  ['hist', 'Histogram', 'adfa3521980513bcd9e4044e6e8ba7f6', ''],
+  ['box', 'Box', '4cc587f55aa7d155a5a79596305972d5', ''],
+  ['violin', 'Violin', 'c01d3239257133b0044d270693394d0a', ''],
+  ['gbox', 'Grouped Box', '2eb04c4d067bbbe87c1edcef243a193d', '2y'],
+  ['strip', 'Strip', 'c1d679c700a60d0d4e29ba2d02c89c06', ''],
+  ['interval', 'Interval Plot', '32a7ccb1bc8fb26ed8bff40cd2c1663a', '2y'],
+  ['qq', 'Q-Q Plot', 'd9278b02941a80244ef0e8e069b12a19', ''],
+  ['prob', 'Probability Plot', 'a28d7291d7a6b3654addd08c76ef39a0', ''],
+  ['smatrix', 'Scatter Matrix', 'bd8d6d41e599edd8cadbccf82220d04f', '2y'],
+  ['marginal', 'Marginal Plot', 'afb06e6977995378d34c9646a9c7ef32', ''],
+  ['kde', '2D Kernel Density', 'd37817bcda53513fd47703ad5ee93ddd', ''],
+  ['parallel', 'Parallel Plot', '060d709975cd1f40ed214d561992d754', '2y'],
+  ['control', 'Control Chart', 'ad752e0ab291ce83a5afb1158189d7bb', ''],
+  ['pareto', 'Pareto', '25d3484c509391ae719870ab6cff9009', ''],
+  ['contour', 'Contour', 'e2802137e4925fabc23d0cfe58c50b9c', 'z'],
+  ['heat', 'Heatmap', 'b7dce6a2c23b2a13b4fc2840c32d7415', 'z'],
+  ['pcontour', 'Polar Contour', 'a62203d9856d64757889a5f686b0db50', 'z'],
+  ['tcontour', 'Ternary Contour', 'c110c5f9c88f1724a2d17c594916f973', 'z'],
+  ['s3d', '3D Scatter', '5d3edd1f644a1b72411a5ad145f96839', 'z'],
+  ['traj', '3D Trajectory', '6bd57e3a03c32568343c2f8d133ba86f', 'z'],
+  ['surf', '3D Surface', '206bfdb42a46b860d59bb3761a9025a5', 'z'],
+  ['bars3d', '3D Bars', '6acf5fbecd187217fb1aeaabf8de8715', 'z'],
+  ['vec3d', '3D Vector', '05ecd641338a84e29c602beafaf2c5c8', 'vec3'],
+  ['polar', 'Polar', 'd5bc76eda8892ae0812d86f68b3a66ff', ''],
+  ['ternary', 'Ternary', 'a73a0c3caed21f97d62790921b439c16', 'z'],
+  ['smith', 'Smith Chart', '4498f93b2f32c01e54dea1ad2a3ca3c0', ''],
+  ['vector', 'Vector', '43c5eb917ae683fa66cddde374227553', 'vec']
+].forEach(([id, name, icon, need]) => { TYPES[id] = { id, name, icon: I(icon), need }; });
+
+const LINES = ['line', 'scatter', 'linesym', 'series', 'drop', 'area', 'fill'];
+const COLUMNS = ['column', 'gcol', 'floatcol'];
+const TWO_D = VARIANT === 'A'
+  ? [['Lines & Area', LINES], ['Error', ['yerr', 'xyerr', 'band']], ['Third variable', ['bubble', 'cmap', 'cmseries', 'density']], ['Column', COLUMNS]]
+  : [['Lines & Area', LINES], ['Column', COLUMNS]];
+const CATS = [
+  ['recent', 'Recent', [['', ['line', 'scatter', 'linesym']]]],
+  ['2d', '2D', TWO_D],
+  ['multi', 'Multi-axis & Panels', [['', ['doubley', 'multiy', 'panels', 'stacked', 'offset', 'waterfall', 'wf3d']]]],
+  ['stats', 'Statistics & Quality', [['Distribution', ['hist', 'box', 'violin', 'gbox', 'strip', 'interval']], ['Fit check', ['qq', 'prob']], ['Multivariate', ['smatrix', 'marginal', 'kde', 'parallel']], ['Quality', ['control', 'pareto']]]],
+  ['c3d', 'Contour & 3D', [['Contour & Map', ['contour', 'heat', 'pcontour', 'tcontour']], ['3D', ['s3d', 'traj', 'surf', 'bars3d', 'vec3d']]]],
+  ['special', 'Special Coordinates', [['', ['polar', 'ternary', 'smith', 'vector']]]]
+];
+const ALL = [...new Set(CATS.filter(([id]) => id !== 'recent').flatMap(([, , gs]) => gs.flatMap(([, ids]) => ids)))];
+const ALIASES = VARIANT === 'A' ? [] : [
+  ['Bubble', 'c668349bcc5ef56c8018db221276f120', 'scatter', { sizeBy: true }, 'Scatter · Size by'],
+  ['Color Mapped', 'bd0b94631a87d21e7ab6c960b981e120', 'scatter', { colorBy: true }, 'Scatter · Color by'],
+  ['Density Scatter', '', 'scatter', { display: 'density' }, 'Scatter · Density'],
+  ['Y Error', '78afcec1de3527836e1696758a634861', 'linesym', { errShape: 'bars' }, 'Add a YErr column'],
+  ['Error Band', '', 'line', { errShape: 'band' }, 'Line · Band'],
+  ['Colormapped Line Series', '1a68c7e5eb0065556244ce754dbae1d5', 'series', {}, 'Line Series · Color by'],
+  ['Stacked Column', '046120909a1c6ae09e5cc7325a3aa715', 'column', {}, 'Column · Stack'],
+  ['Bar', '706449de4f04cb8db823a0a1534ab3c4', 'column', {}, 'Column · Horizontal']
+].map(([name, icon, target, opts, sub]) => ({ key: 'alias:' + name, name, icon: I(icon), target, opts, sub }));
+
+const REASON = {
+  yerr: 'Needs a YErr column. Add C above.',
+  z: 'Needs a Z column. Add E above.',
+  '2y': 'Needs 2 or more Y columns.',
+  xerr: 'Needs an X error column.',
+  vec: 'Needs angle and magnitude columns.',
+  vec3: 'Needs X, Y, Z and three direction columns.'
+};
+const BASE = {
+  line: { line: 1 }, scatter: { marks: 1 }, linesym: { line: 1, marks: 1 }, drop: { marks: 1, drop: 1 },
+  area: { line: 1, area: 1 }, column: { bars: 1 },
+  yerr: { marks: 1, err: 'bars' }, band: { line: 1, err: 'band' }, bubble: { marks: 1, size: 1 },
+  cmap: { marks: 1, color: 1 }, density: { marks: 1, density: 1 }
+};
+const ERR_TYPES = ['line', 'scatter', 'linesym', 'column'];
+const MARK_TYPES = ['scatter', 'linesym'];
+
+const X = [0, 0.02, 0.04, 0.06, 0.08, 0.1, 0.12, 0.14, 0.16, 0.18, 0.2, 0.22];
+const Y = [0, 41.2, 82.5, 123.1, 160.8, 192.4, 214.9, 228.3, 236.0, 240.7, 242.1, 238.5];
+const ERR = [2, 3, 4, 5, 6, 7, 8, 8, 9, 9, 10, 10];
+const TEMP = [20, 20, 21, 22, 23, 25, 28, 32, 37, 43, 50, 58];
+const px = (x) => 34 + (x / 0.22) * 192;
+const py = (y) => 130 - (y / 250) * 122;
+const hex = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+const mix = (a, b, k) => '#' + hex(a).map((v, i) => Math.round(v + (hex(b)[i] - v) * k).toString(16).padStart(2, '0')).join('');
+const RAMP = [0, 0.25, 0.5, 0.75, 1].map((k) => mix('#0992AA', '#FF6D1A', k));
+const circle = (x, y, r) => `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
+
+function draw(s) {
+  const pts = X.map((x, i) => ({ x: px(x), y: py(Y[i]) }));
+  const last = pts[pts.length - 1];
+  const norm = TEMP.map((t) => (t - TEMP[0]) / (TEMP[TEMP.length - 1] - TEMP[0]));
+  const buckets = ['', '', '', '', ''];
+  if (s.marks) {
+    pts.forEach((p, i) => {
+      const r = s.size ? 2 + 5 * norm[i] : s.density ? 6 : 2.5;
+      const b = s.color ? Math.min(4, Math.floor(norm[i] * 5)) : 0;
+      buckets[b] += circle(p.x, p.y, r);
+    });
+  }
+  const up = pts.map((p, i) => `${p.x} ${py(Y[i] + ERR[i])}`);
+  const down = pts.map((p, i) => `${p.x} ${py(Y[i] - ERR[i])}`).reverse();
+  const colors = s.color ? RAMP : RAMP.map(() => '#FF6D1A');
+  return {
+    line: s.line ? pts.map((p) => `${p.x},${p.y}`).join(' ') : '',
+    area: s.area ? `M${pts[0].x} 130` + pts.map((p) => `L${p.x} ${p.y}`).join('') + `L${last.x} 130Z` : '',
+    drop: s.drop ? pts.map((p) => `M${p.x} ${p.y}V130`).join('') : '',
+    bars: s.bars ? pts.slice(1).map((p) => `M${p.x - 5} 130V${p.y}h10V130Z`).join('') : '',
+    err: s.err === 'bars' ? pts.map((p, i) => {
+      const a = py(Y[i] - ERR[i]);
+      const b = py(Y[i] + ERR[i]);
+      return `M${p.x} ${a}V${b}M${p.x - 3} ${a}h6M${p.x - 3} ${b}h6`;
+    }).join('') : '',
+    band: s.err === 'band' ? 'M' + up.concat(down).join('L') + 'Z' : '',
+    m0: buckets[0], m1: buckets[1], m2: buckets[2], m3: buckets[3], m4: buckets[4],
+    c0: colors[0], c1: colors[1], c2: colors[2], c3: colors[3], c4: colors[4],
+    mo: s.density ? 0.3 : s.size ? 0.75 : 1,
+    legend: s.color ? 'Color: E · Temperature' : s.size ? 'Size: E · Temperature' : ''
+  };
+}
+
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = {
+      cat: '2d', sel: 'line', selKey: 'line', q: '', withC: true, withE: false,
+      errShape: 'bars', sizeBy: false, colorBy: false, display: 'points'
+    };
+  }
+  ok(need) {
+    const { withC, withE } = this.state;
+    if (need === '') return true;
+    if (need === 'yerr') return withC;
+    if (need === 'z') return withE;
+    return false;
+  }
+  tile(key, name, icon, need, sub, pick) {
+    const on = this.ok(need);
+    const picked = key === this.state.selKey;
+    return {
+      name, icon, hasIcon: !!icon, missing: !icon, sub, hasSub: !!sub,
+      sel: picked ? 'true' : 'false', off: on ? 'false' : 'true', reason: on ? name : REASON[need],
+      border: picked ? '#0992AA' : '#DDE6F0', bg: picked ? '#E3F4F6' : '#FFFFFF', opacity: on ? 1 : 0.45, pick
+    };
+  }
+  typeTile(id) {
+    const t = TYPES[id];
+    return this.tile(id, t.name, t.icon, t.need, '', () => this.setState({ sel: id, selKey: id }));
+  }
+  spec(id, on) {
+    if (!on || !BASE[id]) return null;
+    const s = { ...BASE[id] };
+    if (VARIANT === 'B') {
+      const { withC, withE, errShape, sizeBy, colorBy, display } = this.state;
+      if (withC && ERR_TYPES.includes(id)) s.err = id === 'column' ? 'bars' : errShape;
+      if (MARK_TYPES.includes(id)) {
+        s.size = sizeBy && withE;
+        s.color = colorBy && withE;
+        s.density = display === 'density';
+      }
+    }
+    return s;
+  }
+  options(id) {
+    if (VARIANT === 'A') return [];
+    const { withC, withE, errShape, sizeBy, colorBy, display } = this.state;
+    const seg = (label, choices, note) => ({
+      label, note, hasNote: !!note,
+      choices: choices.map(([text, on, off, pick]) => ({
+        text, on: on ? 'true' : 'false', off: !!off, pick,
+        border: on ? '#0992AA' : '#CBD8E6', bg: on ? '#E3F4F6' : '#FFFFFF', weight: on ? 600 : 400, opacity: off ? 0.45 : 1
+      }))
+    });
+    const rows = [];
+    if (ERR_TYPES.includes(id)) {
+      rows.push(seg('Error bars', [
+        ['Bars', withC && (errShape === 'bars' || id === 'column'), !withC, () => this.setState({ errShape: 'bars' })],
+        ['Band', withC && errShape === 'band' && id !== 'column', !withC || id === 'column', () => this.setState({ errShape: 'band' })]
+      ], withC ? 'Drawn from C (YErr).' : 'Add a YErr column to show errors.'));
+    }
+    if (MARK_TYPES.includes(id)) {
+      rows.push(seg('Size by', [
+        ['None', !(sizeBy && withE), false, () => this.setState({ sizeBy: false })],
+        ['E Temperature', sizeBy && withE, !withE, () => this.setState({ sizeBy: true })]
+      ], withE ? '' : 'Needs a Z column. Add E above.'));
+      rows.push(seg('Color by', [
+        ['None', !(colorBy && withE), false, () => this.setState({ colorBy: false })],
+        ['E Temperature', colorBy && withE, !withE, () => this.setState({ colorBy: true })]
+      ], ''));
+      rows.push(seg('Display', [
+        ['Points', display === 'points', false, () => this.setState({ display: 'points' })],
+        ['Density', display === 'density', false, () => this.setState({ display: 'density' })]
+      ], ''));
+    }
+    if (id === 'series') {
+      rows.push(seg('Color by', [['None', true, false, () => {}], ['Z column', false, !withE, () => {}]], ''));
+    }
+    return rows;
+  }
+  renderVals() {
+    const { cat, sel, q, withC, withE } = this.state;
+    const query = q.trim().toLowerCase();
+    let groups;
+    let found = 0;
+    if (query) {
+      const hits = ALL.filter((id) => TYPES[id].name.toLowerCase().includes(query)).map((id) => this.typeTile(id));
+      const aliasHits = ALIASES.filter((a) => a.name.toLowerCase().includes(query)).map((a) =>
+        this.tile(a.key, a.name, a.icon, TYPES[a.target].need, a.sub, () => this.setState({ sel: a.target, selKey: a.key, ...a.opts })));
+      const tiles = hits.concat(aliasHits);
+      found = tiles.length;
+      groups = [{ title: '', hasTitle: false, aria: 'Search results', tiles }];
+    } else {
+      const gs = CATS.find(([id]) => id === cat)[2];
+      groups = gs.map(([title, ids]) => ({ title, hasTitle: !!title, aria: title || 'Plot types', tiles: ids.map((id) => this.typeTile(id)) }));
+    }
+    const count = (gs) => gs.reduce((n, [, ids]) => n + ids.length, 0);
+    const cats = CATS.map(([id, label, gs]) => {
+      const cur = !query && id === cat;
+      return {
+        label, count: String(count(gs)), current: cur ? 'true' : 'false',
+        bg: cur ? '#E3F4F6' : 'transparent', mark: cur ? 'inset 3px 0 0 #0992AA' : 'none', weight: cur ? 600 : 400,
+        pick: () => this.setState({ cat: id, q: '' })
+      };
+    });
+    const t = TYPES[sel];
+    const on = this.ok(t.need);
+    const s = this.spec(sel, on);
+    const opts = on ? this.options(sel) : [];
+    const map = [{ role: 'X', col: 'A · Strain' }, { role: 'Y', col: 'B · Stress' }];
+    if (s && s.err) map.push({ role: 'YErr', col: 'C · Std. error' });
+    if ((s && (s.size || s.color)) || (t.need === 'z' && on)) map.push({ role: 'Z', col: 'E · Temperature' });
+    const catRow = CATS.find(([id]) => id === cat);
+    let gridNote = `${count(catRow[2])} types`;
+    if (query) gridNote = `${found} found`;
+    else if (VARIANT === 'B' && cat === '2d') gridNote = '10 types · error, size, color and density are options';
+    return {
+      q, cats, groups,
+      variantNote: VARIANT === 'A' ? 'Option A · every variant is a tile' : 'Option B · variants are options',
+      searchHint: VARIANT === 'A' ? 'Search plot types' : 'Search plot types (try "bubble")',
+      gridTitle: query ? 'Results' : catRow[1],
+      gridNote,
+      onSearch: (e) => this.setState({ q: e.target.value }),
+      withC, withE,
+      toggleC: () => this.setState({ withC: !withC }),
+      toggleE: () => this.setState({ withE: !withE }),
+      chipC: withC ? '#F8FAFD' : '#FFFFFF', markC: withC ? '✓' : '+',
+      chipE: withE ? '#EEF2F8' : '#FFFFFF', chipEBorder: withE ? '#3B5578' : '#CBD8E6', markE: withE ? '✓' : '+',
+      plotBg: on ? '#0B2242' : '#8A9BB2',
+      hasOpts: opts.length > 0, opts,
+      pv: {
+        name: t.name, off: !on, reason: REASON[t.need] || '',
+        chart: !!s, iconOnly: !s && !!t.icon, blank: !s && !t.icon, src: t.icon,
+        ...(s ? draw(s) : draw({})),
+        map
+      }
+    };
+  }
+}
+</script>
+</body>
+</html>

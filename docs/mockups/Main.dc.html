@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>XYplane main window: data sheet</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+button{font:inherit;color:inherit;background:none;border:0;margin:0;padding:0;cursor:default}
+.ib{width:28px;height:28px;display:flex;align-items:center;justify-content:center;border-radius:4px}
+.ib:hover{background:#E3F4F6}
+.ib svg{width:18px;height:18px}
+.ti svg{width:16px;height:16px;flex:none}
+.sep{width:1px;height:20px;background:#DDE6F0;margin:0 6px}
+.c{box-sizing:border-box;border-right:1px solid #DDE6F0;border-bottom:1px solid #DDE6F0;padding:0 8px;display:flex;align-items:center}
+.n{justify-content:flex-end;font-variant-numeric:tabular-nums}
+.lbl{font-size:11px;color:#3B5578}
+.fld{box-sizing:border-box;height:26px;border:1px solid #CBD8E6;border-radius:4px;padding:0 8px;font:inherit;color:#0B2242;background:#FFFFFF;width:100%}
+.sec{font-size:11px;font-weight:600;letter-spacing:.04em;color:#3B5578;text-transform:uppercase;margin:0}
+a{color:#0B2242}a:hover{color:#3B5578}
+</style>
+</helmet>
+<div style="width: 1280px; height: 800px; display: flex; flex-direction: column; background: #F8FAFD; color: #0B2242; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; font-size: {{fontSize}}px; overflow: hidden">
+
+<div style="height: 30px; flex: none; display: flex; align-items: center; padding: 0 8px; border-bottom: 1px solid #DDE6F0; background: #FFFFFF">
+<nav aria-label="Main menu" style="display: flex; gap: 2px">
+<button style="padding: 4px 10px; border-radius: 4px">File</button>
+<button style="padding: 4px 10px; border-radius: 4px">Edit</button>
+<button style="padding: 4px 10px; border-radius: 4px">Data</button>
+<button style="padding: 4px 10px; border-radius: 4px">Plot</button>
+<button style="padding: 4px 10px; border-radius: 4px">Analyze</button>
+<button style="padding: 4px 10px; border-radius: 4px">View</button>
+</nav>
+<div style="flex: 1"></div>
+<button aria-label="Search commands" style="width: 280px; height: 22px; box-sizing: border-box; display: flex; align-items: center; gap: 6px; padding: 0 8px; border: 1px solid #CBD8E6; border-radius: 4px; background: #F8FAFD; color: #3B5578">
+<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#3B5578" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-4-4"></path></svg>
+<span style="flex: 1; text-align: left">Search commands</span>
+<span style="font-size: 11px; border: 1px solid #CBD8E6; border-radius: 3px; padding: 0 4px; background: #FFFFFF">Ctrl+K</span>
+</button>
+</div>
+
+<div role="toolbar" aria-label="Tools" style="height: 38px; flex: none; display: flex; align-items: center; gap: 2px; padding: 0 8px; border-bottom: 1px solid #DDE6F0; background: #FFFFFF">
+<button class="ib" aria-label="New project"><svg viewBox="0 0 24 24" fill="none" stroke="#0B2242" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"></path><path d="M14 2v5a1 1 0 0 0 1 1h5"></path><text x="12" y="17.5" text-anchor="middle" font-size="10.5" font-weight="800" font-family="Segoe UI, Arial, sans-serif" fill="#FF6B00" stroke="none">N</text></svg></button>
+<button class="ib" aria-label="Open"><svg viewBox="0 0 24 24" fill="none" stroke="#0B2242" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.540 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"></path></svg></button>
+<button class="ib" aria-label="Save"><svg viewBox="0 0 24 24" fill="none" stroke="#0B2242" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"></path><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"></path><path d="M7 3v4a1 1 0 0 0 1 1h7" stroke="#0891B2"></path></svg></button>
+<div class="sep"></div>
+<button class="ib" aria-label="Add column"><svg viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="3" width="8" height="18" rx="1.5" fill="#EFF6FC" stroke="#0B2242" stroke-width="1.45"></rect><path d="M6 7.5h8M6 12h8M6 16.5h8" stroke="#7B93B2" stroke-width="1.15"></path><text x="18.2" y="22" text-anchor="middle" font-size="12" font-weight="900" font-family="Segoe UI, Arial, sans-serif" fill="#FF6B00" stroke="#FFFFFF" stroke-width="0.8">N</text></svg></button>
+<button class="ib" aria-label="Set as X"><svg viewBox="0 0 24 24" aria-hidden="true"><text x="12" y="17" text-anchor="middle" font-size="15" font-weight="700" font-family="Segoe UI, Arial, sans-serif" fill="#0891B2">X</text></svg></button>
+<button class="ib" aria-label="Set as Y"><svg viewBox="0 0 24 24" aria-hidden="true"><text x="12" y="17" text-anchor="middle" font-size="15" font-weight="700" font-family="Segoe UI, Arial, sans-serif" fill="#0B2242">Y</text></svg></button>
+<button class="ib" aria-label="Set as Z"><svg viewBox="0 0 24 24" aria-hidden="true"><text x="12" y="17" text-anchor="middle" font-size="15" font-weight="700" font-family="Segoe UI, Arial, sans-serif" fill="#7B93B2">Z</text></svg></button>
+<button class="ib" aria-label="Set as Y error"><svg viewBox="0 0 24 24" fill="none" stroke-linecap="round" aria-hidden="true"><path d="M12 4v16M7.5 4h9M7.5 20h9" stroke="#0B2242" stroke-width="1.45"></path><circle cx="12" cy="12" r="3" fill="#0891B2" stroke="#FFFFFF" stroke-width="1.2"></circle></svg></button>
+<button class="ib" aria-label="Set column values"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="13" y="4" width="7.5" height="16" rx="1.5" fill="#22D3EE" fill-opacity="0.22" stroke="#0B2242" stroke-width="1.4"></rect><path d="M13 8.5h7.5M13 13h7.5M13 17h7.5" stroke="#7B93B2" stroke-width="1.1"></path><text x="7.2" y="14.5" text-anchor="middle" font-size="8.5" font-weight="700" font-family="Georgia, serif" fill="#FF6B00" font-style="italic">f(x)</text></svg></button>
+<div class="sep"></div>
+<a href="PlotPicker.dc.html" aria-haspopup="dialog" style="height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 4px; border: 1px solid #CBD8E6; color: #0B2242; text-decoration: none; font-weight: 600; margin-right: 4px"><img src="/_blob/42b6c91db6baeb64e213ef7c53c0f457" alt="" width="18" height="18">Plot</a>
+<button class="ib" aria-label="Line plot"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v16a2 2 0 0 0 2 2h16" stroke="#7B93B2"></path><path d="m19 9-5 5-4-4-3 3" stroke="#0891B2"></path></svg></button>
+<button class="ib" aria-label="Scatter plot"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 3v16a2 2 0 0 0 2 2h16" stroke="#7B93B2" stroke-width="1.45" stroke-linecap="round"></path><circle cx="7" cy="13" r="1.75" fill="#0891B2"></circle><circle cx="10" cy="10" r="1.75" fill="#0891B2"></circle><circle cx="14" cy="14" r="1.75" fill="#0891B2"></circle><circle cx="19" cy="9" r="1.75" fill="#0891B2"></circle></svg></button>
+<button class="ib" aria-label="Line and symbol plot"><svg viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4V19.5H20.5" stroke="#7B93B2" stroke-width="1.45"></path><path d="M6.5 16l4-6 4 3 4.5-6.5" stroke="#0B2242" stroke-width="1.45"></path><circle cx="6.5" cy="16" r="1.7" fill="#0891B2"></circle><circle cx="10.5" cy="10" r="1.7" fill="#0891B2"></circle><circle cx="14.5" cy="13" r="1.7" fill="#FF6B00"></circle><circle cx="19" cy="6.5" r="1.7" fill="#0891B2"></circle></svg></button>
+<div class="sep"></div>
+<button class="ib" aria-label="Rescale"><svg viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="2" fill="#EFF6FC" stroke="#7B93B2" stroke-width="1.3"></rect><path d="M7.5 16.5L16.5 7.5M12.5 7.5h4v4M11.5 16.5h-4v-4" stroke="#0891B2" stroke-width="1.45"></path></svg></button>
+</div>
+
+<div style="flex: 1; min-height: 0; display: flex">
+
+<aside aria-label="Project" style="width: 232px; flex: none; display: flex; flex-direction: column; border-right: 1px solid #DDE6F0">
+<div style="height: 32px; display: flex; align-items: center; padding: 0 12px; border-bottom: 1px solid #DDE6F0">
+<h2 class="sec" style="flex: 1">Project</h2>
+<button class="ib" aria-label="New folder" style="width: 24px; height: 24px"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#3B5578" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button>
+</div>
+<div class="ti" style="padding: 6px 0; display: flex; flex-direction: column">
+<div style="height: {{rowH}}px; display: flex; align-items: center; gap: 6px; padding-left: 10px"><span class="lbl" aria-hidden="true">▾</span><svg viewBox="0 0 24 24" fill="none" stroke="#0B2242" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path></svg><span style="font-weight: 600">Tensile test</span></div>
+<div style="height: {{rowH}}px; display: flex; align-items: center; gap: 6px; padding-left: 26px"><span class="lbl" aria-hidden="true">▾</span><svg viewBox="0 0 24 24" fill="none" stroke="#0B2242" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path></svg><span>Run 1</span></div>
+<div style="height: {{rowH}}px; display: flex; align-items: center; gap: 6px; padding-left: 50px; background: #E3F4F6; box-shadow: inset 2px 0 0 #0992AA"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true"><path d="M3 9h18" stroke="#0891B2"></path><path d="M9 3v18" stroke="#0B2242"></path><rect x="3" y="3" width="18" height="18" rx="2" stroke="#0B2242"></rect></svg><span>Tensile</span></div>
+<div style="height: {{rowH}}px; display: flex; align-items: center; gap: 6px; padding-left: 50px"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v16a2 2 0 0 0 2 2h16" stroke="#7B93B2"></path><path d="m19 9-5 5-4-4-3 3" stroke="#0891B2"></path></svg><span>Stress–Strain</span></div>
+<div style="height: {{rowH}}px; display: flex; align-items: center; gap: 6px; padding-left: 50px"><svg viewBox="0 0 24 24" fill="none" stroke="#0B2242" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M8 2v4M12 2v4M16 2v4"></path><rect width="16" height="18" x="4" y="4" rx="2"></rect><path d="M8 10h6M8 14h8M8 18h5" stroke="#0891B2"></path></svg><span>Memo</span></div>
+<div style="height: {{rowH}}px; display: flex; align-items: center; gap: 6px; padding-left: 34px"><svg viewBox="0 0 24 24" fill="none" stroke="#0B2242" stroke-width="1.5" aria-hidden="true"><rect width="7" height="9" x="3" y="3" rx="1" stroke="#7B93B2"></rect><rect width="7" height="5" x="14" y="3" rx="1"></rect><rect width="7" height="9" x="14" y="12" rx="1"></rect><rect width="7" height="5" x="3" y="16" rx="1" stroke="#7B93B2"></rect></svg><span>Overview</span></div>
+</div>
+</aside>
+
+<main style="flex: 1; min-width: 0; display: flex; flex-direction: column; background: #FFFFFF">
+<div role="tablist" aria-label="Open items" style="height: 32px; flex: none; display: flex; align-items: flex-end; gap: 2px; padding: 0 8px; background: #F8FAFD; border-bottom: 1px solid #DDE6F0">
+<button role="tab" aria-selected="true" class="ti" style="height: 31px; display: flex; align-items: center; gap: 6px; padding: 0 10px; background: #FFFFFF; border: 1px solid #DDE6F0; border-bottom: 0; border-top: 2px solid #0992AA; border-radius: 4px 4px 0 0; margin-bottom: -1px; font-weight: 600"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true"><path d="M3 9h18" stroke="#0891B2"></path><path d="M9 3v18" stroke="#0B2242"></path><rect x="3" y="3" width="18" height="18" rx="2" stroke="#0B2242"></rect></svg>Tensile<span class="lbl" aria-hidden="true" style="margin-left: 4px">×</span></button>
+<button role="tab" aria-selected="false" class="ti" style="height: 30px; display: flex; align-items: center; gap: 6px; padding: 0 10px; color: #3B5578"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v16a2 2 0 0 0 2 2h16" stroke="#7B93B2"></path><path d="m19 9-5 5-4-4-3 3" stroke="#0891B2"></path></svg>Stress–Strain</button>
+<button role="tab" aria-selected="false" class="ti" style="height: 30px; display: flex; align-items: center; gap: 6px; padding: 0 10px; color: #3B5578"><svg viewBox="0 0 24 24" fill="none" stroke="#0B2242" stroke-width="1.5" aria-hidden="true"><rect width="7" height="9" x="3" y="3" rx="1" stroke="#7B93B2"></rect><rect width="7" height="5" x="14" y="3" rx="1"></rect><rect width="7" height="9" x="14" y="12" rx="1"></rect><rect width="7" height="5" x="3" y="16" rx="1" stroke="#7B93B2"></rect></svg>Overview</button>
+</div>
+
+<div role="grid" aria-label="Tensile data" style="flex: 1; min-height: 0; overflow: hidden">
+<div style="display: grid; grid-template-columns: 72px 130px 130px 110px 110px 120px 96px">
+<div class="c lbl" style="height: 28px; background: #F8FAFD"></div>
+<div class="c" style="height: 28px; gap: 6px; background: #F8FAFD"><b>A</b><span style="font-size: 11px; padding: 0 5px; border-radius: 3px; border: 1px solid #0992AA; background: #E3F4F6">X</span></div>
+<div class="c" style="height: 28px; gap: 6px; background: #E3F4F6; box-shadow: inset 0 -2px 0 #0992AA"><b>B</b><span style="font-size: 11px; padding: 0 5px; border-radius: 3px; border: 1px solid #FF6D1A; background: #FFF1E8">Y</span></div>
+<div class="c" style="height: 28px; gap: 6px; background: #F8FAFD"><b>C</b><span style="font-size: 11px; padding: 0 5px; border-radius: 3px; border: 1px solid #CBD8E6; background: #FFFFFF">YErr</span></div>
+<div class="c" style="height: 28px; gap: 6px; background: #F8FAFD"><b>D</b><span style="font-size: 11px; padding: 0 5px; border-radius: 3px; border: 1px solid #CBD8E6; background: #FFFFFF">Label</span></div>
+<div class="c" style="height: 28px; gap: 6px; background: #F8FAFD"><b>E</b><span style="font-size: 11px; padding: 0 5px; border-radius: 3px; border: 1px solid #3B5578; background: #EEF2F8">Z</span></div>
+<div class="c" style="height: 28px; background: #F8FAFD"><b style="color: #3B5578">F</b></div>
+<div class="c lbl" style="height: {{rowH}}px; background: #F8FAFD">Long name</div>
+<div class="c" style="height: {{rowH}}px">Strain</div>
+<div class="c" style="height: {{rowH}}px; background: #FFF1E8">Stress</div>
+<div class="c" style="height: {{rowH}}px">Std. error</div>
+<div class="c" style="height: {{rowH}}px">Point</div>
+<div class="c" style="height: {{rowH}}px">Temperature</div>
+<div class="c" style="height: {{rowH}}px"></div>
+<div class="c lbl" style="height: {{rowH}}px; background: #F8FAFD">Unit</div>
+<sc-for list="{{unitCells}}" as="u" hint-placeholder-count="6">
+<div class="c" style="height: {{rowH}}px; padding: 0; position: relative; background: {{u.bg}}">
+<input aria-label="Unit of column {{u.col}}" value="{{u.value}}" onChange="{{u.change}}" placeholder="Type or choose" style="flex: 1; min-width: 0; height: 100%; box-sizing: border-box; border: 0; padding: 0 8px; background: transparent; font: inherit; color: #0B2242">
+<button aria-label="Choose unit for column {{u.col}}" aria-expanded="{{u.open}}" onClick="{{u.toggle}}" style="width: 20px; height: 100%; flex: none; display: flex; align-items: center; justify-content: center; color: #3B5578; border-left: 1px solid #DDE6F0">▾</button>
+<sc-if value="{{u.open}}" hint-placeholder-val="{{false}}">
+<div style="position: absolute; top: 100%; {{u.side}}: -1px; min-width: 180px; z-index: 5; background: #FFFFFF; border: 1px solid #CBD8E6; border-radius: 0 4px 4px 4px; box-shadow: 0 4px 12px rgba(11,34,66,.14); padding: 4px 0">
+<sc-if value="{{u.asking}}" hint-placeholder-val="{{false}}">
+<div style="padding: 6px 10px; display: flex; flex-direction: column; gap: 6px">
+<div style="font-weight: 600">{{u.askText}}</div>
+<div class="lbl">{{u.askHint}}</div>
+<button onClick="{{u.convert}}" style="height: 26px; border-radius: 4px; background: #0B2242; color: #FFFFFF">Convert values</button>
+<button onClick="{{u.relabel}}" style="height: 26px; border-radius: 4px; border: 1px solid #CBD8E6">Label only</button>
+</div>
+</sc-if>
+<sc-if value="{{u.listing}}" hint-placeholder-val="{{true}}">
+<div role="listbox" aria-label="Units">
+<sc-for list="{{u.options}}" as="o" hint-placeholder-count="14">
+<button role="option" aria-selected="{{o.sel}}" onClick="{{o.pick}}" style="width: 100%; height: 22px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 10px; background: {{o.bg}}"><span>{{o.label}}</span><span class="lbl">{{o.kind}}</span></button>
+</sc-for>
+</div>
+</sc-if>
+</div>
+</sc-if>
+</div>
+</sc-for>
+<div class="c lbl" style="height: {{rowH}}px; background: #F8FAFD">Comments</div>
+<div class="c" style="height: {{rowH}}px">Extensometer</div>
+<div class="c" style="height: {{rowH}}px; background: #FFF1E8">Load cell 10 kN</div>
+<div class="c" style="height: {{rowH}}px">n = 3</div>
+<div class="c" style="height: {{rowH}}px"></div>
+<div class="c" style="height: {{rowH}}px">Thermocouple</div>
+<div class="c" style="height: {{rowH}}px"></div>
+<div class="c lbl" style="height: {{rowH}}px; background: #F8FAFD; border-bottom-color: #CBD8E6">F(x)=</div>
+<div class="c" style="height: {{rowH}}px; border-bottom-color: #CBD8E6"></div>
+<div class="c" style="height: {{rowH}}px; background: #FFF1E8; border-bottom-color: #CBD8E6"></div>
+<div class="c" style="height: {{rowH}}px; border-bottom-color: #CBD8E6"></div>
+<div class="c" style="height: {{rowH}}px; border-bottom-color: #CBD8E6"></div>
+<div class="c" style="height: {{rowH}}px; border-bottom-color: #CBD8E6"></div>
+<div class="c" style="height: {{rowH}}px; border-bottom-color: #CBD8E6"></div>
+<sc-for list="{{rows}}" as="r" hint-placeholder-count="23">
+<div class="c n lbl" style="height: {{rowH}}px; background: #F8FAFD">{{r.n}}</div>
+<div class="c n" style="height: {{rowH}}px">{{r.a}}</div>
+<div class="c n" style="height: {{rowH}}px; background: #FFF1E8">{{r.b}}</div>
+<div class="c n" style="height: {{rowH}}px">{{r.c}}</div>
+<div class="c" style="height: {{rowH}}px">{{r.d}}</div>
+<div class="c n" style="height: {{rowH}}px">{{r.e}}</div>
+<div class="c" style="height: {{rowH}}px"></div>
+</sc-for>
+</div>
+</div>
+<div role="tablist" aria-label="Sheets" style="height: 28px; flex: none; display: flex; align-items: flex-start; gap: 2px; padding: 0 8px; background: #F8FAFD; border-top: 1px solid #DDE6F0">
+<button role="tab" aria-selected="true" style="height: 26px; margin-top: -1px; padding: 0 12px; background: #FFFFFF; border: 1px solid #DDE6F0; border-top: 0; border-bottom: 2px solid #0992AA; border-radius: 0 0 4px 4px; font-weight: 600">Raw</button>
+<button role="tab" aria-selected="false" style="height: 26px; padding: 0 12px; color: #3B5578">Processed</button>
+<button class="ib" aria-label="Add sheet" style="width: 24px; height: 24px; margin-top: 1px"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#3B5578" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button>
+</div>
+</main>
+
+<aside aria-label="Inspector" style="width: 280px; flex: none; display: flex; flex-direction: column; border-left: 1px solid #DDE6F0">
+<div style="height: 32px; display: flex; align-items: center; padding: 0 14px; border-bottom: 1px solid #DDE6F0">
+<h2 class="sec">Inspector</h2>
+</div>
+<div style="padding: 14px; display: flex; flex-direction: column; gap: 18px; overflow: hidden">
+<div>
+<div style="font-size: 15px; font-weight: 600">Column B</div>
+<div class="lbl">Tensile › Raw · Stress</div>
+</div>
+<section style="display: flex; flex-direction: column; gap: 8px">
+<h3 class="sec">Column</h3>
+<label style="display: grid; grid-template-columns: 76px 1fr; align-items: center"><span class="lbl">Long name</span><input class="fld" value="Stress"></label>
+<div style="display: grid; grid-template-columns: 76px 1fr; align-items: center">
+<label class="lbl" for="insp-unit">Unit</label>
+<div style="position: relative; display: flex; height: 26px; box-sizing: border-box; border: 1px solid #CBD8E6; border-radius: 4px; background: #FFFFFF">
+<input id="insp-unit" value="{{ip.value}}" onChange="{{ip.change}}" placeholder="Type or choose" style="flex: 1; min-width: 0; border: 0; padding: 0 8px; background: transparent; font: inherit; color: #0B2242; border-radius: 4px">
+<button aria-label="Choose unit" aria-expanded="{{ip.open}}" onClick="{{ip.toggle}}" style="width: 24px; flex: none; border-left: 1px solid #CBD8E6; color: #3B5578">▾</button>
+<sc-if value="{{ip.open}}" hint-placeholder-val="{{false}}">
+<div style="position: absolute; top: 100%; left: -1px; right: -1px; margin-top: 2px; z-index: 5; background: #FFFFFF; border: 1px solid #CBD8E6; border-radius: 4px; box-shadow: 0 4px 12px rgba(11,34,66,.14); padding: 4px 0">
+<sc-if value="{{ip.asking}}" hint-placeholder-val="{{false}}">
+<div style="padding: 6px 10px; display: flex; flex-direction: column; gap: 6px">
+<div style="font-weight: 600">{{ip.askText}}</div>
+<div class="lbl">{{ip.askHint}}</div>
+<button onClick="{{ip.convert}}" style="height: 26px; border-radius: 4px; background: #0B2242; color: #FFFFFF">Convert values</button>
+<button onClick="{{ip.relabel}}" style="height: 26px; border-radius: 4px; border: 1px solid #CBD8E6">Label only</button>
+</div>
+</sc-if>
+<sc-if value="{{ip.listing}}" hint-placeholder-val="{{true}}">
+<div role="listbox" aria-label="Units">
+<sc-for list="{{ip.options}}" as="o" hint-placeholder-count="14">
+<button role="option" aria-selected="{{o.sel}}" onClick="{{o.pick}}" style="width: 100%; height: 22px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 10px; background: {{o.bg}}"><span>{{o.label}}</span><span class="lbl">{{o.kind}}</span></button>
+</sc-for>
+</div>
+</sc-if>
+</div>
+</sc-if>
+</div>
+</div>
+<div style="display: grid; grid-template-columns: 76px 1fr; align-items: center">
+<span class="lbl">Role</span>
+<div role="radiogroup" aria-label="Role" style="display: flex; border: 1px solid #CBD8E6; border-radius: 4px; overflow: hidden; height: 26px">
+<button role="radio" aria-checked="false" style="flex: 1; border-right: 1px solid #CBD8E6">X</button>
+<button role="radio" aria-checked="true" style="flex: 1; border-right: 1px solid #CBD8E6; background: #FFF1E8; box-shadow: inset 0 -2px 0 #FF6D1A; font-weight: 600">Y</button>
+<button role="radio" aria-checked="false" style="flex: 1; border-right: 1px solid #CBD8E6">Z</button>
+<button role="radio" aria-checked="false" style="flex: 1; border-right: 1px solid #CBD8E6">YErr</button>
+<button role="radio" aria-checked="false" style="flex: 1">Label</button>
+</div>
+</div>
+</section>
+<section style="display: flex; flex-direction: column; gap: 8px">
+<h3 class="sec">Values</h3>
+<label style="display: grid; grid-template-columns: 76px 1fr; align-items: center"><span class="lbl">Type</span><select class="fld"><option>Number</option><option>Text</option></select></label>
+<label style="display: grid; grid-template-columns: 76px 1fr; align-items: center"><span class="lbl">Decimals</span><select class="fld"><option>Auto</option><option>1</option><option>2</option></select></label>
+<label style="display: flex; flex-direction: column; gap: 4px"><span class="lbl">Formula</span><input class="fld" placeholder="e.g. {Force} / {Area}" style="font-family: Consolas, 'Cascadia Mono', monospace"></label>
+</section>
+<section style="display: flex; flex-direction: column; gap: 6px">
+<h3 class="sec">Statistics</h3>
+<div style="display: grid; grid-template-columns: 76px 1fr; row-gap: 4px; font-variant-numeric: tabular-nums">
+<span class="lbl">N</span><span>{{st.n}}</span>
+<span class="lbl">Mean</span><span>{{st.mean}}</span>
+<span class="lbl">SD</span><span>{{st.sd}}</span>
+<span class="lbl">Min</span><span>{{st.min}}</span>
+<span class="lbl">Max</span><span>{{st.max}}</span>
+</div>
+</section>
+</div>
+</aside>
+</div>
+
+<footer style="height: 24px; flex: none; display: flex; align-items: center; gap: 18px; padding: 0 12px; border-top: 1px solid #DDE6F0; background: #FFFFFF; font-size: 11px; color: #3B5578; font-variant-numeric: tabular-nums">
+<span>tensile.xyp</span>
+<span style="flex: 1"></span>
+<span>Column B</span>
+<span>N <b style="color: #0B2242">{{st.n}}</b></span>
+<span>Mean <b style="color: #0B2242">{{st.mean}}</b></span>
+<span>SD <b style="color: #0B2242">{{st.sd}}</b></span>
+</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"fontSize":{"editor":"enum","options":[12,13,14],"default":12,"section":"Density"},"rowH":{"editor":"enum","options":[22,24,28],"default":24,"section":"Density"},"$preview":{"width":1280,"height":800}}'>
+const UNITS = [
+  { u: 'mm/mm', k: 'Strain', f: 1, o: 0 }, { u: '%', k: 'Strain', f: 0.01, o: 0 },
+  { u: 'µm', k: 'Length', f: 1e-6, o: 0 }, { u: 'mm', k: 'Length', f: 1e-3, o: 0 }, { u: 'm', k: 'Length', f: 1, o: 0 },
+  { u: 'N', k: 'Force', f: 1, o: 0 }, { u: 'kN', k: 'Force', f: 1e3, o: 0 },
+  { u: 'kPa', k: 'Stress', f: 1e3, o: 0 }, { u: 'MPa', k: 'Stress', f: 1e6, o: 0 }, { u: 'GPa', k: 'Stress', f: 1e9, o: 0 },
+  { u: 's', k: 'Time', f: 1, o: 0 }, { u: 'min', k: 'Time', f: 60, o: 0 },
+  { u: '°C', k: 'Temperature', f: 1, o: 273.15 }, { u: 'K', k: 'Temperature', f: 1, o: 0 }
+];
+const RAW = {
+  A: [0, 0.02, 0.04, 0.06, 0.08, 0.1, 0.12, 0.14, 0.16, 0.18, 0.2, 0.22],
+  B: [0, 41.2, 82.5, 123.1, 160.8, 192.4, 214.9, 228.3, 236.0, 240.7, 242.1, 238.5],
+  C: [0.8, 1.1, 1.3, 1.6, 1.9, 2.2, 2.4, 2.6, 2.7, 2.9, 3.0, 3.1],
+  E: [23.0, 23.0, 23.1, 23.2, 23.4, 23.7, 24.1, 24.6, 25.2, 25.9, 26.7, 27.5]
+};
+const DECIMALS = { A: 2, B: 1, C: 1, E: 1 };
+const fmt = (v) => String(Number(v.toPrecision(6)));
+const unitDef = (u) => UNITS.find((d) => d.u === u);
+
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = {
+      units: { A: 'mm/mm', B: 'MPa', C: 'MPa', D: '', E: '°C', F: '' },
+      tf: { A: [1, 0], B: [1, 0], C: [1, 0], E: [1, 0] },
+      open: null,
+      pending: null
+    };
+  }
+  setUnit(col, value) {
+    this.setState((s) => ({ units: { ...s.units, [col]: value } }));
+  }
+  values(col) {
+    const [a, b] = this.state.tf[col];
+    return RAW[col].map((v) => v * a + b);
+  }
+  cell(col, i) {
+    const [a, b] = this.state.tf[col];
+    const v = RAW[col][i] * a + b;
+    return a === 1 && b === 0 ? v.toFixed(DECIMALS[col]) : fmt(v);
+  }
+  pick(col, key, u) {
+    const from = unitDef(this.state.units[col]);
+    const to = unitDef(u);
+    if (RAW[col] && from && to && from.u !== to.u && from.k === to.k) {
+      this.setState({ pending: { key, col, from, to } });
+    } else {
+      this.setUnit(col, u);
+      this.setState({ open: null, pending: null });
+    }
+  }
+  finish(convert) {
+    const { col, from, to } = this.state.pending;
+    this.setState((s) => {
+      const tf = { ...s.tf };
+      if (convert) {
+        const [a, b] = s.tf[col];
+        tf[col] = [a * from.f / to.f, (b * from.f + from.o - to.o) / to.f];
+      }
+      return { units: { ...s.units, [col]: to.u }, tf, open: null, pending: null };
+    });
+  }
+  picker(col, key) {
+    const { units, open, pending } = this.state;
+    const isOpen = open === key;
+    const asking = isOpen && pending !== null && pending.key === key;
+    let askText = '';
+    let askHint = '';
+    if (asking) {
+      const { from, to } = pending;
+      const scale = from.f / to.f;
+      const shift = (from.o - to.o) / to.f;
+      const parts = [];
+      if (scale !== 1) parts.push('× ' + fmt(scale));
+      if (shift !== 0) parts.push((shift > 0 ? '+ ' : '− ') + fmt(Math.abs(shift)));
+      askText = from.u + ' → ' + to.u;
+      askHint = 'Values ' + parts.join(' ');
+    }
+    const cur = units[col];
+    return {
+      col, value: cur, open: isOpen, asking, listing: isOpen && !asking, askText, askHint,
+      convert: () => this.finish(true),
+      relabel: () => this.finish(false),
+      toggle: () => this.setState({ open: isOpen ? null : key, pending: null }),
+      change: (e) => this.setUnit(col, e.target.value),
+      options: isOpen && !asking ? UNITS.map((d, i) => ({
+        label: d.u,
+        kind: i === 0 || UNITS[i - 1].k !== d.k ? d.k : '',
+        sel: d.u === cur,
+        bg: d.u === cur ? '#E3F4F6' : '#FFFFFF',
+        pick: () => this.pick(col, key, d.u)
+      })) : []
+    };
+  }
+  renderVals() {
+    const unitCells = ['A', 'B', 'C', 'D', 'E', 'F'].map((col) => ({
+      ...this.picker(col, col),
+      bg: col === 'B' ? '#FFF1E8' : '#FFFFFF',
+      side: col === 'F' ? 'right' : 'left'
+    }));
+    const rowH = Number(this.props.rowH ?? 24);
+    const total = Math.floor((800 - 30 - 38 - 24 - 32 - 28 - 28 - 4 * rowH) / rowH);
+    const n = RAW.B.length;
+    const rows = [];
+    for (let i = 0; i < total; i++) {
+      const has = i < n;
+      rows.push({
+        n: String(i + 1),
+        a: has ? this.cell('A', i) : '',
+        b: has ? this.cell('B', i) : '',
+        c: has ? this.cell('C', i) : '',
+        d: has ? 'P' + String(i + 1).padStart(2, '0') : '',
+        e: has ? this.cell('E', i) : ''
+      });
+    }
+    const b = this.values('B');
+    const mean = b.reduce((s, v) => s + v, 0) / n;
+    const sd = Math.sqrt(b.reduce((s, v) => s + (v - mean) ** 2, 0) / (n - 1));
+    const st = { n: String(n), mean: fmt(mean), sd: fmt(sd), min: fmt(Math.min(...b)), max: fmt(Math.max(...b)) };
+    return { fontSize: Number(this.props.fontSize ?? 12), rowH, rows, unitCells, ip: this.picker('B', 'insp'), st };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,512 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>XYplane splash screen</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+button{font:inherit;color:inherit;background:none;border:0;margin:0;padding:0;cursor:default}
+.mk{height:26px;padding:0 10px;border:1px solid #CBD8E6;border-radius:4px;background:#FFFFFF}
+.xy-card{animation:xy-in .32s cubic-bezier(.2,.8,.2,1) both}
+@keyframes xy-in{from{opacity:0;transform:translateY(6px) scale(.985)}to{opacity:1;transform:none}}
+.xy-draw{stroke-dasharray:1;animation:xy-draw .9s cubic-bezier(.4,0,.2,1) .12s both}
+@keyframes xy-draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+.xy-plane{animation:xy-plane .45s cubic-bezier(.2,.8,.2,1) .8s both}
+@keyframes xy-plane{from{opacity:0;transform:translate(-8px,8px)}to{opacity:1;transform:none}}
+.xy-sheen{position:absolute;top:0;bottom:0;width:40%;background:linear-gradient(90deg,rgba(255,255,255,0),rgba(255,255,255,.6),rgba(255,255,255,0));animation:xy-sheen 1.6s ease-in-out infinite}
+@keyframes xy-sheen{from{left:-40%}to{left:100%}}
+@media (prefers-reduced-motion: reduce){.xy-card,.xy-draw,.xy-plane,.xy-sheen{animation:none}}
+</style>
+</helmet>
+<div style="width: 1280px; height: 800px; position: relative; display: flex; align-items: center; justify-content: center; background: #5D7896; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; font-size: 12px; color: #0B2242; overflow: hidden">
+<div role="group" aria-label="Mockup controls" style="position: absolute; left: 16px; top: 16px; display: flex; gap: 6px; align-items: center">
+<span style="color: #FFFFFF; margin-right: 4px">Desktop (mockup)</span>
+<button class="mk" onClick="{{replay}}">Replay</button>
+<button class="mk" onClick="{{showError}}">Show error</button>
+<span style="color: #FFFFFF; margin: 0 4px 0 12px">Curve</span>
+<button class="mk" aria-pressed="{{isOriginal}}" onClick="{{pickOriginal}}" style="font-weight: {{fwOriginal}}">Original</button>
+<button class="mk" aria-pressed="{{isCubic}}" onClick="{{pickCubic}}" style="font-weight: {{fwCubic}}">Cubic</button>
+<button class="mk" aria-pressed="{{isS}}" onClick="{{pickS}}" style="font-weight: {{fwS}}">S-curve</button>
+<button class="mk" aria-pressed="{{isGrowth}}" onClick="{{pickGrowth}}" style="font-weight: {{fwGrowth}}">Growth</button>
+<label style="color: #FFFFFF; margin-left: 12px; font-size: 12px">Peak {{peak}} <input type="range" min="60" max="320" step="4" value="{{peak}}" onInput="{{setPeak}}" style="width: 90px; vertical-align: middle"></label>
+<label style="color: #FFFFFF; margin-left: 8px; font-size: 12px">Dip {{dip}} <input type="range" min="0" max="240" step="4" value="{{dip}}" onInput="{{setDip}}" style="width: 90px; vertical-align: middle"></label>
+<span style="color: #FFFFFF; margin: 0 4px 0 12px">Variant</span>
+<button class="mk" aria-pressed="{{isLarge}}" onClick="{{pickLarge}}" style="font-weight: {{fwLarge}}">Large logo</button>
+<button class="mk" aria-pressed="{{isBg}}" onClick="{{pickBg}}" style="font-weight: {{fwBg}}">Background</button>
+<button class="mk" aria-pressed="{{isCurve}}" onClick="{{pickCurve}}" style="font-weight: {{fwCurve}}">Curve progress</button>
+<button class="mk" aria-pressed="{{isSplit}}" onClick="{{pickSplit}}" style="font-weight: {{fwSplit}}">Split</button>
+<button class="mk" aria-pressed="{{isMin}}" onClick="{{pickMin}}" style="font-weight: {{fwMin}}">Minimal</button>
+<button class="mk" aria-pressed="{{isScatter}}" onClick="{{pickScatter}}" style="font-weight: {{fwScatter}}">Scatter fit</button>
+<button class="mk" aria-pressed="{{isStrip}}" onClick="{{pickStrip}}" style="font-weight: {{fwStrip}}">Strip</button>
+</div>
+<div role="dialog" class="xy-card" aria-label="XYplane is starting" onClick="{{hide}}" style="position: relative; width: {{boxW}}; height: {{boxH}}; box-sizing: border-box; display: {{boxDisplay}}; flex-direction: column; background: {{boxBg}}; border: 1px solid #CBD8E6; border-radius: 10px; box-shadow: 0 1px 2px rgba(11,34,66,.10), 0 18px 48px rgba(11,34,66,.30), inset 0 1px 0 rgba(255,255,255,.9); overflow: hidden">
+<sc-if value="{{isBg}}" hint-placeholder-val="{{false}}">
+<div aria-hidden="true" style="position: absolute; left: -28px; top: -25px"><svg viewBox="0 0 1024 1024" width="380" height="380" aria-hidden="true">
+  <defs>
+    
+    <linearGradient id="bg-light" x1="15%" y1="5%" x2="85%" y2="95%">
+      <stop offset="0%" stop-color="#FFFFFF"></stop>
+      <stop offset="55%" stop-color="#F6F9FC"></stop>
+      <stop offset="100%" stop-color="#EBF1F8"></stop>
+    </linearGradient>
+
+    
+    <linearGradient id="curve-grad-light" x1="230" y1="785" x2="675" y2="365" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#14D4C8"></stop>
+      <stop offset="38%" stop-color="#22D1B8"></stop>
+      <stop offset="68%" stop-color="#F0922B"></stop>
+      <stop offset="100%" stop-color="#FF6D1A"></stop>
+    </linearGradient>
+
+    
+    <linearGradient id="wing-mint-light" x1="610" y1="295" x2="835" y2="195" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22E8D8"></stop>
+      <stop offset="100%" stop-color="#0AB8C4"></stop>
+    </linearGradient>
+    <linearGradient id="fold-teal-light" x1="675" y1="325" x2="835" y2="195" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B7891"></stop>
+      <stop offset="100%" stop-color="#0992AA"></stop>
+    </linearGradient>
+    <linearGradient id="wing-orange-light" x1="710" y1="360" x2="835" y2="195" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF6817"></stop>
+      <stop offset="100%" stop-color="#FF9E33"></stop>
+    </linearGradient>
+
+    
+    <filter id="plane-shadow-light" x="-15%" y="-15%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#0B2242" flood-opacity="0.18"></feDropShadow>
+    </filter>
+  </defs>
+
+  
+  
+  
+
+  
+  <g stroke="#94A8BE" stroke-opacity="0.28" stroke-width="3">
+    
+    <line x1="296" y1="260" x2="296" y2="796"></line>
+    <line x1="368" y1="260" x2="368" y2="796"></line>
+    <line x1="440" y1="260" x2="440" y2="796"></line>
+    <line x1="512" y1="260" x2="512" y2="796"></line>
+    <line x1="584" y1="260" x2="584" y2="796"></line>
+    <line x1="656" y1="260" x2="656" y2="796"></line>
+    <line x1="728" y1="260" x2="728" y2="796"></line>
+    
+    <line x1="224" y1="724" x2="770" y2="724"></line>
+    <line x1="224" y1="652" x2="770" y2="652"></line>
+    <line x1="224" y1="580" x2="770" y2="580"></line>
+    <line x1="224" y1="508" x2="770" y2="508"></line>
+    <line x1="224" y1="436" x2="770" y2="436"></line>
+    <line x1="224" y1="364" x2="770" y2="364"></line>
+    <line x1="224" y1="292" x2="770" y2="292"></line>
+  </g>
+
+  
+  <g stroke="#0B2242" stroke-linecap="round" stroke-linejoin="round">
+    
+    <polyline points="224,218 224,796 802,796" fill="none" stroke-width="14"></polyline>
+    
+    <g stroke-width="8">
+      <line x1="224" y1="724" x2="246" y2="724"></line>
+      <line x1="224" y1="652" x2="246" y2="652"></line>
+      <line x1="224" y1="580" x2="246" y2="580"></line>
+      <line x1="224" y1="508" x2="246" y2="508"></line>
+      <line x1="224" y1="436" x2="246" y2="436"></line>
+      <line x1="224" y1="364" x2="246" y2="364"></line>
+      <line x1="224" y1="292" x2="246" y2="292"></line>
+    </g>
+    
+    <g stroke-width="8">
+      <line x1="296" y1="796" x2="296" y2="774"></line>
+      <line x1="368" y1="796" x2="368" y2="774"></line>
+      <line x1="440" y1="796" x2="440" y2="774"></line>
+      <line x1="512" y1="796" x2="512" y2="774"></line>
+      <line x1="584" y1="796" x2="584" y2="774"></line>
+      <line x1="656" y1="796" x2="656" y2="774"></line>
+      <line x1="728" y1="796" x2="728" y2="774"></line>
+    </g>
+  </g>
+
+  
+  <polygon points="224,172 198,224 250,224" fill="#0B2242"></polygon>
+  <polygon points="848,796 796,770 796,822" fill="#0B2242"></polygon>
+
+  
+  <path class="xy-draw" pathLength="1" d="{{curveD}}"
+        fill="none"
+        stroke="url(#curve-grad-light)"
+        stroke-width="22"
+        stroke-linecap="round"></path>
+
+  
+  
+</svg></div>
+
+<div aria-hidden="true" style="position: absolute; left: -28px; top: -25px"><svg viewBox="0 0 1024 1024" width="380" height="380" aria-hidden="true"><defs>
+    
+    <linearGradient id="bg-light-p" x1="15%" y1="5%" x2="85%" y2="95%">
+      <stop offset="0%" stop-color="#FFFFFF"></stop>
+      <stop offset="55%" stop-color="#F6F9FC"></stop>
+      <stop offset="100%" stop-color="#EBF1F8"></stop>
+    </linearGradient>
+
+    
+    <linearGradient id="curve-grad-light-p" x1="230" y1="785" x2="675" y2="365" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#14D4C8"></stop>
+      <stop offset="38%" stop-color="#22D1B8"></stop>
+      <stop offset="68%" stop-color="#F0922B"></stop>
+      <stop offset="100%" stop-color="#FF6D1A"></stop>
+    </linearGradient>
+
+    
+    <linearGradient id="wing-mint-light-p" x1="610" y1="295" x2="835" y2="195" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22E8D8"></stop>
+      <stop offset="100%" stop-color="#0AB8C4"></stop>
+    </linearGradient>
+    <linearGradient id="fold-teal-light-p" x1="675" y1="325" x2="835" y2="195" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B7891"></stop>
+      <stop offset="100%" stop-color="#0992AA"></stop>
+    </linearGradient>
+    <linearGradient id="wing-orange-light-p" x1="710" y1="360" x2="835" y2="195" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF6817"></stop>
+      <stop offset="100%" stop-color="#FF9E33"></stop>
+    </linearGradient>
+
+    
+    <filter id="plane-shadow-light-p" x="-15%" y="-15%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#0B2242" flood-opacity="0.18"></feDropShadow>
+    </filter>
+  </defs><g class="xy-plane"><g filter="url(#plane-shadow-light-p)">
+    
+    <polygon transform="rotate(-8.5 686 396)" points="834,196 606,294 676,326" fill="url(#wing-mint-light-p)"></polygon>
+    
+    <polygon transform="rotate(-8.5 686 396)" points="834,196 676,326 686,396 714,346" fill="url(#fold-teal-light-p)"></polygon>
+    
+    <polygon transform="rotate(-8.5 686 396)" points="686,396 714,346 734,358" fill="#C94B12"></polygon>
+    
+    <polygon transform="rotate(-8.5 686 396)" points="834,196 714,346 782,386" fill="url(#wing-orange-light-p)"></polygon>
+  </g></g></svg></div>
+<div aria-hidden="true" style="position: absolute; left: 306px; top: 32px; bottom: 32px; width: 1px; background: linear-gradient(180deg, rgba(221,230,240,0), #DDE6F0 22%, #DDE6F0 78%, rgba(221,230,240,0))"></div>
+</sc-if>
+<sc-if value="{{isClassic}}" hint-placeholder-val="{{true}}">
+<div style="position: relative; flex: 1; display: flex; flex-direction: column; padding: {{pad}}">
+<sc-if value="{{isLarge}}" hint-placeholder-val="{{true}}">
+<div style="display: flex; justify-content: center"><svg viewBox="0 0 1200 320" width="460" height="123" role="img" aria-label="XYplane">
+  <defs>
+    <linearGradient id="bg-light-logo" x1="15%" y1="5%" x2="85%" y2="95%">
+      <stop offset="0%" stop-color="#FFFFFF"></stop>
+      <stop offset="55%" stop-color="#F6F9FC"></stop>
+      <stop offset="100%" stop-color="#EBF1F8"></stop>
+    </linearGradient>
+    <linearGradient id="curve-grad-logo-l" x1="230" y1="785" x2="675" y2="365" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#14D4C8"></stop>
+      <stop offset="38%" stop-color="#22D1B8"></stop>
+      <stop offset="68%" stop-color="#F0922B"></stop>
+      <stop offset="100%" stop-color="#FF6D1A"></stop>
+    </linearGradient>
+    <linearGradient id="wing-mint-logo-l" x1="610" y1="295" x2="835" y2="195" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22E8D8"></stop>
+      <stop offset="100%" stop-color="#0AB8C4"></stop>
+    </linearGradient>
+    <linearGradient id="fold-teal-logo-l" x1="675" y1="325" x2="835" y2="195" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B7891"></stop>
+      <stop offset="100%" stop-color="#0992AA"></stop>
+    </linearGradient>
+    <linearGradient id="wing-orange-logo-l" x1="710" y1="360" x2="835" y2="195" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF6817"></stop>
+      <stop offset="100%" stop-color="#FF9E33"></stop>
+    </linearGradient>
+    <linearGradient id="xy-accent-light" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#14D4C8"></stop>
+      <stop offset="100%" stop-color="#FF6D1A"></stop>
+    </linearGradient>
+  </defs>
+
+  
+  
+  
+
+  
+  <g transform="translate(44, 32) scale(0.25)">
+    <rect x="40" y="40" width="944" height="944" rx="212" ry="212" fill="url(#bg-light-logo)"></rect>
+    <rect x="42" y="42" width="940" height="940" rx="210" ry="210" fill="none" stroke="#CBD8E6" stroke-width="6"></rect>
+    <g stroke="#94A8BE" stroke-opacity="0.30" stroke-width="4">
+      <line x1="296" y1="260" x2="296" y2="796"></line>
+      <line x1="368" y1="260" x2="368" y2="796"></line>
+      <line x1="440" y1="260" x2="440" y2="796"></line>
+      <line x1="512" y1="260" x2="512" y2="796"></line>
+      <line x1="584" y1="260" x2="584" y2="796"></line>
+      <line x1="656" y1="260" x2="656" y2="796"></line>
+      <line x1="728" y1="260" x2="728" y2="796"></line>
+      <line x1="224" y1="724" x2="770" y2="724"></line>
+      <line x1="224" y1="652" x2="770" y2="652"></line>
+      <line x1="224" y1="580" x2="770" y2="580"></line>
+      <line x1="224" y1="508" x2="770" y2="508"></line>
+      <line x1="224" y1="436" x2="770" y2="436"></line>
+      <line x1="224" y1="364" x2="770" y2="364"></line>
+      <line x1="224" y1="292" x2="770" y2="292"></line>
+    </g>
+    <g stroke="#0B2242" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="224,218 224,796 802,796" fill="none" stroke-width="16"></polyline>
+      <g stroke-width="9">
+        <line x1="224" y1="724" x2="246" y2="724"></line>
+        <line x1="224" y1="652" x2="246" y2="652"></line>
+        <line x1="224" y1="580" x2="246" y2="580"></line>
+        <line x1="224" y1="508" x2="246" y2="508"></line>
+        <line x1="224" y1="436" x2="246" y2="436"></line>
+        <line x1="224" y1="364" x2="246" y2="364"></line>
+        <line x1="224" y1="292" x2="246" y2="292"></line>
+        <line x1="296" y1="796" x2="296" y2="774"></line>
+        <line x1="368" y1="796" x2="368" y2="774"></line>
+        <line x1="440" y1="796" x2="440" y2="774"></line>
+        <line x1="512" y1="796" x2="512" y2="774"></line>
+        <line x1="584" y1="796" x2="584" y2="774"></line>
+        <line x1="656" y1="796" x2="656" y2="774"></line>
+        <line x1="728" y1="796" x2="728" y2="774"></line>
+      </g>
+    </g>
+    <polygon points="224,172 198,224 250,224" fill="#0B2242"></polygon>
+    <polygon points="848,796 796,770 796,822" fill="#0B2242"></polygon>
+    <path d="{{curveD}}"
+          fill="none" stroke="url(#curve-grad-logo-l)" stroke-width="24" stroke-linecap="round"></path>
+    <polygon transform="rotate(-8.5 686 396)" points="834,196 606,294 676,326" fill="url(#wing-mint-logo-l)"></polygon>
+    <polygon transform="rotate(-8.5 686 396)" points="834,196 676,326 686,396 714,346" fill="url(#fold-teal-logo-l)"></polygon>
+    <polygon transform="rotate(-8.5 686 396)" points="686,396 714,346 734,358" fill="#C94B12"></polygon>
+    <polygon transform="rotate(-8.5 686 396)" points="834,196 714,346 782,386" fill="url(#wing-orange-logo-l)"></polygon>
+  </g>
+
+  
+  <text x="348" y="176"
+        font-family="'Inter', 'Segoe UI', 'Helvetica Neue', 'DejaVu Sans', Arial, sans-serif"
+        font-size="136"
+        letter-spacing="-2">
+    <tspan font-weight="800" fill="#0B2242">XY</tspan><tspan font-weight="300" fill="#3B5578">plane</tspan>
+  </text>
+
+  
+  <rect x="352" y="236" width="140" height="5" rx="2.5" fill="url(#xy-accent-light)"></rect>
+  <text x="512" y="247"
+        font-family="'Inter', 'Segoe UI', 'Helvetica Neue', 'DejaVu Sans', Arial, sans-serif"
+        font-size="24"
+        font-weight="500"
+        letter-spacing="2.2"
+        fill="#5D7896">SCIENTIFIC GRAPHING &amp; ANALYSIS</text>
+</svg></div>
+<div style="margin-top: 2px; text-align: center; color: #5D7896">Version 0.1.0</div>
+</sc-if>
+<sc-if value="{{isBg}}" hint-placeholder-val="{{false}}">
+<div style="margin-left: -4px"><svg viewBox="330 40 870 240" width="250" height="69" role="img" aria-label="XYplane">
+  <defs>
+    <linearGradient id="bg-light-logo" x1="15%" y1="5%" x2="85%" y2="95%">
+      <stop offset="0%" stop-color="#FFFFFF"></stop>
+      <stop offset="55%" stop-color="#F6F9FC"></stop>
+      <stop offset="100%" stop-color="#EBF1F8"></stop>
+    </linearGradient>
+    <linearGradient id="curve-grad-logo-l" x1="230" y1="785" x2="675" y2="365" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#14D4C8"></stop>
+      <stop offset="38%" stop-color="#22D1B8"></stop>
+      <stop offset="68%" stop-color="#F0922B"></stop>
+      <stop offset="100%" stop-color="#FF6D1A"></stop>
+    </linearGradient>
+    <linearGradient id="wing-mint-logo-l" x1="610" y1="295" x2="835" y2="195" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22E8D8"></stop>
+      <stop offset="100%" stop-color="#0AB8C4"></stop>
+    </linearGradient>
+    <linearGradient id="fold-teal-logo-l" x1="675" y1="325" x2="835" y2="195" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B7891"></stop>
+      <stop offset="100%" stop-color="#0992AA"></stop>
+    </linearGradient>
+    <linearGradient id="wing-orange-logo-l" x1="710" y1="360" x2="835" y2="195" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF6817"></stop>
+      <stop offset="100%" stop-color="#FF9E33"></stop>
+    </linearGradient>
+    <linearGradient id="xy-accent-light" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#14D4C8"></stop>
+      <stop offset="100%" stop-color="#FF6D1A"></stop>
+    </linearGradient>
+  </defs>
+
+  
+  
+  
+
+  
+  <g transform="translate(44, 32) scale(0.25)">
+    <rect x="40" y="40" width="944" height="944" rx="212" ry="212" fill="url(#bg-light-logo)"></rect>
+    <rect x="42" y="42" width="940" height="940" rx="210" ry="210" fill="none" stroke="#CBD8E6" stroke-width="6"></rect>
+    <g stroke="#94A8BE" stroke-opacity="0.30" stroke-width="4">
+      <line x1="296" y1="260" x2="296" y2="796"></line>
+      <line x1="368" y1="260" x2="368" y2="796"></line>
+      <line x1="440" y1="260" x2="440" y2="796"></line>
+      <line x1="512" y1="260" x2="512" y2="796"></line>
+      <line x1="584" y1="260" x2="584" y2="796"></line>
+      <line x1="656" y1="260" x2="656" y2="796"></line>
+      <line x1="728" y1="260" x2="728" y2="796"></line>
+      <line x1="224" y1="724" x2="770" y2="724"></line>
+      <line x1="224" y1="652" x2="770" y2="652"></line>
+      <line x1="224" y1="580" x2="770" y2="580"></line>
+      <line x1="224" y1="508" x2="770" y2="508"></line>
+      <line x1="224" y1="436" x2="770" y2="436"></line>
+      <line x1="224" y1="364" x2="770" y2="364"></line>
+      <line x1="224" y1="292" x2="770" y2="292"></line>
+    </g>
+    <g stroke="#0B2242" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="224,218 224,796 802,796" fill="none" stroke-width="16"></polyline>
+      <g stroke-width="9">
+        <line x1="224" y1="724" x2="246" y2="724"></line>
+        <line x1="224" y1="652" x2="246" y2="652"></line>
+        <line x1="224" y1="580" x2="246" y2="580"></line>
+        <line x1="224" y1="508" x2="246" y2="508"></line>
+        <line x1="224" y1="436" x2="246" y2="436"></line>
+        <line x1="224" y1="364" x2="246" y2="364"></line>
+        <line x1="224" y1="292" x2="246" y2="292"></line>
+        <line x1="296" y1="796" x2="296" y2="774"></line>
+        <line x1="368" y1="796" x2="368" y2="774"></line>
+        <line x1="440" y1="796" x2="440" y2="774"></line>
+        <line x1="512" y1="796" x2="512" y2="774"></line>
+        <line x1="584" y1="796" x2="584" y2="774"></line>
+        <line x1="656" y1="796" x2="656" y2="774"></line>
+        <line x1="728" y1="796" x2="728" y2="774"></line>
+      </g>
+    </g>
+    <polygon points="224,172 198,224 250,224" fill="#0B2242"></polygon>
+    <polygon points="848,796 796,770 796,822" fill="#0B2242"></polygon>
+    <path d="{{curveD}}"
+          fill="none" stroke="url(#curve-grad-logo-l)" stroke-width="24" stroke-linecap="round"></path>
+    <polygon transform="rotate(-8.5 686 396)" points="834,196 606,294 676,326" fill="url(#wing-mint-logo-l)"></polygon>
+    <polygon transform="rotate(-8.5 686 396)" points="834,196 676,326 686,396 714,346" fill="url(#fold-teal-logo-l)"></polygon>
+    <polygon transform="rotate(-8.5 686 396)" points="686,396 714,346 734,358" fill="#C94B12"></polygon>
+    <polygon transform="rotate(-8.5 686 396)" points="834,196 714,346 782,386" fill="url(#wing-orange-logo-l)"></polygon>
+  </g>
+
+  
+  <text x="348" y="176"
+        font-family="'Inter', 'Segoe UI', 'Helvetica Neue', 'DejaVu Sans', Arial, sans-serif"
+        font-size="136"
+        letter-spacing="-2">
+    <tspan font-weight="800" fill="#0B2242">XY</tspan><tspan font-weight="300" fill="#3B5578">plane</tspan>
+  </text>
+
+  
+  <rect x="352" y="236" width="140" height="5" rx="2.5" fill="url(#xy-accent-light)"></rect>
+  <text x="512" y="247"
+        font-family="'Inter', 'Segoe UI', 'Helvetica Neue', 'DejaVu Sans', Arial, sans-serif"
+        font-size="24"
+        font-weight="500"
+        letter-spacing="2.2"
+        fill="#5D7896">SCIENTIFIC GRAPHING &amp; ANALYSIS</text>
+</svg></div>
+<div style="margin-top: 4px; color: #3B5578">Version 0.1.0</div>
+</sc-if>
+<div style="flex: 1"></div>
+<div style="width: {{barW}}">
+<sc-if value="{{ok}}" hint-placeholder-val="{{true}}">
+<div style="display: flex; align-items: baseline; margin-bottom: 8px; color: #3B5578"><span aria-live="polite" style="flex: 1">{{step}}</span><span style="color: #5D7896; font-size: 11px; font-variant-numeric: tabular-nums">{{pct}}%</span></div>
+<div role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{pct}}" style="height: 4px; border-radius: 2px; background: #E6EDF4; box-shadow: inset 0 1px 1px rgba(11,34,66,.06); overflow: hidden">
+<div style="position: relative; width: {{pct}}%; height: 100%; border-radius: 2px; background: linear-gradient(90deg, #14D4C8, #0992AA); transition: width .25s; overflow: hidden"><div class="xy-sheen"></div></div>
+</div>
+</sc-if>
+<sc-if value="{{err}}" hint-placeholder-val="{{false}}">
+<div role="alert" style="color: #B42318; margin-bottom: 8px">Could not load the analysis modules.</div>
+<div style="display: flex; gap: 6px">
+<button class="mk" onClick="{{copy}}">{{copyLabel}}</button>
+<button class="mk" onClick="{{replay}}">Close</button>
+</div>
+</sc-if>
+<div style="margin-top: 14px; color: #5D7896; font-size: 11px">© 2026 XYplane</div>
+</div>
+</div>
+</sc-if>
+<sc-if value="{{isCurve}}" hint-placeholder-val="{{false}}"><div style="position: absolute; inset: 0"><div aria-hidden="true" style="position: absolute; inset: 0; background-image: linear-gradient(rgba(148,168,190,.12) 1px, transparent 1px), linear-gradient(90deg, rgba(148,168,190,.12) 1px, transparent 1px); background-size: 24px 24px"></div><svg viewBox="0 0 600 320" width="600" height="320" aria-hidden="true" style="position: absolute; inset: 0"><defs><linearGradient id="curve-v1" x1="230" y1="785" x2="675" y2="365" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#14D4C8"></stop><stop offset="38%" stop-color="#22D1B8"></stop><stop offset="68%" stop-color="#F0922B"></stop><stop offset="100%" stop-color="#FF6D1A"></stop></linearGradient><linearGradient id="wing-mint-v1" x1="610" y1="295" x2="835" y2="195" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#22E8D8"></stop><stop offset="100%" stop-color="#0AB8C4"></stop></linearGradient><linearGradient id="fold-teal-v1" x1="675" y1="325" x2="835" y2="195" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#0B7891"></stop><stop offset="100%" stop-color="#0992AA"></stop></linearGradient><linearGradient id="wing-orange-v1" x1="710" y1="360" x2="835" y2="195" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#FF6817"></stop><stop offset="100%" stop-color="#FF9E33"></stop></linearGradient></defs><g transform="translate(-221.80 -80.80) scale(1.1 0.45)"><path d="{{curveD}}" pathLength="100" fill="none" stroke="url(#curve-v1)" stroke-width="18" stroke-linecap="round" stroke-dasharray="100" stroke-dashoffset="{{dashOff}}" style="transition: stroke-dashoffset .4s ease"></path></g><g opacity="{{planeOp}}" transform="translate(521.80 105.95) scale(0.3) translate(-676 -415)" style="transition: opacity .4s ease"><polygon transform="rotate(-8.5 686 396)" points="834,196 606,294 676,326" fill="url(#wing-mint-v1)"></polygon><polygon transform="rotate(-8.5 686 396)" points="834,196 676,326 686,396 714,346" fill="url(#fold-teal-v1)"></polygon><polygon transform="rotate(-8.5 686 396)" points="686,396 714,346 734,358" fill="#C94B12"></polygon><polygon transform="rotate(-8.5 686 396)" points="834,196 714,346 782,386" fill="url(#wing-orange-v1)"></polygon></g></svg><div style="position: absolute; left: 32px; top: 32px"><svg viewBox="340 70 540 140" width="176" height="46" role="img" aria-label="XYplane"><text x="348" y="176" font-family="'Inter', 'Segoe UI', 'Helvetica Neue', 'DejaVu Sans', Arial, sans-serif" font-size="136" letter-spacing="-2"><tspan font-weight="800" fill="#0B2242">XY</tspan><tspan font-weight="300" fill="#3B5578">plane</tspan></text></svg><div style="margin-top: 4px; color: #5D7896">Version 0.1.0</div></div><div style="position: absolute; right: 32px; bottom: 24px; display: flex; flex-direction: column; align-items: flex-end"><sc-if value="{{ok}}" hint-placeholder-val="{{true}}"><div aria-live="polite" style="color: #3B5578; font-size: 11px">{{step}}</div></sc-if><sc-if value="{{err}}" hint-placeholder-val="{{false}}"><div role="alert" style="color: #B42318; margin-bottom: 8px">Could not load the analysis modules.</div><div style="display: flex; gap: 6px"><button class="mk" onClick="{{copy}}">{{copyLabel}}</button><button class="mk" onClick="{{replay}}">Close</button></div></sc-if></div><div style="position: absolute; left: 32px; bottom: 24px; color: #5D7896; font-size: 11px">© 2026 XYplane</div></div></sc-if>
+<sc-if value="{{isSplit}}" hint-placeholder-val="{{false}}"><div style="position: absolute; inset: 0"><div style="position: absolute; inset: 0; display: flex"><div style="width: 236px; flex: none; display: flex; align-items: center; justify-content: center; background: linear-gradient(135deg, #22E8D8, #0992AA)"><svg viewBox="16 16 992 992" width="150" height="150" aria-hidden="true"><defs><linearGradient id="bg-v2" x1="15%" y1="5%" x2="85%" y2="95%"><stop offset="0%" stop-color="#FFFFFF"></stop><stop offset="55%" stop-color="#F6F9FC"></stop><stop offset="100%" stop-color="#EBF1F8"></stop></linearGradient><linearGradient id="curve-v2" x1="230" y1="785" x2="675" y2="365" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#14D4C8"></stop><stop offset="38%" stop-color="#22D1B8"></stop><stop offset="68%" stop-color="#F0922B"></stop><stop offset="100%" stop-color="#FF6D1A"></stop></linearGradient><linearGradient id="wing-mint-v2" x1="610" y1="295" x2="835" y2="195" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#22E8D8"></stop><stop offset="100%" stop-color="#0AB8C4"></stop></linearGradient><linearGradient id="fold-teal-v2" x1="675" y1="325" x2="835" y2="195" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#0B7891"></stop><stop offset="100%" stop-color="#0992AA"></stop></linearGradient><linearGradient id="wing-orange-v2" x1="710" y1="360" x2="835" y2="195" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#FF6817"></stop><stop offset="100%" stop-color="#FF9E33"></stop></linearGradient><filter id="shadow-v2" x="-20%" y="-20%" width="150%" height="150%"><feDropShadow dx="0" dy="10" stdDeviation="9" flood-color="#0B2242" flood-opacity="0.22"></feDropShadow></filter></defs><g filter="url(#shadow-v2)"><rect x="40" y="40" width="944" height="944" rx="212" ry="212" fill="url(#bg-v2)"></rect><rect x="42" y="42" width="940" height="940" rx="210" ry="210" fill="none" stroke="#CBD8E6" stroke-width="6"></rect></g><g stroke="#94A8BE" stroke-opacity="0.30" stroke-width="4"><line x1="296" y1="260" x2="296" y2="796"></line><line x1="368" y1="260" x2="368" y2="796"></line><line x1="440" y1="260" x2="440" y2="796"></line><line x1="512" y1="260" x2="512" y2="796"></line><line x1="584" y1="260" x2="584" y2="796"></line><line x1="656" y1="260" x2="656" y2="796"></line><line x1="728" y1="260" x2="728" y2="796"></line><line x1="224" y1="724" x2="770" y2="724"></line><line x1="224" y1="652" x2="770" y2="652"></line><line x1="224" y1="580" x2="770" y2="580"></line><line x1="224" y1="508" x2="770" y2="508"></line><line x1="224" y1="436" x2="770" y2="436"></line><line x1="224" y1="364" x2="770" y2="364"></line><line x1="224" y1="292" x2="770" y2="292"></line></g><g stroke="#0B2242" stroke-linecap="round" stroke-linejoin="round"><polyline points="224,218 224,796 802,796" fill="none" stroke-width="16"></polyline><g stroke-width="9"><line x1="224" y1="724" x2="246" y2="724"></line><line x1="224" y1="652" x2="246" y2="652"></line><line x1="224" y1="580" x2="246" y2="580"></line><line x1="224" y1="508" x2="246" y2="508"></line><line x1="224" y1="436" x2="246" y2="436"></line><line x1="224" y1="364" x2="246" y2="364"></line><line x1="224" y1="292" x2="246" y2="292"></line><line x1="296" y1="796" x2="296" y2="774"></line><line x1="368" y1="796" x2="368" y2="774"></line><line x1="440" y1="796" x2="440" y2="774"></line><line x1="512" y1="796" x2="512" y2="774"></line><line x1="584" y1="796" x2="584" y2="774"></line><line x1="656" y1="796" x2="656" y2="774"></line><line x1="728" y1="796" x2="728" y2="774"></line></g></g><polygon points="224,172 198,224 250,224" fill="#0B2242"></polygon><polygon points="848,796 796,770 796,822" fill="#0B2242"></polygon><path d="{{curveD}}" fill="none" stroke="url(#curve-v2)" stroke-width="24" stroke-linecap="round"></path><polygon transform="rotate(-8.5 686 396)" points="834,196 606,294 676,326" fill="url(#wing-mint-v2)"></polygon><polygon transform="rotate(-8.5 686 396)" points="834,196 676,326 686,396 714,346" fill="url(#fold-teal-v2)"></polygon><polygon transform="rotate(-8.5 686 396)" points="686,396 714,346 734,358" fill="#C94B12"></polygon><polygon transform="rotate(-8.5 686 396)" points="834,196 714,346 782,386" fill="url(#wing-orange-v2)"></polygon></svg></div><div style="flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 32px 32px 24px 40px"><svg viewBox="340 70 540 140" width="200" height="52" role="img" aria-label="XYplane"><text x="348" y="176" font-family="'Inter', 'Segoe UI', 'Helvetica Neue', 'DejaVu Sans', Arial, sans-serif" font-size="136" letter-spacing="-2"><tspan font-weight="800" fill="#0B2242">XY</tspan><tspan font-weight="300" fill="#3B5578">plane</tspan></text></svg><div style="margin-top: 8px; color: #5D7896">Version 0.1.0</div><div style="flex: 1"></div><div><sc-if value="{{ok}}" hint-placeholder-val="{{true}}"><div aria-live="polite" style="color: #3B5578; ">{{step}}</div><div style="height: 8px"></div><div role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{pct}}" style="height: 4px; border-radius: 2px; background: rgba(203,216,230,.7); overflow: hidden"><div style="width: {{pct}}%; height: 100%; background: linear-gradient(90deg, #14D4C8, #0992AA); transition: width .25s"></div></div></sc-if><sc-if value="{{err}}" hint-placeholder-val="{{false}}"><div role="alert" style="color: #B42318; margin-bottom: 8px">Could not load the analysis modules.</div><div style="display: flex; gap: 6px"><button class="mk" onClick="{{copy}}">{{copyLabel}}</button><button class="mk" onClick="{{replay}}">Close</button></div></sc-if><div style="margin-top: 16px; color: #5D7896; font-size: 11px">© 2026 XYplane</div></div></div></div></div></sc-if>
+<sc-if value="{{isMin}}" hint-placeholder-val="{{false}}"><div style="position: absolute; inset: 0"><div style="position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; padding: 40px 32px 16px"><svg viewBox="16 16 992 992" width="88" height="88" aria-hidden="true"><defs><linearGradient id="bg-v3" x1="15%" y1="5%" x2="85%" y2="95%"><stop offset="0%" stop-color="#FFFFFF"></stop><stop offset="55%" stop-color="#F6F9FC"></stop><stop offset="100%" stop-color="#EBF1F8"></stop></linearGradient><linearGradient id="curve-v3" x1="230" y1="785" x2="675" y2="365" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#14D4C8"></stop><stop offset="38%" stop-color="#22D1B8"></stop><stop offset="68%" stop-color="#F0922B"></stop><stop offset="100%" stop-color="#FF6D1A"></stop></linearGradient><linearGradient id="wing-mint-v3" x1="610" y1="295" x2="835" y2="195" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#22E8D8"></stop><stop offset="100%" stop-color="#0AB8C4"></stop></linearGradient><linearGradient id="fold-teal-v3" x1="675" y1="325" x2="835" y2="195" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#0B7891"></stop><stop offset="100%" stop-color="#0992AA"></stop></linearGradient><linearGradient id="wing-orange-v3" x1="710" y1="360" x2="835" y2="195" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#FF6817"></stop><stop offset="100%" stop-color="#FF9E33"></stop></linearGradient></defs><g><rect x="40" y="40" width="944" height="944" rx="212" ry="212" fill="url(#bg-v3)"></rect><rect x="42" y="42" width="940" height="940" rx="210" ry="210" fill="none" stroke="#CBD8E6" stroke-width="6"></rect></g><g stroke="#94A8BE" stroke-opacity="0.30" stroke-width="4"><line x1="296" y1="260" x2="296" y2="796"></line><line x1="368" y1="260" x2="368" y2="796"></line><line x1="440" y1="260" x2="440" y2="796"></line><line x1="512" y1="260" x2="512" y2="796"></line><line x1="584" y1="260" x2="584" y2="796"></line><line x1="656" y1="260" x2="656" y2="796"></line><line x1="728" y1="260" x2="728" y2="796"></line><line x1="224" y1="724" x2="770" y2="724"></line><line x1="224" y1="652" x2="770" y2="652"></line><line x1="224" y1="580" x2="770" y2="580"></line><line x1="224" y1="508" x2="770" y2="508"></line><line x1="224" y1="436" x2="770" y2="436"></line><line x1="224" y1="364" x2="770" y2="364"></line><line x1="224" y1="292" x2="770" y2="292"></line></g><g stroke="#0B2242" stroke-linecap="round" stroke-linejoin="round"><polyline points="224,218 224,796 802,796" fill="none" stroke-width="16"></polyline><g stroke-width="9"><line x1="224" y1="724" x2="246" y2="724"></line><line x1="224" y1="652" x2="246" y2="652"></line><line x1="224" y1="580" x2="246" y2="580"></line><line x1="224" y1="508" x2="246" y2="508"></line><line x1="224" y1="436" x2="246" y2="436"></line><line x1="224" y1="364" x2="246" y2="364"></line><line x1="224" y1="292" x2="246" y2="292"></line><line x1="296" y1="796" x2="296" y2="774"></line><line x1="368" y1="796" x2="368" y2="774"></line><line x1="440" y1="796" x2="440" y2="774"></line><line x1="512" y1="796" x2="512" y2="774"></line><line x1="584" y1="796" x2="584" y2="774"></line><line x1="656" y1="796" x2="656" y2="774"></line><line x1="728" y1="796" x2="728" y2="774"></line></g></g><polygon points="224,172 198,224 250,224" fill="#0B2242"></polygon><polygon points="848,796 796,770 796,822" fill="#0B2242"></polygon><path d="{{curveD}}" fill="none" stroke="url(#curve-v3)" stroke-width="24" stroke-linecap="round"></path><polygon transform="rotate(-8.5 686 396)" points="834,196 606,294 676,326" fill="url(#wing-mint-v3)"></polygon><polygon transform="rotate(-8.5 686 396)" points="834,196 676,326 686,396 714,346" fill="url(#fold-teal-v3)"></polygon><polygon transform="rotate(-8.5 686 396)" points="686,396 714,346 734,358" fill="#C94B12"></polygon><polygon transform="rotate(-8.5 686 396)" points="834,196 714,346 782,386" fill="url(#wing-orange-v3)"></polygon></svg><div style="margin-top: 24px"><svg viewBox="340 70 540 140" width="220" height="57" role="img" aria-label="XYplane"><text x="348" y="176" font-family="'Inter', 'Segoe UI', 'Helvetica Neue', 'DejaVu Sans', Arial, sans-serif" font-size="136" letter-spacing="-2"><tspan font-weight="800" fill="#0B2242">XY</tspan><tspan font-weight="300" fill="#3B5578">plane</tspan></text></svg></div><div style="margin-top: 0; color: #5D7896">Version 0.1.0</div><div style="flex: 1"></div><div style="display: flex; flex-direction: column; align-items: center; min-height: 40px; justify-content: flex-end"><sc-if value="{{ok}}" hint-placeholder-val="{{true}}"><div aria-live="polite" style="color: #3B5578; ">{{step}}</div></sc-if><sc-if value="{{err}}" hint-placeholder-val="{{false}}"><div role="alert" style="color: #B42318; margin-bottom: 8px">Could not load the analysis modules.</div><div style="display: flex; gap: 6px"><button class="mk" onClick="{{copy}}">{{copyLabel}}</button><button class="mk" onClick="{{replay}}">Close</button></div></sc-if></div><div style="margin-top: 8px; color: #5D7896; font-size: 11px">© 2026 XYplane</div></div><sc-if value="{{ok}}" hint-placeholder-val="{{true}}"><div role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{pct}}" style="position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(203,216,230,.5)"><div style="width: {{pct}}%; height: 100%; background: linear-gradient(90deg, #22E8D8, #0AB8C4, #0992AA); transition: width .25s"></div></div></sc-if></div></sc-if>
+<sc-if value="{{isScatter}}" hint-placeholder-val="{{false}}"><div style="position: absolute; inset: 0"><svg viewBox="0 0 600 371" width="600" height="371" aria-hidden="true" style="position: absolute; inset: 0"><defs><linearGradient id="curve-v4" x1="230" y1="785" x2="675" y2="365" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#14D4C8"></stop><stop offset="38%" stop-color="#22D1B8"></stop><stop offset="68%" stop-color="#F0922B"></stop><stop offset="100%" stop-color="#FF6D1A"></stop></linearGradient><linearGradient id="wing-mint-v4" x1="610" y1="295" x2="835" y2="195" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#22E8D8"></stop><stop offset="100%" stop-color="#0AB8C4"></stop></linearGradient><linearGradient id="fold-teal-v4" x1="675" y1="325" x2="835" y2="195" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#0B7891"></stop><stop offset="100%" stop-color="#0992AA"></stop></linearGradient><linearGradient id="wing-orange-v4" x1="710" y1="360" x2="835" y2="195" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#FF6817"></stop><stop offset="100%" stop-color="#FF9E33"></stop></linearGradient></defs><circle cx="134.0" cy="262.8" r="4" fill="#14D4C8" fill-opacity="0.25"></circle><circle cx="140.5" cy="274.1" r="5" fill="#22E8D8" fill-opacity="0.32"></circle><circle cx="181.0" cy="277.2" r="3.5" fill="#0AB8C4" fill-opacity="0.28"></circle><circle cx="185.5" cy="253.7" r="5.5" fill="#14D4C8" fill-opacity="0.35"></circle><circle cx="224.1" cy="258.9" r="4.5" fill="#22E8D8" fill-opacity="0.3"></circle><circle cx="214.8" cy="264.9" r="3" fill="#FF6D1A" fill-opacity="0.25"></circle><circle cx="250.7" cy="263.6" r="4" fill="#14D4C8" fill-opacity="0.32"></circle><circle cx="251.8" cy="239.2" r="5" fill="#22E8D8" fill-opacity="0.28"></circle><circle cx="288.3" cy="246.2" r="3.5" fill="#0AB8C4" fill-opacity="0.35"></circle><circle cx="287.1" cy="218.9" r="5.5" fill="#14D4C8" fill-opacity="0.3"></circle><circle cx="315.3" cy="214.2" r="4.5" fill="#22E8D8" fill-opacity="0.25"></circle><circle cx="304.0" cy="219.5" r="3" fill="#0AB8C4" fill-opacity="0.32"></circle><circle cx="335.3" cy="217.1" r="4" fill="#14D4C8" fill-opacity="0.28"></circle><circle cx="337.1" cy="188.7" r="5" fill="#FF6D1A" fill-opacity="0.35"></circle><circle cx="370.6" cy="193.6" r="3.5" fill="#0AB8C4" fill-opacity="0.3"></circle><circle cx="359.8" cy="189.5" r="5.5" fill="#14D4C8" fill-opacity="0.25"></circle><circle cx="388.7" cy="156.3" r="4.5" fill="#22E8D8" fill-opacity="0.32"></circle><circle cx="381.5" cy="155.0" r="3" fill="#0AB8C4" fill-opacity="0.28"></circle><circle cx="404.5" cy="161.6" r="4" fill="#14D4C8" fill-opacity="0.35"></circle><circle cx="403.9" cy="138.8" r="5" fill="#22E8D8" fill-opacity="0.3"></circle><circle cx="430.2" cy="138.4" r="3.5" fill="#0AB8C4" fill-opacity="0.25"></circle><circle cx="410.5" cy="143.1" r="5.5" fill="#FF6D1A" fill-opacity="0.32"></circle><circle cx="442.3" cy="147.8" r="4.5" fill="#22E8D8" fill-opacity="0.28"></circle><circle cx="437.5" cy="124.6" r="3" fill="#0AB8C4" fill-opacity="0.35"></circle><circle cx="465.7" cy="123.9" r="4" fill="#14D4C8" fill-opacity="0.3"></circle><circle cx="455.9" cy="134.5" r="5" fill="#22E8D8" fill-opacity="0.25"></circle><circle cx="476.7" cy="109.9" r="3.5" fill="#0AB8C4" fill-opacity="0.32"></circle><circle cx="471.0" cy="111.8" r="5.5" fill="#14D4C8" fill-opacity="0.28"></circle><circle cx="498.3" cy="121.0" r="4.5" fill="#22E8D8" fill-opacity="0.35"></circle><circle cx="494.7" cy="122.2" r="3" fill="#FF6D1A" fill-opacity="0.3"></circle><g transform="translate(-72.30 -67.12) scale(0.85 0.43)"><path d="{{curveD}}" fill="none" stroke="url(#curve-v4)" stroke-width="20" stroke-linecap="round"></path></g><g transform="translate(502.30 111.33) scale(0.34) translate(-676 -415)"><polygon transform="rotate(-8.5 686 396)" points="834,196 606,294 676,326" fill="url(#wing-mint-v4)"></polygon><polygon transform="rotate(-8.5 686 396)" points="834,196 676,326 686,396 714,346" fill="url(#fold-teal-v4)"></polygon><polygon transform="rotate(-8.5 686 396)" points="686,396 714,346 734,358" fill="#C94B12"></polygon><polygon transform="rotate(-8.5 686 396)" points="834,196 714,346 782,386" fill="url(#wing-orange-v4)"></polygon></g></svg><div style="position: absolute; left: 32px; top: 32px"><svg viewBox="340 70 540 140" width="176" height="46" role="img" aria-label="XYplane"><text x="348" y="176" font-family="'Inter', 'Segoe UI', 'Helvetica Neue', 'DejaVu Sans', Arial, sans-serif" font-size="136" letter-spacing="-2"><tspan font-weight="800" fill="#0B2242">XY</tspan><tspan font-weight="300" fill="#3B5578">plane</tspan></text></svg><div style="margin-top: 4px; color: #5D7896">Version 0.1.0</div></div><div style="position: absolute; left: 32px; bottom: 24px; width: 248px"><sc-if value="{{ok}}" hint-placeholder-val="{{true}}"><div aria-live="polite" style="color: #3B5578; ">{{step}}</div><div style="height: 8px"></div><div role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{pct}}" style="height: 4px; border-radius: 2px; background: rgba(203,216,230,.7); overflow: hidden"><div style="width: {{pct}}%; height: 100%; background: linear-gradient(90deg, #14D4C8, #0992AA); transition: width .25s"></div></div></sc-if><sc-if value="{{err}}" hint-placeholder-val="{{false}}"><div role="alert" style="color: #B42318; margin-bottom: 8px">Could not load the analysis modules.</div><div style="display: flex; gap: 6px"><button class="mk" onClick="{{copy}}">{{copyLabel}}</button><button class="mk" onClick="{{replay}}">Close</button></div></sc-if><div style="margin-top: 12px; color: #5D7896; font-size: 11px">© 2026 XYplane</div></div></div></sc-if>
+<sc-if value="{{isStrip}}" hint-placeholder-val="{{false}}"><div style="position: absolute; inset: 0"><div aria-hidden="true" style="position: absolute; left: 0; right: 0; top: 0; height: 4px; background: linear-gradient(90deg, #14D4C8, #22D1B8, #F0922B, #FF6D1A)"></div><div style="position: absolute; left: 32px; top: 44px"><svg viewBox="16 16 992 992" width="112" height="112" aria-hidden="true"><defs><linearGradient id="bg-v5" x1="15%" y1="5%" x2="85%" y2="95%"><stop offset="0%" stop-color="#FFFFFF"></stop><stop offset="55%" stop-color="#F6F9FC"></stop><stop offset="100%" stop-color="#EBF1F8"></stop></linearGradient><linearGradient id="curve-v5" x1="230" y1="785" x2="675" y2="365" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#14D4C8"></stop><stop offset="38%" stop-color="#22D1B8"></stop><stop offset="68%" stop-color="#F0922B"></stop><stop offset="100%" stop-color="#FF6D1A"></stop></linearGradient><linearGradient id="wing-mint-v5" x1="610" y1="295" x2="835" y2="195" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#22E8D8"></stop><stop offset="100%" stop-color="#0AB8C4"></stop></linearGradient><linearGradient id="fold-teal-v5" x1="675" y1="325" x2="835" y2="195" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#0B7891"></stop><stop offset="100%" stop-color="#0992AA"></stop></linearGradient><linearGradient id="wing-orange-v5" x1="710" y1="360" x2="835" y2="195" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#FF6817"></stop><stop offset="100%" stop-color="#FF9E33"></stop></linearGradient></defs><g><rect x="40" y="40" width="944" height="944" rx="212" ry="212" fill="url(#bg-v5)"></rect><rect x="42" y="42" width="940" height="940" rx="210" ry="210" fill="none" stroke="#CBD8E6" stroke-width="6"></rect></g><g stroke="#94A8BE" stroke-opacity="0.30" stroke-width="4"><line x1="296" y1="260" x2="296" y2="796"></line><line x1="368" y1="260" x2="368" y2="796"></line><line x1="440" y1="260" x2="440" y2="796"></line><line x1="512" y1="260" x2="512" y2="796"></line><line x1="584" y1="260" x2="584" y2="796"></line><line x1="656" y1="260" x2="656" y2="796"></line><line x1="728" y1="260" x2="728" y2="796"></line><line x1="224" y1="724" x2="770" y2="724"></line><line x1="224" y1="652" x2="770" y2="652"></line><line x1="224" y1="580" x2="770" y2="580"></line><line x1="224" y1="508" x2="770" y2="508"></line><line x1="224" y1="436" x2="770" y2="436"></line><line x1="224" y1="364" x2="770" y2="364"></line><line x1="224" y1="292" x2="770" y2="292"></line></g><g stroke="#0B2242" stroke-linecap="round" stroke-linejoin="round"><polyline points="224,218 224,796 802,796" fill="none" stroke-width="16"></polyline><g stroke-width="9"><line x1="224" y1="724" x2="246" y2="724"></line><line x1="224" y1="652" x2="246" y2="652"></line><line x1="224" y1="580" x2="246" y2="580"></line><line x1="224" y1="508" x2="246" y2="508"></line><line x1="224" y1="436" x2="246" y2="436"></line><line x1="224" y1="364" x2="246" y2="364"></line><line x1="224" y1="292" x2="246" y2="292"></line><line x1="296" y1="796" x2="296" y2="774"></line><line x1="368" y1="796" x2="368" y2="774"></line><line x1="440" y1="796" x2="440" y2="774"></line><line x1="512" y1="796" x2="512" y2="774"></line><line x1="584" y1="796" x2="584" y2="774"></line><line x1="656" y1="796" x2="656" y2="774"></line><line x1="728" y1="796" x2="728" y2="774"></line></g></g><polygon points="224,172 198,224 250,224" fill="#0B2242"></polygon><polygon points="848,796 796,770 796,822" fill="#0B2242"></polygon><path d="{{curveD}}" fill="none" stroke="url(#curve-v5)" stroke-width="24" stroke-linecap="round"></path><polygon transform="rotate(-8.5 686 396)" points="834,196 606,294 676,326" fill="url(#wing-mint-v5)"></polygon><polygon transform="rotate(-8.5 686 396)" points="834,196 676,326 686,396 714,346" fill="url(#fold-teal-v5)"></polygon><polygon transform="rotate(-8.5 686 396)" points="686,396 714,346 734,358" fill="#C94B12"></polygon><polygon transform="rotate(-8.5 686 396)" points="834,196 714,346 782,386" fill="url(#wing-orange-v5)"></polygon></svg></div><div style="position: absolute; left: 176px; right: 32px; top: 28px; bottom: 12px; display: flex; flex-direction: column"><svg viewBox="340 70 540 140" width="184" height="48" role="img" aria-label="XYplane"><text x="348" y="176" font-family="'Inter', 'Segoe UI', 'Helvetica Neue', 'DejaVu Sans', Arial, sans-serif" font-size="136" letter-spacing="-2"><tspan font-weight="800" fill="#0B2242">XY</tspan><tspan font-weight="300" fill="#3B5578">plane</tspan></text></svg><div style="margin-top: 0; color: #5D7896">Version 0.1.0</div><div style="flex: 1"></div><sc-if value="{{ok}}" hint-placeholder-val="{{true}}"><div aria-live="polite" style="color: #3B5578; ">{{step}}</div><div style="height: 8px"></div><div role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{pct}}" style="height: 4px; border-radius: 2px; background: rgba(203,216,230,.7); overflow: hidden"><div style="width: {{pct}}%; height: 100%; background: linear-gradient(90deg, #14D4C8, #0992AA); transition: width .25s"></div></div></sc-if><sc-if value="{{err}}" hint-placeholder-val="{{false}}"><div role="alert" style="color: #B42318; margin-bottom: 8px">Could not load the analysis modules.</div><div style="display: flex; gap: 6px"><button class="mk" onClick="{{copy}}">{{copyLabel}}</button><button class="mk" onClick="{{replay}}">Close</button></div></sc-if><div style="margin-top: 8px; align-self: flex-end; color: #5D7896; font-size: 11px">© 2026 XYplane</div></div></div></sc-if>
+</div>
+<sc-if value="{{hidden}}" hint-placeholder-val="{{false}}">
+<div style="color: #FFFFFF">Splash hidden. Loading continues; the main window opens when it is ready.</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+const CURVES = {
+  original: 'M 238 784 C 385 782, 470 658, 548 524 C 594 445, 628 404, 666 368',
+  cubic: 'M 238 784 C 270 680, 330 560, 380 560 C 420 560, 480 650, 520 650 C 570 650, 648 468, 676 415',
+  s: 'M 238 784 C 430 784, 580 660, 628 500 C 638 468, 663 427, 680 404',
+  growth: 'M 238 784 C 438 784, 585 533, 680 404'
+};
+// Peak and trough sit on flat tangents so the wave reads as y = x^3 style; the last leg keeps the plane heading.
+function cubicPath(peak, dip) {
+  const yp = 784 - peak;
+  const yt = Math.min(760, yp + dip);
+  return `M 238 784 C 262 ${784 - peak * 0.5}, 330 ${yp}, 380 ${yp} C 425 ${yp}, 475 ${yt}, 520 ${yt} C 575 ${yt}, 648 468, 676 415`;
+}
+const STEPS = ['Starting…', 'Loading Qt…', 'Loading analysis modules…', 'Reading settings…', 'Opening the last project…'];
+
+// Card sizes (width, height) in px for each variant.
+const SIZE = { bg: [600, 320], large: [560, 320], curve: [600, 320], split: [620, 300], min: [520, 300], scatter: [600, 371], strip: [640, 200] };
+
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    // Starts mid-way so a still view shows a typical moment.
+    this.state = { i: 2, error: false, hidden: false, copied: false, variant: 'bg', curve: 'cubic', peak: 320, dip: 160 };
+    this.run = 0;
+  }
+
+  pick(variant) {
+    this.setState((s) => (s.variant === variant ? s : { variant }));
+  }
+
+  advance(run) {
+    if (run !== this.run) return;
+    this.setState((s) => (s.i < STEPS.length ? { i: s.i + 1 } : s));
+    if (this.state.i < STEPS.length) setTimeout(() => this.advance(run), 500);
+  }
+
+  renderVals() {
+    const { i, error, hidden, copied, variant } = this.state;
+    const isBg = variant === 'bg';
+    const done = i >= STEPS.length;
+    const pct = Math.round((Math.min(i, STEPS.length) / STEPS.length) * 100);
+    const curve = this.state.curve;
+    return {
+      curveD: curve === 'cubic' ? cubicPath(this.state.peak, this.state.dip) : CURVES[curve], peak: this.state.peak, dip: this.state.dip,
+      setPeak: (e) => { const v = Number(e.target.value); this.setState((s) => (s.peak === v ? s : { peak: v, curve: 'cubic' })); },
+      setDip: (e) => { const v = Number(e.target.value); this.setState((s) => (s.dip === v ? s : { dip: v, curve: 'cubic' })); }, isOriginal: curve === 'original', isCubic: curve === 'cubic', fwOriginal: curve === 'original' ? 600 : 400, fwCubic: curve === 'cubic' ? 600 : 400,
+      pickOriginal: () => this.setState((s) => (s.curve === 'original' ? s : { curve: 'original' })),
+      pickCubic: () => this.setState((s) => (s.curve === 'cubic' ? s : { curve: 'cubic' })), isS: curve === 's', isGrowth: curve === 'growth', fwS: curve === 's' ? 600 : 400, fwGrowth: curve === 'growth' ? 600 : 400,
+      pickS: () => this.setState((s) => (s.curve === 's' ? s : { curve: 's' })),
+      pickGrowth: () => this.setState((s) => (s.curve === 'growth' ? s : { curve: 'growth' })),
+      isBg, isLarge: variant === 'large', isClassic: isBg || variant === 'large', fwBg: isBg ? 600 : 400, fwLarge: variant === 'large' ? 600 : 400,
+      isCurve: variant === 'curve', isSplit: variant === 'split', isMin: variant === 'min', isScatter: variant === 'scatter', isStrip: variant === 'strip',
+      fwCurve: variant === 'curve' ? 600 : 400, fwSplit: variant === 'split' ? 600 : 400, fwMin: variant === 'min' ? 600 : 400, fwScatter: variant === 'scatter' ? 600 : 400, fwStrip: variant === 'strip' ? 600 : 400,
+      boxH: SIZE[variant][1] + 'px',
+      // The curve is the progress bar in Curve progress: pathLength is 100, so the hidden part is 100 - pct.
+      dashOff: 100 - pct, planeOp: Number((0.25 + 0.75 * pct / 100).toFixed(3)),
+      pickCurve: () => this.pick('curve'), pickSplit: () => this.pick('split'), pickMin: () => this.pick('min'), pickScatter: () => this.pick('scatter'), pickStrip: () => this.pick('strip'),
+      boxBg: isBg ? 'radial-gradient(circle at 0% 100%, rgba(10,184,196,.22) 0%, rgba(10,184,196,0) 50%), radial-gradient(circle at 0% 0%, rgba(34,232,216,.14) 0%, rgba(34,232,216,0) 40%), #FFFFFF' : '#FFFFFF',
+      pad: isBg ? '34px 32px 22px 330px' : '30px 40px 22px', barW: '100%', boxW: SIZE[variant][0] + 'px',
+      pickBg: () => this.pick('bg'),
+      pickLarge: () => this.pick('large'),
+      ok: !error, err: error,
+      step: done ? 'Ready' : STEPS[i],
+      pct,
+      hidden, boxDisplay: hidden ? 'none' : 'flex',
+      copyLabel: copied ? 'Copied' : 'Copy details',
+      replay: () => { this.run += 1; const run = this.run; this.setState({ i: 0, error: false, hidden: false, copied: false }); setTimeout(() => this.advance(run), 400); },
+      showError: () => { this.run += 1; this.setState({ i: 2, error: true, hidden: false, copied: false }); },
+      hide: () => { if (!this.state.error && !this.state.hidden) this.setState({ hidden: true }); },
+      copy: () => { if (!this.state.copied) this.setState({ copied: true }); }
+    };
+  }
+}
+</script>
+</body>
+</html>

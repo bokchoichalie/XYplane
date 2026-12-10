@@ -1,0 +1,462 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>XYplane main window: data sheet</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+button{font:inherit;color:inherit;background:none;border:0;margin:0;padding:0;cursor:default}
+.ib{width:28px;height:28px;display:flex;align-items:center;justify-content:center;border-radius:4px}
+.ib:hover{background:#E3F4F6}
+.ib[data-tip]{position:relative}
+.ib[data-tip]::after{content:attr(data-tip);position:absolute;left:0;top:calc(100% + 6px);z-index:30;padding:5px 8px;border:1px solid #9ADCCF;border-radius:4px;background:#E8F8F4;color:#0B2242;box-shadow:0 2px 6px rgba(11,34,66,.12);font-size:11px;font-weight:400;line-height:1.4;white-space:pre;text-align:left;pointer-events:none;opacity:0;visibility:hidden}
+.ib[data-tip]:hover::after,.ib[data-tip]:focus-visible::after{opacity:1;visibility:visible;transition:visibility 0s .4s,opacity .1s .4s}
+.ib svg{width:18px;height:18px}
+.tb .ib{width:32px;height:32px}
+.tb .ib svg{width:24px;height:24px}
+.ti svg{width:16px;height:16px;flex:none}
+.sep{width:1px;height:20px;background:#DDE6F0;margin:0 6px}
+.c{box-sizing:border-box;border-right:1px solid #DDE6F0;border-bottom:1px solid #DDE6F0;padding:0 8px;display:flex;align-items:center}
+.n{justify-content:flex-end;font-variant-numeric:tabular-nums}
+.lbl{font-size:11px;color:#3B5578}
+.fld{box-sizing:border-box;height:26px;border:1px solid #CBD8E6;border-radius:4px;padding:0 8px;font:inherit;color:#0B2242;background:#FFFFFF;width:100%}
+.sec{font-size:11px;font-weight:600;letter-spacing:.04em;color:#3B5578;text-transform:uppercase;margin:0}
+a{color:#0B2242}a:hover{color:#3B5578}
+</style>
+</helmet>
+<div style="width: 1280px; height: 800px; display: flex; flex-direction: column; background: #F8FAFD; color: #0B2242; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; font-size: {{fontSize}}px; overflow: hidden">
+
+<div style="height: 30px; flex: none; display: flex; align-items: center; padding: 0 8px; border-bottom: 1px solid #DDE6F0; background: #FFFFFF">
+<nav aria-label="Main menu" style="display: flex; align-items: center; gap: 2px">
+<button style="padding: 4px 10px; border-radius: 4px">File</button>
+<button style="padding: 4px 10px; border-radius: 4px">Data</button>
+<button style="padding: 4px 10px; border-radius: 4px">Plot</button>
+<button style="padding: 4px 10px; border-radius: 4px">Analyze</button>
+<button style="padding: 4px 10px; border-radius: 4px">Statistics</button>
+<button style="padding: 4px 10px; border-radius: 4px">DOE</button>
+<button style="padding: 4px 10px; border-radius: 4px">Reliability</button>
+<button style="padding: 4px 10px; border-radius: 4px">Help</button>
+</nav>
+<div role="group" aria-label="History" style="display: flex; gap: 2px; margin-left: 6px"><button class="ib" aria-label="Undo" data-tip="Undo   Ctrl+Z&#10;Undo the last change" style="width: 24px; height: 24px"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5L4 10l5 5M4 10h9.5a5.5 5.5 0 0 1 0 11H10" stroke="#0B2242"></path></svg></button><button class="ib" aria-label="Redo" data-tip="Redo   Ctrl+Y&#10;Redo the change you undid" style="width: 24px; height: 24px"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l5 5-5 5M20 10h-9.5a5.5 5.5 0 0 0 0 11H14" stroke="#0B2242"></path></svg></button></div>
+<div style="flex: 1"></div>
+<button aria-label="Search commands" style="width: 280px; height: 22px; box-sizing: border-box; display: flex; align-items: center; gap: 6px; padding: 0 8px; border: 1px solid #CBD8E6; border-radius: 4px; background: #F8FAFD; color: #3B5578">
+<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#3B5578" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-4-4"></path></svg>
+<span style="flex: 1; text-align: left">Search commands</span>
+<span style="font-size: 11px; border: 1px solid #CBD8E6; border-radius: 3px; padding: 0 4px; background: #FFFFFF">Ctrl+K</span>
+</button>
+</div>
+
+<div role="toolbar" aria-label="Tools" class="tb" style="height: 44px; flex: none; display: flex; align-items: center; gap: 2px; padding: 0 8px; border-bottom: 1px solid #DDE6F0; background: #FFFFFF">
+<button class="ib" aria-label="New project" data-tip="New project   Ctrl+N&#10;Start an empty project"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19H3V5h6.5l2 2.5H21v4.5" stroke="#0B2242"></path><path d="M15.0 17h6.0M18 14.0v6.0" stroke="#FF6D1A"></path></svg></button>
+<button class="ib" aria-label="Open" data-tip="Open   Ctrl+O&#10;Open a project file"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M3 19V5h6.5l2 2.5H18V10" stroke="#0B2242"></path><path d="M3 19l3-8.5h15L18 19z" stroke="#0B2242"></path></svg></button>
+<button class="ib" aria-label="Save" data-tip="Save   Ctrl+S&#10;Save the project"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h13l3 3v13H4zM8 4v5h7V4" stroke="#0B2242"></path><path d="M8 20v-6h8v6" stroke="#0992AA"></path></svg></button>
+<div class="sep"></div>
+<a href="OverviewBook.dc.html" aria-pressed="false" style="height: 32px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 4px; border: 1px solid #9ADCCF; background: #DDF6F0; color: #0B2242; text-decoration: none; font-weight: 600; margin-right: 4px"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18v16H3z" stroke="#0B2242"></path><path d="M6 7h5v4H6zM6 13h5v4H6z" stroke="#0992AA"></path><path d="M13 7h5v10h-5z" stroke="#FF6D1A"></path></svg>Overview</a>
+<div class="sep"></div>
+<a href="PlotPickerB.dc.html" aria-haspopup="dialog" style="height: 32px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 4px; border: 1px solid #CBD8E6; color: #0B2242; text-decoration: none; font-weight: 600; margin-right: 4px"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M22.5 2.8L1.5 11.8L7.9 14.8z" fill="#16D0CE" stroke="none"></path><path d="M22.5 2.8L7.9 14.8L8.9 21.2L11.4 16.6z" fill="#0A859D" stroke="none"></path><path d="M8.9 21.2L11.4 16.6L13.3 17.7z" fill="#C94B12" stroke="none"></path><path d="M22.5 2.8L11.4 16.6L17.7 20.3z" fill="#FF8325" stroke="none"></path></svg>Plot</a>
+<div class="sep"></div>
+<button class="ib" aria-label="Add column" data-tip="Add column&#10;Add a column at the end of the sheet"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3h7v18H4z" stroke="#0B2242"></path><path d="M4 7h7" stroke="#8A9BB2"></path><path d="M14.5 14h6.0M17.5 11.0v6.0" stroke="#FF6D1A"></path></svg></button>
+<button class="ib" aria-label="Set as X" data-tip="Set as X&#10;Use the selected column as X values"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3h7v18H4z" stroke="#0B2242"></path><path d="M4 7h7" stroke="#8A9BB2"></path><path d="M14 9l6 9M20 9l-6 9" stroke="#0992AA"></path></svg></button>
+<button class="ib" aria-label="Set as Y" data-tip="Set as Y&#10;Use the selected column as Y values"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3h7v18H4z" stroke="#0B2242"></path><path d="M4 7h7" stroke="#8A9BB2"></path><path d="M14 9l3 4.5 3-4.5M17 13.5V18" stroke="#FF6D1A"></path></svg></button>
+<button class="ib" aria-label="Set as Z" data-tip="Set as Z&#10;Use the selected column as Z values"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3h7v18H4z" stroke="#0B2242"></path><path d="M4 7h7" stroke="#8A9BB2"></path><path d="M14 9h6l-6 9h6" stroke="#0B2242"></path></svg></button>
+<button class="ib" aria-label="Set as Y error" data-tip="Set as Y error&#10;Use the selected column as Y error bars"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3h7v18H4z" stroke="#0B2242"></path><path d="M4 7h7" stroke="#8A9BB2"></path><path d="M17.5 8v12M15.5 8h4M15.5 20h4" stroke="#FF6D1A"></path><circle cx="17.5" cy="14" r="1.6" fill="#FF6D1A" stroke="none"></circle></svg></button>
+<button class="ib" aria-label="Set column values" data-tip="Set column values&#10;Fill the column from a formula"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h6v18H3z" stroke="#0B2242"></path><path d="M3 7h6" stroke="#8A9BB2"></path><path d="M20.5 5.5c-1.5-1-3.2-.3-3.6 1.6L14.5 18.5c-.4 1.9-2.1 2.6-3.6 1.6M13 10.5h6" stroke="#FF6D1A"></path></svg></button>
+<div class="sep"></div>
+<button class="ib" aria-label="Line plot" data-tip="Line plot&#10;Plot the selected columns as lines"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3v17h17" stroke="#8A9BB2"></path><path d="M6 17.5C11 17.5 12 6 19 6" stroke="#0992AA"></path></svg></button>
+<button class="ib" aria-label="Scatter plot" data-tip="Scatter plot&#10;Plot the selected columns as points"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3v17h17" stroke="#8A9BB2"></path><circle cx="7.5" cy="16" r="1.6" fill="#0992AA" stroke="none"></circle><circle cx="11" cy="12.5" r="1.6" fill="#0992AA" stroke="none"></circle><circle cx="14.5" cy="13.5" r="1.6" fill="#0992AA" stroke="none"></circle><circle cx="18.5" cy="7" r="1.6" fill="#0992AA" stroke="none"></circle></svg></button>
+<button class="ib" aria-label="Line and symbol plot" data-tip="Line and symbol plot&#10;Plot the selected columns as lines with points"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3v17h17" stroke="#8A9BB2"></path><path d="M7 16L11 11L15 13L19 6" stroke="#0992AA"></path><circle cx="7" cy="16" r="1.7" fill="#FF6D1A" stroke="#FFFFFF" stroke-width="1"></circle><circle cx="11" cy="11" r="1.7" fill="#FF6D1A" stroke="#FFFFFF" stroke-width="1"></circle><circle cx="15" cy="13" r="1.7" fill="#FF6D1A" stroke="#FFFFFF" stroke-width="1"></circle><circle cx="19" cy="6" r="1.7" fill="#FF6D1A" stroke="#FFFFFF" stroke-width="1"></circle></svg></button>
+</div>
+
+<div style="flex: 1; min-height: 0; display: flex">
+
+<div style="width: 232px; flex: none; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid #DDE6F0">
+<aside aria-label="Project" onKeyDown="{{add.key}}" style="flex: 550 1 0; min-height: 120px; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column">
+<div style="height: 32px; display: flex; align-items: center; padding: 0 12px; border-bottom: 1px solid #DDE6F0">
+<h2 class="sec" style="flex: 1">Project</h2>
+<div style="position: relative">
+<button class="ib" aria-label="Add item" data-tip="Add item&#10;Add a folder, book, note or board" aria-haspopup="menu" aria-expanded="{{add.open}}" onClick="{{add.toggle}}" style="width: 24px; height: 24px"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#3B5578" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button>
+<sc-if value="{{add.open}}" hint-placeholder-val="{{false}}">
+<button aria-label="Close add list" tabindex="-1" onClick="{{add.close}}" style="position: fixed; inset: 0; z-index: 4; cursor: default"></button>
+<div role="menu" aria-label="Add item" class="ti" style="position: absolute; top: 100%; right: 0; margin-top: 2px; min-width: 140px; z-index: 5; background: #FFFFFF; border: 1px solid #CBD8E6; border-radius: 4px; box-shadow: 0 4px 12px rgba(11,34,66,.14); padding: 4px 0">
+<sc-for list="{{add.items}}" as="m" hint-placeholder-count="4">
+<button role="menuitem" onClick="{{m.pick}}" style="width: 100%; height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 10px">
+<sc-if value="{{m.isFolder}}" hint-placeholder-val="{{false}}"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19V5h6.5l2 2.5H21V19z" stroke="#0B2242"></path></svg></sc-if>
+<sc-if value="{{m.isBook}}" hint-placeholder-val="{{false}}"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v16H4zM4 9h16" stroke="#0B2242"></path><path d="M10 9v11M15 9v11M4 14.5h16" stroke="#8A9BB2"></path></svg></sc-if>
+<sc-if value="{{m.isNote}}" hint-placeholder-val="{{false}}"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM15 3v4h4" stroke="#0B2242"></path><path d="M9 11h7M9 14h7M9 17h4" stroke="#8A9BB2"></path></svg></sc-if>
+<sc-if value="{{m.isBoard}}" hint-placeholder-val="{{false}}"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18v16H3z" stroke="#0B2242"></path><path d="M6 7h5v4H6zM6 13h5v4H6z" stroke="#0992AA"></path><path d="M13 7h5v10h-5z" stroke="#FF6D1A"></path></svg></sc-if>
+<span>{{m.label}}</span>
+</button>
+</sc-for>
+</div>
+</sc-if>
+</div>
+</div>
+<div class="ti" style="padding: 6px 0; display: flex; flex-direction: column">
+<div style="height: {{rowH}}px; display: flex; align-items: center; gap: 6px; padding-left: 10px"><span class="lbl" aria-hidden="true">▾</span><svg viewBox="0 0 24 24" fill="none" stroke="#0B2242" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path></svg><span style="font-weight: 600">Tensile test</span></div>
+<div style="height: {{rowH}}px; display: flex; align-items: center; gap: 6px; padding-left: 26px"><span class="lbl" aria-hidden="true">▾</span><svg viewBox="0 0 24 24" fill="none" stroke="#0B2242" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path></svg><span>Run 1</span></div>
+<div style="height: {{rowH}}px; display: flex; align-items: center; gap: 6px; padding-left: 50px; background: #E3F4F6; box-shadow: inset 2px 0 0 #0992AA"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true"><path d="M3 9h18" stroke="#0891B2"></path><path d="M9 3v18" stroke="#0B2242"></path><rect x="3" y="3" width="18" height="18" rx="2" stroke="#0B2242"></rect></svg><span>Tensile</span></div>
+<div style="height: {{rowH}}px; display: flex; align-items: center; gap: 6px; padding-left: 50px"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v16a2 2 0 0 0 2 2h16" stroke="#7B93B2"></path><path d="m19 9-5 5-4-4-3 3" stroke="#0891B2"></path></svg><span>Stress–Strain</span></div>
+<div style="height: {{rowH}}px; display: flex; align-items: center; gap: 6px; padding-left: 50px"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v16a2 2 0 0 0 2 2h16" stroke="#7B93B2"></path><path d="m19 9-5 5-4-4-3 3" stroke="#0891B2"></path></svg><span>True Stress–Strain</span></div>
+<div style="height: {{rowH}}px; display: flex; align-items: center; gap: 6px; padding-left: 50px"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v16a2 2 0 0 0 2 2h16" stroke="#7B93B2"></path><path d="m19 9-5 5-4-4-3 3" stroke="#0891B2"></path></svg><span>Load–Extension</span></div>
+<div style="height: {{rowH}}px; display: flex; align-items: center; gap: 6px; padding-left: 50px"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v16a2 2 0 0 0 2 2h16" stroke="#7B93B2"></path><path d="m19 9-5 5-4-4-3 3" stroke="#0891B2"></path></svg><span>Stress by Step</span></div>
+<div style="height: {{rowH}}px; display: flex; align-items: center; gap: 6px; padding-left: 50px"><svg viewBox="0 0 24 24" fill="none" stroke="#0B2242" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M8 2v4M12 2v4M16 2v4"></path><rect width="16" height="18" x="4" y="4" rx="2"></rect><path d="M8 10h6M8 14h8M8 18h5" stroke="#0891B2"></path></svg><span>Memo</span></div>
+<a href="OverviewBook.dc.html" style="height: {{rowH}}px; display: flex; align-items: center; gap: 6px; padding-left: 34px; color: inherit; text-decoration: none"><svg viewBox="0 0 24 24" fill="none" stroke="#0B2242" stroke-width="1.5" aria-hidden="true"><rect width="7" height="9" x="3" y="3" rx="1" stroke="#7B93B2"></rect><rect width="7" height="5" x="14" y="3" rx="1"></rect><rect width="7" height="9" x="14" y="12" rx="1"></rect><rect width="7" height="5" x="3" y="16" rx="1" stroke="#7B93B2"></rect></svg><span>Overview</span></a>
+<a href="Board1.dc.html" style="height: {{rowH}}px; display: flex; align-items: center; gap: 6px; padding-left: 34px; color: inherit; text-decoration: none"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18v16H3z" stroke="#0B2242"></path><path d="M6 7h5v4H6zM6 13h5v4H6z" stroke="#0992AA"></path><path d="M13 7h5v10h-5z" stroke="#FF6D1A"></path></svg><span>Board 1</span></a>
+<sc-for list="{{added}}" as="it" hint-placeholder-count="0">
+<div style="height: {{rowH}}px; display: flex; align-items: center; gap: 6px; padding-left: 34px">
+<sc-if value="{{it.isFolder}}" hint-placeholder-val="{{false}}"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19V5h6.5l2 2.5H21V19z" stroke="#0B2242"></path></svg></sc-if>
+<sc-if value="{{it.isBook}}" hint-placeholder-val="{{false}}"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v16H4zM4 9h16" stroke="#0B2242"></path><path d="M10 9v11M15 9v11M4 14.5h16" stroke="#8A9BB2"></path></svg></sc-if>
+<sc-if value="{{it.isNote}}" hint-placeholder-val="{{false}}"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM15 3v4h4" stroke="#0B2242"></path><path d="M9 11h7M9 14h7M9 17h4" stroke="#8A9BB2"></path></svg></sc-if>
+<sc-if value="{{it.isBoard}}" hint-placeholder-val="{{false}}"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18v16H3z" stroke="#0B2242"></path><path d="M6 7h5v4H6zM6 13h5v4H6z" stroke="#0992AA"></path><path d="M13 7h5v10h-5z" stroke="#FF6D1A"></path></svg></sc-if>
+<span>{{it.name}}</span>
+</div>
+</sc-for>
+</div>
+</aside>
+<div role="separator" aria-orientation="horizontal" aria-label="Resize Project and Assistant" style="height: 4px; flex: none; cursor: row-resize; background: #DDE6F0"></div>
+<section aria-label="Assistant" style="position: relative; flex: 450 1 0; min-height: 120px; min-width: 0; display: flex; flex-direction: column">
+<div style="height: 32px; flex: none; display: flex; align-items: center; padding: 0 8px 0 12px; border-bottom: 1px solid #DDE6F0">
+<h2 class="sec" style="flex: 1">Assistant</h2>
+<button class="ib" aria-label="Assistant panel" title="Show or hide Assistant" aria-expanded="true" style="width: 24px; height: 24px; color: #3B5578"><span aria-hidden="true">▾</span></button>
+</div>
+<div style="height: 24px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 6px 0 12px">
+<span class="lbl" style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">Claude · claude-opus-5-5</span>
+<button class="ib" aria-label="Assistant settings" title="Assistant settings" style="width: 22px; height: 22px; flex: none; color: #3B5578"><svg width="16" height="16" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M18.76 10.19L20.91 10.75L20.91 13.25L18.76 13.81L18.06 15.50L19.19 17.42L17.42 19.19L15.50 18.06L13.81 18.76L13.25 20.91L10.75 20.91L10.19 18.76L8.50 18.06L6.58 19.19L4.81 17.42L5.94 15.50L5.24 13.81L3.09 13.25L3.09 10.75L5.24 10.19L5.94 8.50L4.81 6.58L6.58 4.81L8.50 5.94L10.19 5.24L10.75 3.09L13.25 3.09L13.81 5.24L15.50 5.94L17.42 4.81L19.19 6.58L18.06 8.50z" stroke="#0B2242"></path><path d="M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0" stroke="#0B2242"></path></svg></button>
+</div>
+<div role="log" aria-label="Conversation" style="flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column-reverse">
+<div style="display: flex; flex-direction: column; gap: 8px; padding: 6px 12px">
+<div style="align-self: flex-end; max-width: 88%; padding: 5px 9px; border-radius: 8px; background: #E8F8F4; overflow-wrap: anywhere">Make the Y axis 0 to 250 and export a PNG</div>
+<div style="display: flex; gap: 6px; color: #3B5578; font-size: 11px"><span aria-hidden="true">✓</span><span>Set Y range 0–250</span></div>
+<div role="group" aria-label="Approval needed" style="display: flex; flex-direction: column; gap: 8px; padding: 8px; border: 1px solid #CBD8E6; border-radius: 6px; background: #FFFFFF">
+<span style="font-weight: 600">Export Stress–Strain as PNG, 300 dpi?</span>
+<div style="display: flex; gap: 6px">
+<button aria-label="Approve" style="height: 24px; padding: 0 12px; border-radius: 4px; background: #0992AA; color: #FFFFFF; font-weight: 600">Approve</button>
+<button aria-label="Cancel" style="height: 24px; padding: 0 12px; border: 1px solid #CBD8E6; border-radius: 4px">Cancel</button>
+</div>
+</div>
+</div>
+</div>
+<div class="lbl" style="flex: none; padding: 2px 12px">1.2k tokens · ~$0.01</div>
+<div style="flex: none; display: flex; align-items: flex-end; gap: 6px; padding: 6px 8px 8px 12px">
+<textarea aria-label="Message to assistant" placeholder="Ask the assistant" rows="2" style="flex: 1; min-width: 0; box-sizing: border-box; resize: none; padding: 4px 6px; font: inherit; line-height: 16px; border: 1px solid #CBD8E6; border-radius: 4px; color: #0B2242"></textarea>
+<button aria-label="Send message" style="height: 26px; flex: none; padding: 0 10px; border-radius: 4px; background: #0992AA; color: #FFFFFF; font-weight: 600">Send</button>
+</div>
+</section></div>
+
+<main style="flex: 1; min-width: 0; display: flex; flex-direction: column; background: #FFFFFF">
+<div role="tablist" aria-label="Open items" style="height: 32px; flex: none; display: flex; align-items: flex-end; gap: 2px; padding: 0 8px; background: #F8FAFD; border-bottom: 1px solid #DDE6F0">
+<button role="tab" aria-selected="true" class="ti" style="height: 31px; display: flex; align-items: center; gap: 6px; padding: 0 10px; background: #FFFFFF; border: 1px solid #DDE6F0; border-bottom: 0; border-top: 2px solid #0992AA; border-radius: 4px 4px 0 0; margin-bottom: -1px; font-weight: 600"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.5" aria-hidden="true"><path d="M3 9h18" stroke="#0891B2"></path><path d="M9 3v18" stroke="#0B2242"></path><rect x="3" y="3" width="18" height="18" rx="2" stroke="#0B2242"></rect></svg>Tensile<span class="lbl" aria-hidden="true" style="margin-left: 4px">×</span></button>
+<button role="tab" aria-selected="false" class="ti" style="height: 30px; display: flex; align-items: center; gap: 6px; padding: 0 10px; color: #3B5578"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v16a2 2 0 0 0 2 2h16" stroke="#7B93B2"></path><path d="m19 9-5 5-4-4-3 3" stroke="#0891B2"></path></svg>Stress–Strain</button>
+</div>
+
+<div role="grid" aria-label="Tensile data" style="flex: 1; min-height: 0; overflow: hidden">
+<div style="display: grid; grid-template-columns: 72px 130px 130px 110px 110px 120px 96px">
+<div class="c lbl" style="height: 28px; background: #F8FAFD"></div>
+<div class="c" style="height: 28px; gap: 6px; background: #F8FAFD"><b>A</b><span style="font-size: 11px; padding: 0 5px; border-radius: 3px; border: 1px solid #0992AA; background: #E3F4F6">X</span></div>
+<div class="c" style="height: 28px; gap: 6px; background: #E3F4F6; box-shadow: inset 0 -2px 0 #0992AA"><b>B</b><span style="font-size: 11px; padding: 0 5px; border-radius: 3px; border: 1px solid #FF6D1A; background: #FFF1E8">Y</span></div>
+<div class="c" style="height: 28px; gap: 6px; background: #F8FAFD"><b>C</b><span style="font-size: 11px; padding: 0 5px; border-radius: 3px; border: 1px solid #CBD8E6; background: #FFFFFF">YErr</span></div>
+<div class="c" style="height: 28px; gap: 6px; background: #F8FAFD"><b>D</b><span style="font-size: 11px; padding: 0 5px; border-radius: 3px; border: 1px solid #CBD8E6; background: #FFFFFF">Label</span></div>
+<div class="c" style="height: 28px; gap: 6px; background: #F8FAFD"><b>E</b><span style="font-size: 11px; padding: 0 5px; border-radius: 3px; border: 1px solid #3B5578; background: #EEF2F8">Z</span></div>
+<div class="c" style="height: 28px; background: #F8FAFD"><b style="color: #3B5578">F</b></div>
+<div class="c lbl" style="height: {{rowH}}px; background: #F8FAFD">Long name</div>
+<div class="c" style="height: {{rowH}}px">Strain</div>
+<div class="c" style="height: {{rowH}}px; background: #FFF1E8">Stress</div>
+<div class="c" style="height: {{rowH}}px">Std. error</div>
+<div class="c" style="height: {{rowH}}px">Point</div>
+<div class="c" style="height: {{rowH}}px">Temperature</div>
+<div class="c" style="height: {{rowH}}px"></div>
+<div class="c lbl" style="height: {{rowH}}px; background: #F8FAFD">Unit</div>
+<sc-for list="{{unitCells}}" as="u" hint-placeholder-count="6">
+<div class="c" style="height: {{rowH}}px; padding: 0; position: relative; background: {{u.bg}}">
+<input aria-label="Unit of column {{u.col}}" value="{{u.value}}" onChange="{{u.change}}" placeholder="Type or choose" style="flex: 1; min-width: 0; height: 100%; box-sizing: border-box; border: 0; padding: 0 8px; background: transparent; font: inherit; color: #0B2242">
+<button aria-label="Choose unit for column {{u.col}}" title="Choose unit" aria-expanded="{{u.open}}" onClick="{{u.toggle}}" style="width: 20px; height: 100%; flex: none; display: flex; align-items: center; justify-content: center; color: #3B5578; border-left: 1px solid #DDE6F0">▾</button>
+<sc-if value="{{u.open}}" hint-placeholder-val="{{false}}">
+<div style="position: absolute; top: 100%; {{u.side}}: -1px; min-width: 180px; z-index: 5; background: #FFFFFF; border: 1px solid #CBD8E6; border-radius: 0 4px 4px 4px; box-shadow: 0 4px 12px rgba(11,34,66,.14); padding: 4px 0">
+<sc-if value="{{u.asking}}" hint-placeholder-val="{{false}}">
+<div style="padding: 6px 10px; display: flex; flex-direction: column; gap: 6px">
+<div style="font-weight: 600">{{u.askText}}</div>
+<div class="lbl">{{u.askHint}}</div>
+<button onClick="{{u.convert}}" style="height: 26px; border-radius: 4px; background: #0B2242; color: #FFFFFF">Convert values</button>
+<button onClick="{{u.relabel}}" style="height: 26px; border-radius: 4px; border: 1px solid #CBD8E6">Label only</button>
+</div>
+</sc-if>
+<sc-if value="{{u.listing}}" hint-placeholder-val="{{true}}">
+<div role="listbox" aria-label="Units">
+<sc-for list="{{u.options}}" as="o" hint-placeholder-count="14">
+<button role="option" aria-selected="{{o.sel}}" onClick="{{o.pick}}" style="width: 100%; height: 22px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 10px; background: {{o.bg}}"><span>{{o.label}}</span><span class="lbl">{{o.kind}}</span></button>
+</sc-for>
+</div>
+</sc-if>
+</div>
+</sc-if>
+</div>
+</sc-for>
+<div class="c lbl" style="height: {{rowH}}px; background: #F8FAFD">Comments</div>
+<div class="c" style="height: {{rowH}}px">Extensometer</div>
+<div class="c" style="height: {{rowH}}px; background: #FFF1E8">Load cell 10 kN</div>
+<div class="c" style="height: {{rowH}}px">n = 3</div>
+<div class="c" style="height: {{rowH}}px"></div>
+<div class="c" style="height: {{rowH}}px">Thermocouple</div>
+<div class="c" style="height: {{rowH}}px"></div>
+<div class="c lbl" style="height: {{rowH}}px; background: #F8FAFD; border-bottom-color: #CBD8E6">F(x)=</div>
+<div class="c" style="height: {{rowH}}px; border-bottom-color: #CBD8E6"></div>
+<div class="c" style="height: {{rowH}}px; background: #FFF1E8; border-bottom-color: #CBD8E6"></div>
+<div class="c" style="height: {{rowH}}px; border-bottom-color: #CBD8E6"></div>
+<div class="c" style="height: {{rowH}}px; border-bottom-color: #CBD8E6"></div>
+<div class="c" style="height: {{rowH}}px; border-bottom-color: #CBD8E6"></div>
+<div class="c" style="height: {{rowH}}px; border-bottom-color: #CBD8E6"></div>
+<sc-for list="{{rows}}" as="r" hint-placeholder-count="23">
+<div class="c n lbl" style="height: {{rowH}}px; background: #F8FAFD">{{r.n}}</div>
+<div class="c n" style="height: {{rowH}}px">{{r.a}}</div>
+<div class="c n" style="height: {{rowH}}px; background: #FFF1E8">{{r.b}}</div>
+<div class="c n" style="height: {{rowH}}px">{{r.c}}</div>
+<div class="c" style="height: {{rowH}}px">{{r.d}}</div>
+<div class="c n" style="height: {{rowH}}px">{{r.e}}</div>
+<div class="c" style="height: {{rowH}}px"></div>
+</sc-for>
+</div>
+</div>
+<div role="tablist" aria-label="Sheets" style="height: 28px; flex: none; display: flex; align-items: flex-start; gap: 2px; padding: 0 8px; background: #F8FAFD; border-top: 1px solid #DDE6F0">
+<button role="tab" aria-selected="true" style="height: 26px; margin-top: -1px; padding: 0 12px; background: #FFFFFF; border: 1px solid #DDE6F0; border-top: 0; border-bottom: 2px solid #0992AA; border-radius: 0 0 4px 4px; font-weight: 600">Raw</button>
+<button role="tab" aria-selected="false" style="height: 26px; padding: 0 12px; color: #3B5578">Processed</button>
+<button class="ib" aria-label="Add sheet" data-tip="Add sheet&#10;Add a sheet to this book" style="width: 24px; height: 24px; margin-top: 1px"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#3B5578" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button>
+</div>
+</main>
+
+<aside aria-label="Properties" style="width: 280px; flex: none; display: flex; flex-direction: column; border-left: 1px solid #DDE6F0">
+<div style="height: 32px; display: flex; align-items: center; padding: 0 14px; border-bottom: 1px solid #DDE6F0">
+<h2 class="sec">Properties</h2>
+</div>
+<div style="padding: 14px; display: flex; flex-direction: column; gap: 18px; overflow: hidden">
+<div>
+<div style="font-size: 15px; font-weight: 600">Column B</div>
+<div class="lbl">Tensile › Raw · Stress</div>
+</div>
+<section style="display: flex; flex-direction: column; gap: 8px">
+<h3 class="sec">Column</h3>
+<label style="display: grid; grid-template-columns: 76px 1fr; align-items: center"><span class="lbl">Long name</span><input class="fld" value="Stress"></label>
+<div style="display: grid; grid-template-columns: 76px 1fr; align-items: center">
+<label class="lbl" for="insp-unit">Unit</label>
+<div style="position: relative; display: flex; height: 26px; box-sizing: border-box; border: 1px solid #CBD8E6; border-radius: 4px; background: #FFFFFF">
+<input id="insp-unit" value="{{ip.value}}" onChange="{{ip.change}}" placeholder="Type or choose" style="flex: 1; min-width: 0; border: 0; padding: 0 8px; background: transparent; font: inherit; color: #0B2242; border-radius: 4px">
+<button aria-label="Choose unit" title="Choose unit" aria-expanded="{{ip.open}}" onClick="{{ip.toggle}}" style="width: 24px; flex: none; border-left: 1px solid #CBD8E6; color: #3B5578">▾</button>
+<sc-if value="{{ip.open}}" hint-placeholder-val="{{false}}">
+<div style="position: absolute; top: 100%; left: -1px; right: -1px; margin-top: 2px; z-index: 5; background: #FFFFFF; border: 1px solid #CBD8E6; border-radius: 4px; box-shadow: 0 4px 12px rgba(11,34,66,.14); padding: 4px 0">
+<sc-if value="{{ip.asking}}" hint-placeholder-val="{{false}}">
+<div style="padding: 6px 10px; display: flex; flex-direction: column; gap: 6px">
+<div style="font-weight: 600">{{ip.askText}}</div>
+<div class="lbl">{{ip.askHint}}</div>
+<button onClick="{{ip.convert}}" style="height: 26px; border-radius: 4px; background: #0B2242; color: #FFFFFF">Convert values</button>
+<button onClick="{{ip.relabel}}" style="height: 26px; border-radius: 4px; border: 1px solid #CBD8E6">Label only</button>
+</div>
+</sc-if>
+<sc-if value="{{ip.listing}}" hint-placeholder-val="{{true}}">
+<div role="listbox" aria-label="Units">
+<sc-for list="{{ip.options}}" as="o" hint-placeholder-count="14">
+<button role="option" aria-selected="{{o.sel}}" onClick="{{o.pick}}" style="width: 100%; height: 22px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 10px; background: {{o.bg}}"><span>{{o.label}}</span><span class="lbl">{{o.kind}}</span></button>
+</sc-for>
+</div>
+</sc-if>
+</div>
+</sc-if>
+</div>
+</div>
+<div style="display: grid; grid-template-columns: 76px 1fr; align-items: center">
+<span class="lbl">Role</span>
+<div role="radiogroup" aria-label="Role" style="display: flex; border: 1px solid #CBD8E6; border-radius: 4px; overflow: hidden; height: 26px">
+<button role="radio" aria-checked="false" style="flex: 1; border-right: 1px solid #CBD8E6">X</button>
+<button role="radio" aria-checked="true" style="flex: 1; border-right: 1px solid #CBD8E6; background: #FFF1E8; box-shadow: inset 0 -2px 0 #FF6D1A; font-weight: 600">Y</button>
+<button role="radio" aria-checked="false" style="flex: 1; border-right: 1px solid #CBD8E6">Z</button>
+<button role="radio" aria-checked="false" style="flex: 1; border-right: 1px solid #CBD8E6">YErr</button>
+<button role="radio" aria-checked="false" style="flex: 1">Label</button>
+</div>
+</div>
+</section>
+<section style="display: flex; flex-direction: column; gap: 8px">
+<h3 class="sec">Values</h3>
+<label style="display: grid; grid-template-columns: 76px 1fr; align-items: center"><span class="lbl">Type</span><select class="fld"><option>Number</option><option>Text</option></select></label>
+<label style="display: grid; grid-template-columns: 76px 1fr; align-items: center"><span class="lbl">Decimals</span><select class="fld"><option>Auto</option><option>1</option><option>2</option></select></label>
+<label style="display: flex; flex-direction: column; gap: 4px"><span class="lbl">Formula</span><input class="fld" placeholder="e.g. {Force} / {Area}" style="font-family: Consolas, 'Cascadia Mono', monospace"></label>
+</section>
+<section style="display: flex; flex-direction: column; gap: 6px">
+<h3 class="sec">Statistics</h3>
+<div style="display: grid; grid-template-columns: 76px 1fr; row-gap: 4px; font-variant-numeric: tabular-nums">
+<span class="lbl">N</span><span>{{st.n}}</span>
+<span class="lbl">Mean</span><span>{{st.mean}}</span>
+<span class="lbl">SD</span><span>{{st.sd}}</span>
+<span class="lbl">Min</span><span>{{st.min}}</span>
+<span class="lbl">Max</span><span>{{st.max}}</span>
+</div>
+</section>
+</div>
+</aside>
+</div>
+
+<footer style="height: 24px; flex: none; display: flex; align-items: center; gap: 18px; padding: 0 12px; border-top: 1px solid #DDE6F0; background: #FFFFFF; font-size: 11px; color: #3B5578; font-variant-numeric: tabular-nums">
+<span>tensile.xyp</span>
+<span style="flex: 1"></span>
+<span>Column B</span>
+<span>N <b style="color: #0B2242">{{st.n}}</b></span>
+<span>Mean <b style="color: #0B2242">{{st.mean}}</b></span>
+<span>SD <b style="color: #0B2242">{{st.sd}}</b></span>
+</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"fontSize":{"editor":"enum","options":[12,13,14],"default":12,"section":"Density"},"rowH":{"editor":"enum","options":[22,24,28],"default":24,"section":"Density"},"$preview":{"width":1280,"height":800}}'>
+const UNITS = [
+  { u: 'mm/mm', k: 'Strain', f: 1, o: 0 }, { u: '%', k: 'Strain', f: 0.01, o: 0 },
+  { u: 'µm', k: 'Length', f: 1e-6, o: 0 }, { u: 'mm', k: 'Length', f: 1e-3, o: 0 }, { u: 'm', k: 'Length', f: 1, o: 0 },
+  { u: 'N', k: 'Force', f: 1, o: 0 }, { u: 'kN', k: 'Force', f: 1e3, o: 0 },
+  { u: 'kPa', k: 'Stress', f: 1e3, o: 0 }, { u: 'MPa', k: 'Stress', f: 1e6, o: 0 }, { u: 'GPa', k: 'Stress', f: 1e9, o: 0 },
+  { u: 's', k: 'Time', f: 1, o: 0 }, { u: 'min', k: 'Time', f: 60, o: 0 },
+  { u: '°C', k: 'Temperature', f: 1, o: 273.15 }, { u: 'K', k: 'Temperature', f: 1, o: 0 }
+];
+const RAW = {
+  A: [0, 0.02, 0.04, 0.06, 0.08, 0.1, 0.12, 0.14, 0.16, 0.18, 0.2, 0.22],
+  B: [0, 41.2, 82.5, 123.1, 160.8, 192.4, 214.9, 228.3, 236.0, 240.7, 242.1, 238.5],
+  C: [0.8, 1.1, 1.3, 1.6, 1.9, 2.2, 2.4, 2.6, 2.7, 2.9, 3.0, 3.1],
+  E: [23.0, 23.0, 23.1, 23.2, 23.4, 23.7, 24.1, 24.6, 25.2, 25.9, 26.7, 27.5]
+};
+const TREE_NAMES = ['Tensile test', 'Run 1', 'Tensile', 'Stress–Strain', 'True Stress–Strain', 'Load–Extension', 'Stress by Step', 'Memo', 'Overview', 'Board 1'];
+// "first" is the name of the first item; later ones count up from "from".
+const ADD_KINDS = [
+  { kind: 'folder', label: 'Folder', base: 'New folder', sep: ' ', first: 'New folder', from: 2 },
+  { kind: 'book', label: 'Book', base: 'Book', sep: '', first: 'Book2', from: 3 },
+  { kind: 'note', label: 'Note', base: 'Note', sep: '', first: 'Note1', from: 2 },
+  { kind: 'board', label: 'Board', base: 'Board', sep: ' ', first: 'Board 2', from: 3 }
+];
+const kindFlags = (kind) => ({ isFolder: kind === 'folder', isBook: kind === 'book', isNote: kind === 'note', isBoard: kind === 'board' });
+const DECIMALS = { A: 2, B: 1, C: 1, E: 1 };
+const fmt = (v) => String(Number(v.toPrecision(6)));
+const unitDef = (u) => UNITS.find((d) => d.u === u);
+
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = {
+      units: { A: 'mm/mm', B: 'MPa', C: 'MPa', D: '', E: '°C', F: '' },
+      tf: { A: [1, 0], B: [1, 0], C: [1, 0], E: [1, 0] },
+      open: null,
+      pending: null,
+      addOpen: false,
+      added: []
+    };
+  }
+  addItem(kind) {
+    this.setState((s) => {
+      const taken = new Set([...TREE_NAMES, ...s.added.map((a) => a.name)]);
+      const def = ADD_KINDS.find((k) => k.kind === kind);
+      let name = def.first;
+      for (let n = def.from; taken.has(name); n++) name = def.base + def.sep + n;
+      return { added: [...s.added, { kind, name }], addOpen: false };
+    });
+  }
+  setUnit(col, value) {
+    this.setState((s) => ({ units: { ...s.units, [col]: value } }));
+  }
+  values(col) {
+    const [a, b] = this.state.tf[col];
+    return RAW[col].map((v) => v * a + b);
+  }
+  cell(col, i) {
+    const [a, b] = this.state.tf[col];
+    const v = RAW[col][i] * a + b;
+    return a === 1 && b === 0 ? v.toFixed(DECIMALS[col]) : fmt(v);
+  }
+  pick(col, key, u) {
+    const from = unitDef(this.state.units[col]);
+    const to = unitDef(u);
+    if (RAW[col] && from && to && from.u !== to.u && from.k === to.k) {
+      this.setState({ pending: { key, col, from, to } });
+    } else {
+      this.setUnit(col, u);
+      this.setState({ open: null, pending: null });
+    }
+  }
+  finish(convert) {
+    const { col, from, to } = this.state.pending;
+    this.setState((s) => {
+      const tf = { ...s.tf };
+      if (convert) {
+        const [a, b] = s.tf[col];
+        tf[col] = [a * from.f / to.f, (b * from.f + from.o - to.o) / to.f];
+      }
+      return { units: { ...s.units, [col]: to.u }, tf, open: null, pending: null };
+    });
+  }
+  picker(col, key) {
+    const { units, open, pending } = this.state;
+    const isOpen = open === key;
+    const asking = isOpen && pending !== null && pending.key === key;
+    let askText = '';
+    let askHint = '';
+    if (asking) {
+      const { from, to } = pending;
+      const scale = from.f / to.f;
+      const shift = (from.o - to.o) / to.f;
+      const parts = [];
+      if (scale !== 1) parts.push('× ' + fmt(scale));
+      if (shift !== 0) parts.push((shift > 0 ? '+ ' : '− ') + fmt(Math.abs(shift)));
+      askText = from.u + ' → ' + to.u;
+      askHint = 'Values ' + parts.join(' ');
+    }
+    const cur = units[col];
+    return {
+      col, value: cur, open: isOpen, asking, listing: isOpen && !asking, askText, askHint,
+      convert: () => this.finish(true),
+      relabel: () => this.finish(false),
+      toggle: () => this.setState({ open: isOpen ? null : key, pending: null }),
+      change: (e) => this.setUnit(col, e.target.value),
+      options: isOpen && !asking ? UNITS.map((d, i) => ({
+        label: d.u,
+        kind: i === 0 || UNITS[i - 1].k !== d.k ? d.k : '',
+        sel: d.u === cur,
+        bg: d.u === cur ? '#E3F4F6' : '#FFFFFF',
+        pick: () => this.pick(col, key, d.u)
+      })) : []
+    };
+  }
+  renderVals() {
+    const unitCells = ['A', 'B', 'C', 'D', 'E', 'F'].map((col) => ({
+      ...this.picker(col, col),
+      bg: col === 'B' ? '#FFF1E8' : '#FFFFFF',
+      side: col === 'F' ? 'right' : 'left'
+    }));
+    const rowH = Number(this.props.rowH ?? 24);
+    const total = Math.floor((800 - 30 - 44 - 24 - 32 - 28 - 28 - 4 * rowH) / rowH);
+    const n = RAW.B.length;
+    const rows = [];
+    for (let i = 0; i < total; i++) {
+      const has = i < n;
+      rows.push({
+        n: String(i + 1),
+        a: has ? this.cell('A', i) : '',
+        b: has ? this.cell('B', i) : '',
+        c: has ? this.cell('C', i) : '',
+        d: has ? 'P' + String(i + 1).padStart(2, '0') : '',
+        e: has ? this.cell('E', i) : ''
+      });
+    }
+    const b = this.values('B');
+    const mean = b.reduce((s, v) => s + v, 0) / n;
+    const sd = Math.sqrt(b.reduce((s, v) => s + (v - mean) ** 2, 0) / (n - 1));
+    const st = { n: String(n), mean: fmt(mean), sd: fmt(sd), min: fmt(Math.min(...b)), max: fmt(Math.max(...b)) };
+    const add = {
+      open: this.state.addOpen,
+      toggle: () => this.setState((s) => ({ addOpen: !s.addOpen })),
+      close: () => this.setState({ addOpen: false }),
+      key: (e) => { if (e && e.key === 'Escape' && this.state.addOpen) this.setState({ addOpen: false }); },
+      items: ADD_KINDS.map((k) => ({ label: k.label, ...kindFlags(k.kind), pick: () => this.addItem(k.kind) }))
+    };
+    const added = this.state.added.map((a) => ({ name: a.name, ...kindFlags(a.kind) }));
+    return { fontSize: Number(this.props.fontSize ?? 12), rowH, rows, unitCells, ip: this.picker('B', 'insp'), st, add, added };
+  }
+}
+</script>
+</body>
+</html>

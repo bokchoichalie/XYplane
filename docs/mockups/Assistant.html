@@ -1,0 +1,68 @@
+<sc-if value="{{assist.open}}" hint-placeholder-val="{{true}}">
+<div role="separator" aria-orientation="horizontal" aria-label="Resize Project and Assistant" onPointerDown="{{assist.down}}" onPointerMove="{{assist.move}}" onPointerUp="{{assist.up}}" onPointerCancel="{{assist.up}}" style="height: 4px; flex: none; cursor: row-resize; background: #DDE6F0; touch-action: none"></div>
+</sc-if>
+<section aria-label="Assistant" onKeyDown="{{assist.settingsKey}}" style="position: relative; flex: {{assist.panelFlex}}; min-height: {{assist.minH}}; min-width: 0; display: flex; flex-direction: column">
+<div style="height: 32px; flex: none; display: flex; align-items: center; padding: 0 8px 0 12px; border-bottom: 1px solid #DDE6F0">
+<h2 class="sec" style="flex: 1">Assistant</h2>
+<button class="ib" aria-label="Assistant panel" title="Show or hide Assistant" aria-expanded="{{assist.open}}" onClick="{{assist.toggle}}" style="width: 24px; height: 24px; color: #3B5578"><span aria-hidden="true">{{assist.chev}}</span></button>
+</div>
+<sc-if value="{{assist.open}}" hint-placeholder-val="{{true}}">
+<div style="height: 24px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 6px 0 12px">
+<span class="lbl" title="{{assist.modelLine}}" style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{assist.modelLine}}</span>
+<button class="ib" aria-label="Assistant settings" title="Assistant settings" aria-haspopup="true" aria-expanded="{{assist.settings}}" onClick="{{assist.openSettings}}" style="width: 22px; height: 22px; flex: none; color: #3B5578"><svg width="16" height="16" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M18.76 10.19L20.91 10.75L20.91 13.25L18.76 13.81L18.06 15.50L19.19 17.42L17.42 19.19L15.50 18.06L13.81 18.76L13.25 20.91L10.75 20.91L10.19 18.76L8.50 18.06L6.58 19.19L4.81 17.42L5.94 15.50L5.24 13.81L3.09 13.25L3.09 10.75L5.24 10.19L5.94 8.50L4.81 6.58L6.58 4.81L8.50 5.94L10.19 5.24L10.75 3.09L13.25 3.09L13.81 5.24L15.50 5.94L17.42 4.81L19.19 6.58L18.06 8.50z" stroke="#0B2242"></path><path d="M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0" stroke="#0B2242"></path></svg></button>
+</div>
+<sc-if value="{{assist.settings}}" hint-placeholder-val="{{false}}">
+<button aria-label="Close assistant settings" tabindex="-1" onClick="{{assist.closeSettings}}" style="position: fixed; inset: 0; z-index: 10; cursor: default"></button>
+<div role="dialog" aria-label="Assistant settings" style="position: absolute; left: 8px; right: 8px; top: 58px; z-index: 11; padding: 10px; display: flex; flex-direction: column; gap: 8px; box-sizing: border-box; background: #FFFFFF; border: 1px solid #CBD8E6; border-radius: 6px; box-shadow: 0 6px 18px rgba(11,34,66,.16)">
+<label style="display: flex; flex-direction: column; gap: 3px"><span class="lbl">Provider</span>
+<select class="fld" aria-label="Provider" value="{{assist.provider}}" onChange="{{assist.setProvider}}">
+<option value="anthropic">Anthropic (Claude)</option>
+<option value="google">Google (Gemini)</option>
+<option value="openai">OpenAI-compatible</option>
+<option value="local">Local (Ollama / LM Studio)</option>
+</select></label>
+<label style="display: flex; flex-direction: column; gap: 3px"><span class="lbl">Model</span><input class="fld" aria-label="Model" value="{{assist.model}}" onChange="{{assist.setModel}}"></label>
+<sc-if value="{{assist.showBase}}" hint-placeholder-val="{{false}}">
+<label style="display: flex; flex-direction: column; gap: 3px"><span class="lbl">Base URL</span><input class="fld" aria-label="Base URL" value="{{assist.base}}" onChange="{{assist.setBase}}"></label>
+</sc-if>
+<sc-if value="{{assist.showKey}}" hint-placeholder-val="{{true}}">
+<label style="display: flex; flex-direction: column; gap: 3px"><span class="lbl">API key</span><input class="fld" type="password" aria-label="API key" value="{{assist.key}}" onChange="{{assist.setKey}}"><span class="lbl" style="font-size: 10px">Stored in Windows Credential Manager</span></label>
+</sc-if>
+<label style="display: flex; align-items: center; gap: 6px"><input type="checkbox" aria-label="Send data values" checked="{{assist.sendData}}" onChange="{{assist.toggleData}}"><span>Send data values</span></label>
+</div>
+</sc-if>
+<div role="log" aria-label="Conversation" style="flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column-reverse">
+<div style="display: flex; flex-direction: column; gap: 8px; padding: 6px 12px">
+<sc-for list="{{assist.msgs}}" as="m" hint-placeholder-count="3">
+<sc-if value="{{m.user}}" hint-placeholder-val="{{true}}"><div style="align-self: flex-end; max-width: 88%; padding: 5px 9px; border-radius: 8px; background: #E8F8F4; overflow-wrap: anywhere">{{m.text}}</div></sc-if>
+<sc-if value="{{m.reply}}" hint-placeholder-val="{{false}}"><div style="overflow-wrap: anywhere">{{m.text}}</div></sc-if>
+<sc-if value="{{m.tool}}" hint-placeholder-val="{{true}}"><div style="display: flex; gap: 6px; color: #3B5578; font-size: 11px"><span aria-hidden="true">✓</span><span>{{m.text}}</span></div></sc-if>
+<sc-if value="{{m.done}}" hint-placeholder-val="{{false}}"><div style="display: flex; gap: 6px; color: #3B5578; font-size: 11px"><span aria-hidden="true">✓</span><span>{{m.text}}</span></div></sc-if>
+<sc-if value="{{m.cancelled}}" hint-placeholder-val="{{false}}"><div style="color: #5D7896; font-size: 11px">Cancelled</div></sc-if>
+<sc-if value="{{m.ask}}" hint-placeholder-val="{{true}}">
+<div role="group" aria-label="Approval needed" style="display: flex; flex-direction: column; gap: 8px; padding: 8px; border: 1px solid #CBD8E6; border-radius: 6px; background: #FFFFFF">
+<span style="font-weight: 600">{{m.text}}</span>
+<div style="display: flex; gap: 6px">
+<button aria-label="Approve" onClick="{{m.approve}}" style="height: 24px; padding: 0 12px; border-radius: 4px; background: #0992AA; color: #FFFFFF; font-weight: 600">Approve</button>
+<button aria-label="Cancel" onClick="{{m.cancel}}" style="height: 24px; padding: 0 12px; border: 1px solid #CBD8E6; border-radius: 4px">Cancel</button>
+</div>
+</div>
+</sc-if>
+</sc-for>
+</div>
+</div>
+<div class="lbl" style="flex: none; padding: 2px 12px">{{assist.usage}}</div>
+<sc-if value="{{assist.ready}}" hint-placeholder-val="{{true}}">
+<div style="flex: none; display: flex; align-items: flex-end; gap: 6px; padding: 6px 8px 8px 12px">
+<textarea aria-label="Message to assistant" placeholder="Ask the assistant" rows="{{assist.rows}}" value="{{assist.draft}}" onChange="{{assist.setDraft}}" onKeyDown="{{assist.enter}}" style="flex: 1; min-width: 0; box-sizing: border-box; resize: none; padding: 4px 6px; font: inherit; line-height: 16px; border: 1px solid #CBD8E6; border-radius: 4px; color: #0B2242"></textarea>
+<button aria-label="Send message" onClick="{{assist.send}}" style="height: 26px; flex: none; padding: 0 10px; border-radius: 4px; background: #0992AA; color: #FFFFFF; font-weight: 600">Send</button>
+</div>
+</sc-if>
+<sc-if value="{{assist.needsKey}}" hint-placeholder-val="{{false}}">
+<div style="flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 6px 12px 10px">
+<span>Add an API key in Assistant settings to start.</span>
+<button aria-label="Open assistant settings" onClick="{{assist.openSettings}}" style="height: 24px; padding: 0 10px; border: 1px solid #0992AA; border-radius: 4px">Assistant settings</button>
+</div>
+</sc-if>
+</sc-if>
+</section>
