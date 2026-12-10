@@ -1,11 +1,17 @@
+import asyncio
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
+from time import monotonic, sleep
 from types import SimpleNamespace
 from zipfile import ZipFile
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import httpx
 import pytest
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtGui import QTextCursor
 from PySide6.QtTest import QTest
@@ -13,7 +19,8 @@ from PySide6.QtWidgets import QApplication, QLineEdit, QPushButton
 
 from xyplane import assistant_provider as api, xypfile
 from xyplane.model import Column
-from xyplane.ui import assistant, graph, sheet
+from xyplane.ui import assistant, board, graph, sheet
+from xyplane.ui.assistant_mcp import MCPSettings
 from xyplane.ui.mainwindow import MainWindow
 
 
@@ -146,6 +153,151 @@ def test_unknown_tools_and_repeated_failures(chat, monkeypatch):
     monkeypatch.setattr(chat.window.commands.get("file.new_book"), "run", lambda: seen.append(1) is not None)
     chat.propose([{"command": "file.new_book"}] * 5)
     assert len(seen) == 3
+
+
+@pytest.fixture
+def mcp(chat):
+    settings = MCPSettings(chat)
+    assert not chat.mcp and not settings.share_values.isChecked()
+    settings.toggle.click()
+    server = chat.mcp
+    assert server.url.startswith("http://127.0.0.1:") and settings.url.text() == server.url
+    assert settings.token.echoMode() == QLineEdit.Password
+    headers = {"Authorization": f"Bearer {server.token}"}
+
+    async def call(name, arguments):
+        async with httpx.AsyncClient(headers=headers, trust_env=False, verify=False) as http:
+            async with streamable_http_client(server.url, http_client=http) as (read, write, _):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    if name is None:
+                        return {tool.name for tool in (await session.list_tools()).tools}
+                    response = await session.call_tool(name, arguments)
+                    assert not response.isError, response.content
+                    return response.structuredContent
+
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        def request(name, **arguments):
+            result = worker.submit(asyncio.run, call(name, arguments))
+            deadline = monotonic() + 5
+            while not result.done() and monotonic() < deadline:
+                QApplication.processEvents()
+                sleep(0.005)
+            return result.result(timeout=1)
+
+        yield server, settings, request
+    chat.stop_mcp()
+    server.worker.join(timeout=3)
+    assert not server.worker.is_alive()
+
+
+def test_mcp_authentication_and_data_opt_in(chat, mcp, tmp_path):
+    server, settings, request = mcp
+    with httpx.Client(trust_env=False) as http:
+        auth = {"Authorization": f"Bearer {server.token}"}
+        assert http.get(server.url).status_code == 401
+        assert http.get(server.url, headers={**auth, "Host": "untrusted.example"}).status_code == 403
+        assert http.get(server.url, headers={**auth, "Origin": "https://untrusted.example"}).status_code == 403
+    assert request(None) == {"list_commands", "project_summary", "run_commands", "approval_status"}
+    commands = {c["command"]: c for c in request("list_commands")["commands"]}
+    assert commands["file.save"]["requires_approval"]
+    assert not commands["graph.set_range"]["enabled"]
+    assert request("run_commands", commands=[{"command": "file.save", "path": "unexpected.xyp"}]) == {
+        "status": "invalid_commands"}
+    book = chat.window.new_item("book")
+    book.sheets[0].columns = [Column("Sample", ["private-cell"])]
+    assert "private-cell" not in json.dumps(request("project_summary"))
+    settings.share_values.click()
+    assert "private-cell" in json.dumps(request("project_summary"))
+    path = tmp_path / "project.xyp"
+    assert chat.window.save_project(path)
+    with ZipFile(path) as archive:
+        assert all(server.token.encode() not in archive.read(name) for name in archive.namelist())
+    assert all(server.token not in str(chat.prefs.value(k)) for k in chat.prefs.allKeys())
+
+
+def test_mcp_approval_uses_one_card_and_rechecks_target(chat, mcp, monkeypatch):
+    server, settings, request = mcp
+    window = chat.window
+    node = window.new_item("book")
+    commands = [{"command": "tree.delete"}]
+    window._assistant.set_collapsed(True)
+    pending = request("run_commands", commands=commands)
+    assert pending["status"] == "approval_required" and chat.card.isVisible()
+    assert request("approval_status", ticket=pending["ticket"]) == pending
+    assert request("run_commands", commands=commands) == {"status": "busy"}
+    chat.decline()
+    assert request("approval_status", ticket=pending["ticket"]) == {"status": "cancelled"}
+    assert node in window.project.root.children
+
+    pending = request("run_commands", commands=commands)
+    other = window.new_item("graph")
+    chat.approve()
+    assert request("approval_status", ticket=pending["ticket"]) == {"status": "target_changed"}
+    assert window.project.root.children == [node, other]
+
+    window._tree.clearSelection()
+    window._tree_items[other.id].setSelected(True)
+    pending = request("run_commands", commands=commands)
+    chat.approve()
+    assert request("approval_status", ticket=pending["ticket"])["status"] == "completed"
+    assert window.project.root.children == [node]
+    window.undo_stack.undo()
+    assert window.project.root.children == [node, other]
+
+    pending = request("run_commands", commands=[{"command": "file.new"}])
+    with monkeypatch.context() as patch:
+        patch.setattr(window, "confirm_discard", lambda: False)
+        chat.approve()
+    assert request("approval_status", ticket=pending["ticket"])["status"] == "failed"
+    assert window.project.root.children == [node, other]
+
+    pending = request("run_commands", commands=[{"command": "file.save"}])
+    window.setWindowModified(False)
+    window.new_project()
+    assert request("approval_status", ticket=pending["ticket"]) == {"status": "cancelled"}
+    pending = request("run_commands", commands=[{"command": "file.save"}])
+    settings.toggle.click()
+    assert not chat.mcp and not chat.pending
+    assert server.approvals[pending["ticket"]] == {"status": "cancelled"}
+    settings.toggle.click()
+    assert chat.mcp.token != server.token
+    chat.shutdown()
+
+
+@pytest.mark.parametrize("location", ["detached", "overview"])
+def test_mcp_graph_batch_round_trips_with_one_undo(chat, mcp, location, tmp_path):
+    _, _, request = mcp
+    window = chat.window
+    board.install(window)
+    node = window.new_item("graph")
+    if location == "detached":
+        window.detach_tab(window.current_editor())
+    else:
+        window.set_overview(True)
+        window.current_editor().select([node.id])
+    assert request("project_summary")["graph"] == node.name
+    before = window.undo_stack.index()
+    commands = [{"command": "graph.set_range", "axis": axis, "minimum": 0, "maximum": 8}
+                for axis in ("x", "y")]
+    assert request("run_commands", commands=commands)["status"] == "completed"
+    assert window.undo_stack.index() == before + 1
+    assert node.settings["layers"][0]["y_range"] == [0, 8]
+    window.undo_stack.undo()
+    assert "y_range" not in (node.settings.get("layers") or [{}])[0]
+    bad = {**commands[0], "maximum": -1}
+    result = request("run_commands", commands=[bad] * 4)
+    assert [step["status"] for step in result["results"]] == ["failed", "failed", "failed", "skipped"]
+    assert window.undo_stack.index() == before and window.undo_stack.canRedo()
+    window.undo_stack.redo()
+    assert node.settings["layers"][0]["x_range"] == [0, 8]
+
+    path = tmp_path / "project.xyp"
+    assert window.save_project(path)
+    assert window.open_project(path)
+    saved = window.project.root.children[0]
+    assert saved.settings["layers"][0]["y_range"] == [0, 8]
+    assert request("project_summary")["graphs"] == [saved.name]
 
 
 @pytest.mark.parametrize("provider", api.PROVIDERS)

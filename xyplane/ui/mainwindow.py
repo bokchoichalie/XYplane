@@ -1,6 +1,7 @@
 import logging
 import re
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QRect, QSize, Qt, QTimer, Signal
@@ -536,6 +537,39 @@ def graphs_using_book(project, book, ignore=()):
     return out
 
 
+class _ProjectUndoStack(QUndoStack):
+    _group_title = None
+    _group_started = False
+
+    @contextmanager
+    def group_changes(self, title):
+        """Group edits without dropping Redo when the batch performs no edits."""
+        if self._group_title is not None:
+            yield
+            return
+        self._group_title = title
+        try:
+            yield
+        finally:
+            self._group_title = None
+            if self._group_started:
+                self._group_started = False
+                self.endMacro()
+
+    def _start_group(self):
+        if self._group_title is not None and not self._group_started:
+            self._group_started = True
+            super().beginMacro(self._group_title)
+
+    def push(self, command):
+        self._start_group()
+        super().push(command)
+
+    def beginMacro(self, text):
+        self._start_group()
+        super().beginMacro(text)
+
+
 class RemoveNodesCommand(QUndoCommand):
     """Deletes nodes from the project. Undo puts each node back in its folder at its old place and opens
     the tabs again that were open. Use MainWindow.push_remove_nodes."""
@@ -605,7 +639,7 @@ class MainWindow(QMainWindow):
 
         self.commands = CommandRegistry(self)
         self.commands.registered.connect(lambda c: self.addAction(self.commands.action(c.id)))
-        self.undo_stack = QUndoStack(self)
+        self.undo_stack = _ProjectUndoStack(self)
         self.undo_stack.cleanChanged.connect(self._on_clean_changed)
         self.undo_stack.canUndoChanged.connect(lambda _: self.commands.refresh())
         self.undo_stack.canRedoChanged.connect(lambda _: self.commands.refresh())
@@ -1108,8 +1142,10 @@ class MainWindow(QMainWindow):
         self.setWindowModified(modified)
 
     def new_project(self):
-        if self.confirm_discard():
-            self._set_project(Project(), None)
+        if not self.confirm_discard():
+            return False
+        self._set_project(Project(), None)
+        return True
 
     def open_project(self, path=None):
         if not self.confirm_discard():

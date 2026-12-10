@@ -1,14 +1,17 @@
 """Session-scoped Assistant settings, project context and command approval."""
 
 import json
+import logging
 import math
 from collections import Counter
+from contextlib import nullcontext
 from html import escape
+from uuid import uuid4
 
-from PySide6.QtCore import QObject, QPoint, QRunnable, QSettings, QSize, Qt, QThreadPool, Signal
+from PySide6.QtCore import QObject, QPoint, QRunnable, QSettings, QSize, Qt, QThreadPool, Signal, Slot
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+    QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
     QPlainTextEdit, QPushButton, QSizePolicy, QTextBrowser, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -16,6 +19,7 @@ from xyplane import assistant_provider as api
 from xyplane.model import Book, Graph
 from xyplane.plot.scale import valid_range
 from xyplane.ui import theme
+from xyplane.ui.assistant_mcp import MCPSettings
 from xyplane.ui.commands import Command
 from xyplane.ui.graph import _graph_editor
 from xyplane.ui.mainwindow import iter_nodes
@@ -53,6 +57,8 @@ def summary(window, values):
 
 
 class Settings(QDialog):
+    ExternalMCP = 2
+
     def __init__(self, chat):
         super().__init__(chat.window)
         self.setWindowTitle("Assistant settings")
@@ -76,6 +82,9 @@ class Settings(QDialog):
         self.hint = QLabel("Choose a model that supports tool calling.")
         self.hint.setWordWrap(True)
         form.addRow(self.hint)
+        mcp = QPushButton("External MCP…")
+        mcp.clicked.connect(lambda: self.done(self.ExternalMCP))
+        form.addRow(mcp)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -143,6 +152,8 @@ class _Composer(QPlainTextEdit):
 
 
 class Assistant(QWidget):
+    mcp_request = Signal(object)
+
     def __init__(self, window):
         super().__init__()
         self.window = window
@@ -151,6 +162,10 @@ class Assistant(QWidget):
         self.keys = {}
         self.values = False
         self.job = self.pending = None
+        self.mcp = self.mcp_ticket = None
+        self.mcp_values = False
+        self.executing = False
+        self.mcp_request.connect(self.handle_mcp, Qt.QueuedConnection)
         self.history = []
         self.project = window.project
         layout = QVBoxLayout(self)
@@ -284,11 +299,17 @@ class Assistant(QWidget):
 
         dialog.provider.currentTextChanged.connect(place)
         place()
-        dialog.exec()
+        result = dialog.exec()
         dialog.key.clear()
         dialog.deleteLater()
+        if result == Settings.ExternalMCP:
+            settings = MCPSettings(self)
+            settings.exec()
+            settings.token.clear()
+            settings.deleteLater()
 
     def reset(self):
+        self.finish_mcp_approval({"status": "cancelled"})
         self.pending = self.job = None
         self.history.clear()
         self.log.clear()
@@ -298,8 +319,60 @@ class Assistant(QWidget):
         self.refresh()
 
     def shutdown(self):
+        self.stop_mcp()
         self.keys.clear()
         self.reset()
+
+    def stop_mcp(self):
+        if self.mcp is not None:
+            server, self.mcp = self.mcp, None
+            if self.mcp_ticket is not None:
+                self.decline()
+            server.stop()
+
+    @Slot(object)
+    def handle_mcp(self, request):
+        server, action, argument, future = request
+        if not future.set_running_or_notify_cancel():
+            return
+        try:
+            if server is not self.mcp:
+                result = {"status": "stopped"}
+            elif action == "list_commands":
+                result = {"commands": [
+                    {"command": c.id, "label": c.text, "description": c.tip, "enabled": c.is_enabled(),
+                     "requires_approval": c.id in APPROVAL}
+                    for c in self.window.commands if c.id in EDITS | APPROVAL
+                ]}
+            elif action == "project_summary":
+                result = summary(self.window, self.mcp_values)
+            elif action == "approval_status":
+                result = server.approvals.get(argument, {"status": "unknown_ticket"})
+            elif (self.job is not None or self.pending is not None or self.executing
+                  or QApplication.activeModalWidget() is not None or QApplication.activePopupWidget() is not None):
+                result = {"status": "busy"}
+            elif not 1 <= len(argument) <= 50:
+                result = {"status": "invalid_commands"}
+            else:
+                self.origin = self.context()
+                result = self.propose(argument)
+                if result["status"] == "approval_required":
+                    self.mcp_ticket = server, uuid4().hex
+                    result["ticket"] = self.mcp_ticket[1]
+                    server.record(self.mcp_ticket[1], result)
+                    self.approval_text.setText("External MCP\n" + self.approval_text.text())
+                    self.window.show_project_panel()
+                    self.window._assistant.set_collapsed(False)
+        except Exception:
+            logging.exception("Could not handle an MCP request")
+            result = {"status": "failed"}
+        future.set_result(result)
+
+    def finish_mcp_approval(self, result):
+        if self.mcp_ticket is not None:
+            server, ticket = self.mcp_ticket
+            self.mcp_ticket = None
+            server.record(ticket, result)
 
     def project_changed(self, project):
         if self.project is not project:
@@ -316,7 +389,7 @@ class Assistant(QWidget):
         self.composer.setVisible(configured)
         self.send.setVisible(configured)
         self.setup.setVisible(not configured)
-        self.send.setEnabled(configured and self.job is None and self.pending is None)
+        self.send.setEnabled(configured and self.job is None and self.pending is None and not self.executing)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -385,7 +458,7 @@ class Assistant(QWidget):
     def propose(self, calls):
         if self.context() != self.origin:
             self.add_message("The target changed. Send the request again.")
-            return
+            return {"status": "target_changed"}
         try:
             ids = [c["command"] for c in calls]
             if any(cid not in EDITS | APPROVAL or cid not in self.window.commands for cid in ids):
@@ -394,15 +467,17 @@ class Assistant(QWidget):
                 if cid == "graph.set_range":
                     if set(call) != {"command", "axis", "minimum", "maximum"} or call["axis"] not in ("x", "y"):
                         raise ValueError
+                    if any(type(call[key]) not in (int, float) for key in ("minimum", "maximum")):
+                        raise ValueError
                 elif set(call) != {"command"}:
                     raise ValueError
         except (KeyError, TypeError, ValueError):
             self.add_message("Invalid command request.")
-            return
+            return {"status": "invalid_commands"}
         if any(cid in APPROVAL for cid in ids):
             if len(ids) != 1:
                 self.add_message("Request this action separately for approval.")
-                return
+                return {"status": "request_approval_separately"}
             self.pending = calls
             command = self.window.commands.get(ids[0])
             detail = command.tip
@@ -412,46 +487,60 @@ class Assistant(QWidget):
                 detail = "Save " + self.window.project_path.name
             self.approval_text.setText(detail or command.text)
             self.refresh()
-        else:
-            self.execute(calls)
+            return {"status": "approval_required"}
+        return self.execute(calls)
 
     def approve(self):
         calls, self.pending = self.pending, None
+        ticket, self.mcp_ticket = self.mcp_ticket, None
         self.refresh()
-        if calls and self.context() == self.origin:
-            self.execute(calls)
-        elif calls:
+        if not calls:
+            return
+        if self.context() == self.origin:
+            result = self.execute(calls)
+        else:
             self.add_message("The target changed. Send the request again.")
+            result = {"status": "target_changed"}
+        if ticket is not None:
+            server, key = ticket
+            server.record(key, result)
 
     def decline(self):
         self.pending = None
+        self.finish_mcp_approval({"status": "cancelled"})
         self.add_message("Cancelled.")
         self.refresh()
 
     def execute(self, calls):
         failures = Counter()
+        results = []
         stack = self.window.undo_stack
         grouped = all(c["command"] in EDITS for c in calls)
-        if grouped:
-            stack.beginMacro("Assistant request")
+        changes = stack.group_changes("Assistant request") if grouped else nullcontext()
+        self.executing = True
+        self.refresh()
         try:
-            for call in calls:
-                command = self.window.commands.get(call["command"])
-                if failures[command.id] >= 3:
-                    continue
-                try:
-                    if not command.is_enabled():
-                        raise ValueError
-                    kwargs = {k: v for k, v in call.items() if k != "command"}
-                    ok = command.run(**kwargs) is not False
-                except (TypeError, ValueError, RuntimeError, OverflowError):
-                    ok = False
-                if not ok:
-                    failures[command.id] += 1
-                self.add_message(command.text + (" ✓" if ok else " — failed or cancelled"))
+            with changes:
+                for call in calls:
+                    command = self.window.commands.get(call["command"])
+                    if failures[command.id] >= 3:
+                        results.append({"command": command.id, "status": "skipped"})
+                        continue
+                    try:
+                        if not command.is_enabled():
+                            raise ValueError
+                        kwargs = {k: v for k, v in call.items() if k != "command"}
+                        ok = command.run(**kwargs) is not False
+                    except (TypeError, ValueError, RuntimeError, OverflowError):
+                        ok = False
+                    if not ok:
+                        failures[command.id] += 1
+                    results.append({"command": command.id, "status": "completed" if ok else "failed"})
+                    self.add_message(command.text + (" ✓" if ok else " — failed or cancelled"))
         finally:
-            if grouped:
-                stack.endMacro()
+            self.executing = False
+            self.refresh()
+        return {"status": "failed" if failures else "completed", "results": results}
 
 
 def install(window):

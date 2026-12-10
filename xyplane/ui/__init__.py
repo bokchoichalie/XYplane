@@ -23,6 +23,8 @@ window.commands                         CommandRegistry. Register a Command once
                                          yourself only when other state that a command's `enabled` reads changes.
 window.undo_stack                       The project QUndoStack. The window shows `*` while the stack is not at its saved
                                          state. window.mark_modified() is only for changes that are not on the stack.
+window.undo_stack.group_changes(title)  A context manager that records edits as one Undo step, starting the macro
+                                         when the first command is pushed or an inner macro begins.
 window.active_undo_stack                The stack that Undo and Redo use: the Overview's own stack while the Overview is
                                          on (an editor with an `undo_stack` attribute), otherwise window.undo_stack.
                                          A plot type conversion in Overview uses the project stack until the layout changes.
