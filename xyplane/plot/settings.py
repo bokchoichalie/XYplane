@@ -21,6 +21,8 @@ PALETTE = ("#515151", "#F14040", "#1A6FDF", "#37AD6B", "#B177DE", "#CC9900",
            "#00CBCC", "#7D4E4E", "#8E8E00", "#FB6501", "#6699CC", "#6FB802")
 FIRST_LINE_COLOR = "#000000"
 MARKER_ORDER = ("square", "circle", "triangle_up", "triangle_down", "diamond")
+MARKER_FILLS = ("filled", "hollow")
+FILL_PATTERNS = ("solid", "diag_right", "diag_left", "cross", "horiz", "vert", "dots")
 DASHES = ("solid", "dash", "dot", "dashdot", "dashdotdot", "shortdash", "shortdot", "shortdashdot")
 KINDS = ("line", "scatter", "line+symbol", "column", "bar", "area")
 KIND_LABELS = {"line": "Line", "scatter": "Scatter", "line+symbol": "Line + Symbol",
@@ -84,6 +86,7 @@ def effective(settings):
     layers = settings.get("layers")
     eff["layer"] = dict(layers[0]) if isinstance(layers, list) and layers and isinstance(layers[0], dict) else {}
     eff["series"] = [s for s in settings.get("series", []) if isinstance(s, dict)]
+    eff["all_series"] = copy.deepcopy(settings["all_series"]) if isinstance(settings.get("all_series"), dict) else {}
     eff["annotations"] = [a for a in settings.get("annotations", []) if isinstance(a, dict) and a.get("type") in ANNOTATION_TYPES]
     return eff
 
@@ -99,20 +102,38 @@ def axis_option(layer, axis, key, default=_MISSING):
     return AXIS_DEFAULTS.get(key)
 
 
-def series_style(series, index, kind=None):
-    """The full style of one series: automatic values for what the series does not set."""
-    kind = canon_kind(series.get("kind") if kind is None else kind)
+def series_style(series, index, kind=None, all_series=None):
+    """The full style of one series: per-series overrides, then all_series defaults, then automatic values."""
+    base_kind = all_series.get("kind") if isinstance(all_series, dict) else None
+    kind = canon_kind((series.get("kind") or base_kind) if kind is None else kind)
+    base_st = all_series.get("style") if isinstance(all_series, dict) and isinstance(all_series.get("style"), dict) else {}
     st = series.get("style") if isinstance(series.get("style"), dict) else {}
+
+    def pick(key, fallback):
+        if key in st and st[key] not in (None, ""):
+            return st[key]
+        if key in base_st and base_st[key] not in (None, ""):
+            return base_st[key]
+        return fallback
+
     auto = FIRST_LINE_COLOR if index == 0 and kind == "line" else PALETTE[index % len(PALETTE)]
-    color = st.get("color") or auto
+    color = pick("color", auto)
+    marker_fill = pick("marker_fill", "filled")
+    if marker_fill not in MARKER_FILLS:
+        marker_fill = "filled"
+    fill_pattern = pick("fill_pattern", "solid")
+    if fill_pattern not in FILL_PATTERNS:
+        fill_pattern = "solid"
     out = {
         "color": color,
-        "linewidth": st.get("linewidth") or 0.5,
-        "dash": st.get("dash") or "solid",
-        "marker": st.get("marker") or MARKER_ORDER[index % len(MARKER_ORDER)],
-        "markersize": st.get("markersize") or 9.0,
-        "marker_color": st.get("marker_color") or color,
-        "opacity": st.get("opacity", 0.4 if kind == "area" else 1.0),
+        "linewidth": pick("linewidth", 0.5),
+        "dash": pick("dash", "solid"),
+        "marker": pick("marker", MARKER_ORDER[index % len(MARKER_ORDER)]),
+        "markersize": pick("markersize", 9.0),
+        "marker_color": pick("marker_color", color),
+        "marker_fill": marker_fill,
+        "opacity": pick("opacity", 0.4 if kind == "area" else 1.0),
+        "fill_pattern": fill_pattern,
     }
     return out
 

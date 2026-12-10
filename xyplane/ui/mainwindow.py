@@ -1919,8 +1919,22 @@ class MainWindow(QMainWindow):
             "Delete — Delete selected Project tree items",
         )
 
+    def _build_about_dialog(self):
+        box = QMessageBox(self)
+        box.setWindowTitle(f"About {theme.APP_NAME}")
+        box.setText(about_text())
+        box.setStandardButtons(QMessageBox.Ok)
+        logo_path = theme.ROOT / "branding" / "png" / "light" / "xyplane-icon-light-128x128.png"
+        if logo_path.is_file():
+            pixmap = QPixmap(str(logo_path))
+            if not pixmap.isNull():
+                box.setIconPixmap(
+                    pixmap.scaled(96, 96, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                )
+        return box
+
     def _show_about(self):
-        QMessageBox.about(self, f"About {theme.APP_NAME}", about_text())
+        self._build_about_dialog().exec()
 
     def _build_menus(self):
         row = QWidget()

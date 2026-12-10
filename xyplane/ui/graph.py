@@ -616,9 +616,11 @@ class GraphEditor(QWidget):
         out += [(st.AXIS_LABELS[a], ("axis", a)) for a in st.AXES]
         out.append(("Legend", ("legend",)))
         scene = self.scene
-        for i, s in enumerate(self.graph.settings.get("series", [])):
-            if int(s.get("layer", 0) or 0) != 0:
-                continue
+        layer0 = [(i, s) for i, s in enumerate(self.graph.settings.get("series", []))
+                  if int(s.get("layer", 0) or 0) == 0]
+        if len(layer0) >= 2:
+            out.append(("All series", ("all_series",)))
+        for i, s in layer0:
             ss = scene.series_by_index(i)
             name = s.get("name") or (ss.name if ss else s.get("y", ""))
             out.append((f"Series {i + 1}: {name}", ("series", i)))

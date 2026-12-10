@@ -7,8 +7,8 @@ editor.project and the signals selection_changed and changed."""
 
 import copy
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt
-from PySide6.QtGui import QColor, QIcon, QPixmap
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QFormLayout, QFrame, QGridLayout, QHBoxLayout,
     QLabel, QLayout, QLineEdit, QMenu, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
@@ -25,6 +25,16 @@ DASH_LABELS = {"solid": "Solid", "dash": "Dash", "dot": "Dot", "dashdot": "Dash-
                "shortdash": "Short dash", "shortdot": "Short dot", "shortdashdot": "Short dash-dot"}
 MARKER_LABELS = {"square": "Square", "circle": "Circle", "triangle_up": "Up triangle", "triangle_down": "Down triangle",
                  "diamond": "Diamond", "plus": "Plus", "cross": "Cross", "star": "Star", "hexagon": "Hexagon"}
+MARKER_FILL_LABELS = {"filled": "Filled", "hollow": "Hollow"}
+FILL_PATTERN_LABELS = {
+    "solid": "Solid",
+    "diag_right": "Diagonal /",
+    "diag_left": "Diagonal \\",
+    "cross": "Crosshatch",
+    "horiz": "Horizontal",
+    "vert": "Vertical",
+    "dots": "Dots",
+}
 PLACE_LABELS = {"inside_top_left": "Inside top left", "inside_top_right": "Inside top right",
                 "inside_bottom_right": "Inside bottom right", "outside_left": "Outside left",
                 "outside_right": "Outside right"}
@@ -197,6 +207,78 @@ class ColorButton(QToolButton):
         chosen = QColorDialog.getColor(QColor(self._color), self, "Color")
         if chosen.isValid():
             self._pick(chosen.name().upper())
+
+
+class _FrameMinimap(QWidget):
+    """Interactive page minimap showing the plot frame and allowing drag-repositioning in mm."""
+
+    def __init__(self, editor, parent=None):
+        super().__init__(parent)
+        self.editor = editor
+        self._drag = None
+        self.setFixedHeight(110)
+        self.setCursor(Qt.OpenHandCursor)
+        self.setAccessibleName("Frame minimap")
+
+    def _geom(self):
+        s = self.editor.graph.settings
+        d_pg, d_fr = st.DEFAULTS["page"], st.DEFAULTS["frame"]
+        pw = float(st.get_path(s, ("page", "width_mm"), d_pg["width_mm"]))
+        ph = float(st.get_path(s, ("page", "height_mm"), d_pg["height_mm"]))
+        fl = float(st.get_path(s, ("frame", "left_mm"), d_fr["left_mm"]))
+        ft = float(st.get_path(s, ("frame", "top_mm"), d_fr["top_mm"]))
+        fw = float(st.get_path(s, ("frame", "width_mm"), d_fr["width_mm"]))
+        fh = float(st.get_path(s, ("frame", "height_mm"), d_fr["height_mm"]))
+        pad = 8.0
+        avail_w = max(10.0, self.width() - 2 * pad)
+        avail_h = max(10.0, self.height() - 2 * pad)
+        scale = min(avail_w / max(pw, 1.0), avail_h / max(ph, 1.0))
+        ox = (self.width() - pw * scale) / 2.0
+        oy = (self.height() - ph * scale) / 2.0
+        page_rect = QRectF(ox, oy, pw * scale, ph * scale)
+        frame_rect = QRectF(ox + fl * scale, oy + ft * scale, fw * scale, fh * scale)
+        return pw, ph, fl, ft, fw, fh, scale, page_rect, frame_rect
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        _, _, _, _, _, _, _, page_rect, frame_rect = self._geom()
+        p.fillRect(self.rect(), QColor(theme.PANEL))
+        p.setPen(QPen(QColor(theme.LINE2), 1.0))
+        p.setBrush(QColor("#FFFFFF"))
+        p.drawRect(page_rect)
+        p.setClipRect(page_rect)
+        p.setPen(QPen(QColor(theme.ACCENT), 1.5))
+        p.setBrush(QColor(theme.ACCENT_BG))
+        p.drawRect(frame_rect)
+        p.end()
+
+    def mousePressEvent(self, event):
+        if event.button() != Qt.LeftButton:
+            return
+        _, _, fl, ft, _, _, _, _, frame_rect = self._geom()
+        if frame_rect.contains(event.position()):
+            self._drag = (event.position(), fl, ft)
+            self.setCursor(Qt.ClosedHandCursor)
+
+    def mouseMoveEvent(self, event):
+        if self._drag is None:
+            return
+        start_pos, fl0, ft0 = self._drag
+        pw, ph, _, _, fw, fh, scale, _, _ = self._geom()
+        delta = event.position() - start_pos
+        new_l = round(min(max(0.0, fl0 + delta.x() / scale), max(0.0, pw - fw)), 2)
+        new_t = round(min(max(0.0, ft0 + delta.y() / scale), max(0.0, ph - fh)), 2)
+
+        def fn(settings):
+            st.set_path(settings, ("frame", "left_mm"), new_l)
+            st.set_path(settings, ("frame", "top_mm"), new_t)
+
+        self.editor.edit("Move frame", fn, key=("move", "frame"))
+
+    def mouseReleaseEvent(self, _event):
+        self._drag = None
+        self.setCursor(Qt.OpenHandCursor)
 
 
 class _Section(QWidget):
@@ -424,7 +506,9 @@ class PropertiesPanel(QWidget):
         t = self.editor.target
         kind = None
         if t[0] == "series":
-            kind = st.canon_kind(self.editor.graph.settings["series"][t[1]].get("kind"))
+            ser = self.editor.graph.settings["series"][t[1]]
+            all_s = self.editor.graph.settings.get("all_series") or {}
+            kind = st.canon_kind(ser.get("kind") or all_s.get("kind"))
         return (t, kind)
 
     def _rebuild(self, key):
@@ -498,6 +582,13 @@ class PropertiesPanel(QWidget):
             return out
         if k == "legend":
             return [("Legend", self._legend), ("Items", self._legend_items)]
+        if k == "all_series":
+            return [
+                ("Plot type", self._all_series_type),
+                ("Line", self._all_series_line),
+                ("Symbol", self._all_series_symbol),
+                ("Fill", self._all_series_fill),
+            ]
         if k == "series":
             i = target[1]
             out = [("Plot type", lambda s: self._series_type(s, i)), ("Data", lambda s: self._series_data(s, i))]
@@ -655,6 +746,9 @@ class PropertiesPanel(QWidget):
 
     def _position(self, s):
         d = st.DEFAULTS["frame"]
+        minimap = _FrameMinimap(self.editor)
+        s.form.addRow(minimap)
+        s.loaders.append(minimap.update)
         for label, key in (("Left", "left_mm"), ("Top", "top_mm"), ("Width", "width_mm"), ("Height", "height_mm")):
             self._num(s, label, ("frame", key), d[key], 1 if key.startswith(("w", "h")) else -500, 2000, 1, 2, " mm")
 
@@ -993,7 +1087,7 @@ class PropertiesPanel(QWidget):
 
     def _series_style_default(self, i, key):
         s = self.editor.graph.settings["series"][i]
-        return st.series_style(s, i)[key]
+        return st.series_style(s, i, all_series=self.editor.graph.settings.get("all_series"))[key]
 
     def _style_num(self, s, label, i, key, lo, hi, step, dec, suffix=""):
         path = self._series_path(i, "style", key)
@@ -1003,6 +1097,72 @@ class PropertiesPanel(QWidget):
     def _style_color(self, s, label, i, key):
         path = self._series_path(i, "style", key)
         s.color(label, lambda: self._get(path, self._series_style_default(i, key)), self._put(path, f"Change {label.lower()}"))
+
+    def _all_series_type(self, s):
+        ed = self.editor
+        kind_cmb = QComboBox()
+        kind_cmb.setAccessibleName("All series plot type")
+        for key, label in st.KIND_LABELS.items():
+            kind_cmb.addItem(label, key)
+
+        def load_kind():
+            all_s = ed.graph.settings.get("all_series") or {}
+            series = ed.graph.settings.get("series") or []
+            cur = all_s.get("kind") or (series[0].get("kind") if series else "line+symbol")
+            cur = st.canon_kind(cur)
+            kind_cmb.blockSignals(True)
+            pos = kind_cmb.findData(cur)
+            if pos >= 0:
+                kind_cmb.setCurrentIndex(pos)
+            kind_cmb.blockSignals(False)
+
+        def set_all_kind():
+            chosen = kind_cmb.currentData()
+
+            def fn(settings):
+                st.set_path(settings, ("all_series", "kind"), chosen)
+                for ser in settings.get("series", []):
+                    if isinstance(ser, dict):
+                        ser["kind"] = chosen
+
+            ed.edit("Change all series plot type", fn)
+
+        kind_cmb.currentIndexChanged.connect(lambda _: set_all_kind())
+        s._add("Type", kind_cmb, load_kind)
+
+        def reset_overrides():
+            def fn(settings):
+                for ser in settings.get("series", []):
+                    if isinstance(ser, dict):
+                        ser.pop("style", None)
+
+            ed.edit("Reset series style overrides", fn)
+
+        s.button("Reset series overrides", reset_overrides)
+
+    def _all_series_line(self, s):
+        self._clr(s, "Color", ("all_series", "style", "color"), st.PALETTE[0], "Change all series color")
+        self._num(s, "Width", ("all_series", "style", "linewidth"), 0.5, 0.05, 20, 0.25, 2, " pt",
+                  "Change all series line width")
+        self._cmb(s, "Style", list(DASH_LABELS.items()), ("all_series", "style", "dash"), "solid",
+                  "Change all series line style")
+
+    def _all_series_symbol(self, s):
+        self._cmb(s, "Shape", list(MARKER_LABELS.items()), ("all_series", "style", "marker"),
+                  st.MARKER_ORDER[0], "Change all series symbol")
+        self._num(s, "Size", ("all_series", "style", "markersize"), 9.0, 1, 60, 1, 1, " pt",
+                  "Change all series symbol size")
+        self._clr(s, "Color", ("all_series", "style", "marker_color"), st.PALETTE[0],
+                  "Change all series symbol color")
+        self._cmb(s, "Fill", list(MARKER_FILL_LABELS.items()), ("all_series", "style", "marker_fill"),
+                  "filled", "Change all series symbol fill")
+
+    def _all_series_fill(self, s):
+        self._clr(s, "Color", ("all_series", "style", "color"), st.PALETTE[0], "Change all series fill color")
+        self._num(s, "Opacity", ("all_series", "style", "opacity"), 1.0, 0, 1, 0.1, 2, "",
+                  "Change all series opacity")
+        self._cmb(s, "Pattern", list(FILL_PATTERN_LABELS.items()), ("all_series", "style", "fill_pattern"),
+                  "solid", "Change all series fill pattern")
 
     def _series_type(self, s, i):
         host = QWidget()
@@ -1175,10 +1335,18 @@ class PropertiesPanel(QWidget):
                 self._put(path, "Change symbol"))
         self._style_num(s, "Size", i, "markersize", 1, 60, 1, 1, " pt")
         self._style_color(s, "Color", i, "marker_color")
+        fill_path = self._series_path(i, "style", "marker_fill")
+        s.combo("Fill", list(MARKER_FILL_LABELS.items()),
+                lambda: self._get(fill_path, self._series_style_default(i, "marker_fill")),
+                self._put(fill_path, "Change symbol fill"))
 
     def _series_fill(self, s, i):
         self._style_color(s, "Color", i, "color")
         self._style_num(s, "Opacity", i, "opacity", 0, 1, 0.1, 2)
+        pat_path = self._series_path(i, "style", "fill_pattern")
+        s.combo("Pattern", list(FILL_PATTERN_LABELS.items()),
+                lambda: self._get(pat_path, self._series_style_default(i, "fill_pattern")),
+                self._put(pat_path, "Change fill pattern"))
 
     def _series_border(self, s, i):
         self._style_num(s, "Border width", i, "linewidth", 0, 10, 0.25, 2, " pt")

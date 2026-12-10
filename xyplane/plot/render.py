@@ -7,7 +7,9 @@ from functools import lru_cache
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPainterPathStroker, QPen, QPolygonF, QTransform
+from PySide6.QtGui import (
+    QBrush, QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPainterPathStroker, QPen, QPolygonF, QTransform,
+)
 
 from xyplane.plot import scale as sc
 from xyplane.calc.reliability import prob_transform
@@ -252,12 +254,27 @@ class Scene:
         return out
 
 
+_BRUSH_PATTERNS = {
+    "solid": Qt.SolidPattern,
+    "diag_right": Qt.BDiagPattern,
+    "diag_left": Qt.FDiagPattern,
+    "cross": Qt.DiagCrossPattern,
+    "horiz": Qt.HorPattern,
+    "vert": Qt.VerPattern,
+    "dots": Qt.Dense4Pattern,
+}
+
+
 def _qcolor(color, alpha=1.0):
     c = QColor(color)
     if not c.isValid():
         c = QColor("#000000")
     c.setAlphaF(alpha)
     return c
+
+
+def _fill_brush(color, alpha=1.0, pattern="solid"):
+    return QBrush(_qcolor(color, alpha), _BRUSH_PATTERNS.get(pattern, Qt.SolidPattern))
 
 
 def _pen(color, width, dash="solid", alpha=1.0, cap=Qt.FlatCap):
@@ -299,13 +316,14 @@ def build_scene(graph, project):
                 # A project can outlive the selection or valid data that produced the graph.
                 pass
 
+    all_s = eff["all_series"]
     items = []
     for i, s in enumerate(eff["series"]):
         if int(s.get("layer", 0) or 0) != 0:
             continue
         d = resolve_series(index, s)
         if d is not None:
-            items.append((i, s, canon_kind(s.get("kind")), d))
+            items.append((i, s, canon_kind(s.get("kind") or all_s.get("kind")), d))
 
     xscale, yscale = sc.canon_scale(layer.get("x_scale")), sc.canon_scale(layer.get("y_scale"))
     xs, ys = [], []
@@ -369,7 +387,7 @@ def build_scene(graph, project):
 
     series = []
     for j, (i, s, kind, d) in enumerate(items):
-        series.append(_series_scene(i, s, kind, series_style(s, i if i is not None else j, kind),
+        series.append(_series_scene(i, s, kind, series_style(s, i if i is not None else j, kind, all_series=all_s),
                                     d, axes, frame, yscale, xscale))
     legend = _make_legend(eff, series, items, frame) if eff["legend"]["show"] else None
     scene = Scene(pw, ph, eff, frame, axes, series, legend, [], statistical)
@@ -683,10 +701,14 @@ def marker_path(name, size):
     return path, filled
 
 
-def _draw_markers(p, px, py, marker, size, color):
+def _draw_markers(p, px, py, marker, size, color, marker_fill="filled"):
     path, filled = marker_path(marker, size)
-    p.setBrush(_qcolor(color) if filled else Qt.NoBrush)
-    p.setPen(_pen(color, 0.5 if filled else 1.0, cap=Qt.RoundCap))
+    if filled and marker_fill == "hollow":
+        p.setBrush(QColor("#FFFFFF"))
+        p.setPen(_pen(color, 1.2, cap=Qt.RoundCap))
+    else:
+        p.setBrush(_qcolor(color) if filled else Qt.NoBrush)
+        p.setPen(_pen(color, 0.5 if filled else 1.0, cap=Qt.RoundCap))
     for x, y in zip(px, py):
         if math.isfinite(x) and math.isfinite(y):
             p.save()
@@ -706,7 +728,7 @@ def _draw_series(p, ss):
     runs = _runs(px, py)
     if kind == "area":
         p.setPen(Qt.NoPen)
-        p.setBrush(_qcolor(color, st["opacity"]))
+        p.setBrush(_fill_brush(color, st["opacity"], st["fill_pattern"]))
         for run in runs:
             poly = _polyline(px, py, run)
             poly.append(QPointF(px[run[-1]], ss.base))
@@ -714,12 +736,12 @@ def _draw_series(p, ss):
             p.drawPolygon(poly)
     if kind in ("column", "bar"):
         p.setPen(_pen("#000000", lw, "solid"))
-        default_brush = _qcolor(color, st["opacity"])
+        default_brush = _fill_brush(color, st["opacity"], st["fill_pattern"])
         for run in runs:
             for j in run:
                 override = ss.point_styles.get(int(j))
                 pt_color = override.get("color") if override else None
-                p.setBrush(_qcolor(pt_color, st["opacity"]) if pt_color else default_brush)
+                p.setBrush(_fill_brush(pt_color, st["opacity"], st["fill_pattern"]) if pt_color else default_brush)
                 if ss.swapped:
                     p.drawRect(QRectF(min(px[j], ss.base), py[j] - ss.half, abs(px[j] - ss.base), 2 * ss.half))
                 else:
@@ -734,12 +756,13 @@ def _draw_series(p, ss):
         _draw_error_bars(p, ss)
     if kind in ("scatter", "line+symbol"):
         idx = np.concatenate(runs) if runs else np.empty(0, dtype=int)
+        m_fill = st.get("marker_fill", "filled")
         if not ss.point_styles:
-            _draw_markers(p, px[idx], py[idx], st["marker"], st["markersize"], st["marker_color"])
+            _draw_markers(p, px[idx], py[idx], st["marker"], st["markersize"], st["marker_color"], m_fill)
         else:
             normal = [int(j) for j in idx if int(j) not in ss.point_styles]
             if normal:
-                _draw_markers(p, px[normal], py[normal], st["marker"], st["markersize"], st["marker_color"])
+                _draw_markers(p, px[normal], py[normal], st["marker"], st["markersize"], st["marker_color"], m_fill)
             for j in idx:
                 override = ss.point_styles.get(int(j))
                 if override:
@@ -750,6 +773,7 @@ def _draw_series(p, ss):
                         override.get("marker", st["marker"]),
                         float(override.get("size", st["markersize"])),
                         override.get("color", st["marker_color"]),
+                        override.get("marker_fill", m_fill),
                     )
 
 
@@ -878,14 +902,15 @@ def _draw_legend(p, lg):
         x0, cy = row.left(), row.center().y()
         if ss.kind in ("column", "bar", "area"):
             p.setPen(_pen("#000000", 0.5))
-            p.setBrush(_qcolor(st["color"], st["opacity"]))
+            p.setBrush(_fill_brush(st["color"], st["opacity"], st.get("fill_pattern", "solid")))
             p.drawRect(QRectF(x0, cy - row.height() * 0.3, LEGEND_SAMPLE, row.height() * 0.6))
         else:
             if ss.kind in ("line", "line+symbol"):
                 p.setPen(_pen(st["color"], st["linewidth"], st["dash"]))
                 p.drawLine(QPointF(x0, cy), QPointF(x0 + LEGEND_SAMPLE, cy))
             if ss.kind in ("scatter", "line+symbol"):
-                _draw_markers(p, [x0 + LEGEND_SAMPLE / 2], [cy], st["marker"], st["markersize"], st["marker_color"])
+                _draw_markers(p, [x0 + LEGEND_SAMPLE / 2], [cy], st["marker"], st["markersize"],
+                              st["marker_color"], st.get("marker_fill", "filled"))
         TextItem(ss.name, x0 + LEGEND_SAMPLE + 8, cy, lg.pt, "ml", family=lg.family).draw(p)
 
 

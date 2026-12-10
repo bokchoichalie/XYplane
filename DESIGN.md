@@ -8,7 +8,9 @@
 - 이름: XYplane. 부제: Scientific graphing & analysis.
 - 플랫폼: Windows 데스크톱, Python + PySide6(Qt).
 - UI 언어: 영어.
-- 테마: light 하나. 앱 아이콘은 `branding/windows/xyplane-light.ico`.
+- 테마: light 하나. 브랜드 자산은 용도에 따라 두 벌로 나눈다.
+  - OS·창·파비콘 아이콘(작업표시줄·시작메뉴·바탕화면·창·웹 탭): `branding/windows/xyplane-light.ico`(`16`–`256px` 7프레임), `branding/svg/xyplane-app-icon-light.svg`, `branding/png/app/`, `branding/web/`, `docs/favicon.svg`. `tools/app_icon.py`로 생성하며, 원본 4분할 종이비행기(`3.60x`) 앞쪽 좌하단에 배경색 윤곽선으로 분리한 각진 `XY`(`16`–`32px`·`docs/favicon.svg`는 바깥쪽 `24px`/`stroke-width="48"`, `48px` 이상·`xyplane-app-icon-light.svg`는 바깥쪽 `16px`/`stroke-width="32"`)를 배치한다.
+  - 큰 브랜드 심볼·배너(96px 이상, `About XYplane` 창·`README.md`·문서·인스톨러): `branding/svg/xyplane-icon-light.svg`, `branding/svg/xyplane-logo-light.svg`, `branding/png/light/`. 좌표평면·곡선·종이비행기 전체 로고를 쓴다.
 - 프로젝트 파일 확장자: `.xyp`.
 - 가져오기: CSV, Excel, `.opju` 파일.
 - 도구 막대·메뉴·트리 아이콘: `icons/ui24/`의 SVG 95개. 목록은 `icons/ui24/index.csv`(분류, id, 한국어 이름, 파일)에 있다. 모두 직접 그렸다.

@@ -1,5 +1,7 @@
 # XYplane
 
+![XYplane](branding/svg/xyplane-logo-light.svg)
+
 XYplane is a Windows desktop program for scientific graphs and data analysis, built with Qt (PySide6).
 
 ## Run from source
