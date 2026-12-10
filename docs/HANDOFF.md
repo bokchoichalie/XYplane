@@ -36,7 +36,7 @@
 - 그래프 분석에서 새 결과 시트를 만들면 원본 그래프 바로 오른쪽에 Book 탭을 열어 결과를 표시한다. 기존 Book 탭은 재사용하며 결과 시트 이름과 분석 이름을 탭 제목과 도움말에 표시한다. 원본이나 Book이 독립 창에 있으면 기존 창 배치를 사용한다.
 - 분석이 처음 만든 결과 그래프는 프로젝트 트리에 추가한 뒤 새 탭으로 연다. 같은 분석을 다시 Apply하면 기존 결과 그래프를 갱신하며 현재 탭을 유지한다.
 - Properties의 Plot type에서 통계 그래프를 고르면 원본 시트의 열로 현재 탭을 변환한다. 여러 계열과 축 설정을 Undo 한 번으로 되돌릴 수 있다.
-- 끝난 웨이브: 1, 1b, 2, 3, 4, 5. 최종 offscreen 전체 테스트 720개 통과(트리 컨텍스트 메뉴·이름 바꾸기·복제·관계 강조·Help 메뉴·출처 링크 테스트 5개 추가).
+- 끝난 웨이브: 1, 1b, 2, 3, 4, 5. 최종 offscreen 전체 테스트 728개 통과(목업 2묶음 렌더러·Properties 테스트 4개 추가).
 - 안티그래비티 인수 후 `7d3f253`에서 offscreen 전체 테스트 711개 통과를 다시 확인했다. Store판 Python은 샌드박스 안에서 실행되지 않아 샌드박스 밖에서 돌렸다.
 - 같은 커밋에서 `packaging\build.ps1 -Clean`으로 exe와 zip(약 100 MB)을 만들었다. exe는 10초 뒤에도 살아 있었다. 에이전트 환경에서는 창 제목을 읽지 못해 "Untitled - XYplane" 확인은 사용자 화면에서 한다.
 - 라이선스는 GPL-3.0-or-later, 저작권자는 `bokchoichalie`다. 루트에 `LICENSE`(gnu.org 원문), `THIRD_PARTY_NOTICES.txt`, `README.md`를 둔다. 고지 파일은 `tools\third_party_notices.py`가 `requirements.txt`의 실행 의존성에서 만든다. 의존성을 바꾸면 다시 실행한다. `build.ps1`도 빌드 때마다 다시 만들고 `LICENSE.txt`와 함께 exe 옆에 복사한다. About 창에 저작권, GPL 고지, 무보증 문구를 둔다.
@@ -44,6 +44,8 @@
 - GitHub Pages용 소개 웹페이지를 `docs/index.html`, `docs/favicon.svg`, `docs/img/workspace.png`, `docs/img/overview.png`로 만들고 공개 저장소의 `/docs`로 게시했다(`https://bokchoichalie.github.io/XYplane/`). `v0.1.0` Release를 생성해 `XYplane-0.1.0-win64.zip`을 올렸고 `docs/index.html`의 `DOWNLOAD_URL`을 직접 다운로드 주소에 연결했다.
 - 앱 시작 시 `xyplane/app.py`의 `starter_project()`·`build_window()`가 프로젝트 트리에 `Project1` ▸ `Folder 1` ▸ `Book 1`을 만들고 `Book 1` 탭을 연 상태로 띄운다. 새 시트와 빈 시트는 `xyplane/ui/sheet.py`의 `MIN_DATA_ROWS = 32`에 맞춰 4개 머리 행 아래에 최소 32개 빈 데이터 행(또는 실제 행 수 + 1)을 표시하며, 빈 셀에 빈 값을 확정해도 실제 데이터 행은 늘리지 않는다.
 - `WIKI.md`·`DESIGN.md` 미반영 항목을 정리했다: 프로젝트 트리 오른쪽 클릭 메뉴(`Open` 또는 `New ▸`, `Rename`/`F2`, `Duplicate`, `Delete`)와 Undo/Redo, Book ↔ Graph 선택 시 트리 배경 강조, 그래프 Properties `Book` 출처 클릭 시 원본 Book/시트 열기, `Help` 메뉴(`Documentation`, `Keyboard Shortcuts`, `Check for Updates`, `Report a Problem`, `Search commands`, `About XYplane`)를 구현했다.
+- 그래프 계열 선택 시 작은 창이 여러 개 깜빡이며 버벅이던 문제(`xyplane/ui/picker.py` `PlotTile.note`를 부모 없이 `setVisible(True)` 호출하던 버그와 SVG 아이콘 매번 재파싱)를 수정하고, 목업 1묶음을 반영했다: 시트 Properties(`Formula`, `Role` 5버튼 바, `STATISTICS` 요약), 보드 `Copy` 버튼(`xyplane/ui/board.py`·`figure.py`), Overview 트리 선택 동기화, 상태줄 프로젝트 파일명 표시, 상단 바 아이콘·간격·색을 맞췄다.
+- 목업 2묶음을 반영했다(`xyplane/plot/settings.py`, `scale.py`, `render.py`, `xyplane/ui/properties.py`): Plot frame 비율 `W:H`·±2 mm 크기 조절·1 mm 이동·정렬·여백 편집/초기화, 축 `Reverse`·눈금 방향(`In`/`Out`/`Both`)·눈금 색·라벨 형식(`Decimal`/`Scientific`/`Engineering`/`Thousands`·소수 자리·회전·색·굵게/기울임)·주/보조 격자선(`Grid` 섹션), 범례 `Items` 표시/숨김·순서 이동·초기화를 구현했다.
 
 ### 이어서 할 일
 
@@ -151,6 +153,7 @@
 
 ## 8. 알려진 작은 문제
 
+- 작업표시줄에서 앱 아이콘의 그림이 작아 보인다는 사용자 관찰이 있다. `branding/windows/xyplane-light.ico`에는 16·24·32px 프레임이 이미 있다. 작은 프레임에 곡선과 종이비행기를 굵게 남기는 단순화안을 검토하고 실제 Windows 작업표시줄에서 확인한다.
 - L16 9–15인자 등의 Taguchi 기본 배치는 기존 순서를 사용한다. 이번 기준표 반영 범위는 L16 6–8인자다.
 - Overview에서 여러 그래프를 고르면 마지막으로 고른 그래프가 Properties 대상이다.
 - 떨어진 창에는 ANALYSIS 패널과 상태 줄이 없다. 메인 창의 것을 쓴다.
