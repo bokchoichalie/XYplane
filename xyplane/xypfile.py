@@ -76,8 +76,11 @@ def _node_to_dict(node, arrays):
 
 
 def _sheet_to_dict(sheet, arrays):
-    return {"id": sheet.id, "name": sheet.name,
-            "columns": [_column_to_dict(c, arrays) for c in sheet.columns]}
+    d = {"id": sheet.id, "name": sheet.name,
+         "columns": [_column_to_dict(c, arrays) for c in sheet.columns]}
+    if sheet.origin:
+        d["origin"] = sheet.origin
+    return d
 
 
 def _column_to_dict(col, arrays):
@@ -111,7 +114,9 @@ def _node_from_dict(d, zf):
 
 
 def _sheet_from_dict(d, zf):
-    return Sheet(d["name"], [_column_from_dict(c, zf) for c in d["columns"]], id=d["id"])
+    origin = d.get("origin")
+    return Sheet(d["name"], [_column_from_dict(c, zf) for c in d["columns"]], id=d["id"],
+                 origin=origin if isinstance(origin, dict) else None)
 
 
 def _column_from_dict(d, zf):

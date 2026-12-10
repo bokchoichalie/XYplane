@@ -728,3 +728,358 @@ def test_number_square_moves_right_when_panel_letters_are_on(window):
     editor.set_export(panel_letters=True)
     square = canvas.number_rect(pl)
     assert square.right() == area.right() and square.left() > area.left() + 16
+
+
+# Overview, Save as board, tree numbers, card resize
+
+def tree_icon_width(window, node):
+    return window._tree_items[node.id].icon(0).actualSize(window._tree.iconSize()).width()
+
+
+def test_overview_toggle_lists_all_graphs_and_returns_to_the_tab(window):
+    tab = window.open_item(window.board)
+    assert window.current_editor() is tab and window._center.currentWidget() is window._tab_split
+    action = window.commands.action("view.overview")
+    assert action.isEnabled() and action.isCheckable() and not action.isChecked()
+    action.trigger()
+    assert window.overview_active and action.isChecked()
+    overview = window.current_editor()
+    assert isinstance(overview, board_mod.OverviewEditor) and overview.editor_kind == "board"
+    assert window._center.currentWidget() is overview and not window._tab_split.isVisible()
+    assert [g.name for g in overview.graphs()] == ["G1", "G2", "G3", "G4"]
+    assert overview.layout_settings()["mode"] == "fit"
+    action.trigger()
+    assert not window.overview_active and not action.isChecked()
+    assert window.current_editor() is tab and window._center.currentWidget() is window._tab_split
+
+
+def test_overview_works_without_open_tabs_and_open_item_leaves_it(window):
+    window.set_overview(True)
+    assert window._center.currentWidget() is window.current_editor()
+    window.set_overview(False)
+    assert window._center.currentIndex() == 0
+    window.set_overview(True)
+    window.open_item(window.graphs[0])
+    assert not window.overview_active and isinstance(window.current_editor(), GraphEditor)
+
+
+def test_overview_trash_keeps_graph_in_project_and_new_graphs_join(window):
+    window.set_overview(True)
+    overview = window.current_editor()
+    overview.canvas.resize(900, 600)
+    assert overview.remove_graph(window.graphs[0])
+    assert [g.name for g in overview.graphs()] == ["G2", "G3", "G4"]
+    assert window.graphs[0] in window.project.root.children
+    overview.undo_stack.undo()
+    assert len(overview.graphs()) == 4
+    overview.remove_graph(window.graphs[1])
+    new = window.new_item("graph")
+    assert [g.name for g in overview.graphs()] == ["G1", "G3", "G4", new.name]
+
+
+def test_overview_board_only_commands_and_panel(window):
+    window.set_overview(True)
+    reg = window.commands
+    assert reg.get("board.fit").is_enabled() and reg.get("board.save_as").is_enabled()
+    assert not reg.get("board.add_note").is_enabled() and not reg.get("board.duplicate").is_enabled()
+    panel = window.current_editor().panel
+    assert panel.note_button.isHidden() and panel.duplicate_button.isHidden()
+    assert not panel.save_board_button.isHidden()
+
+
+def test_overview_pastes_graph_format_on_selected_graphs(window):
+    source = window.open_item(window.graphs[0])
+    source.edit("Style", lambda s: s["series"][0].__setitem__("style", {"color": "#123456"}))
+    props_mod.copy_graph_format(source, "style")
+    window.set_overview(True)
+    overview = window.current_editor()
+    overview.select([window.graphs[1].id, window.graphs[2].id])
+    assert overview.can_paste_format()
+    stack = window.undo_stack
+    n = stack.count()
+    assert overview.paste_format() == 2
+    assert stack.count() == n + 1
+    color = lambda g: g.settings["series"][0].get("style", {}).get("color")
+    assert color(window.graphs[1]) == color(window.graphs[2]) == "#123456"
+    assert color(window.graphs[3]) != "#123456"
+    stack.undo()
+    assert color(window.graphs[1]) != "#123456"
+
+
+def test_overview_edits_use_their_own_undo_stack_and_do_not_mark_the_project(window):
+    window.set_overview(True)
+    overview = window.current_editor()
+    overview.canvas.resize(900, 600)
+    project_steps = window.undo_stack.count()
+    assert window.active_undo_stack is overview.undo_stack
+    assert overview.set_layout(mode="grid", cols=3, rows=2) and overview.remove_graph(window.graphs[3])
+    assert overview.undo_stack.count() == 2 and window.undo_stack.count() == project_steps
+    assert not window.isWindowModified() and window.undo_stack.isClean()
+    window.commands.action("edit.undo").trigger()
+    assert [g.name for g in overview.graphs()] == ["G1", "G2", "G3", "G4"]
+    assert window.commands.get("edit.redo").is_enabled()
+    window.commands.action("edit.redo").trigger()
+    assert len(overview.graphs()) == 3
+    # With the Overview off, Undo is the project's: it must not touch the Overview.
+    window.set_overview(False)
+    assert window.active_undo_stack is window.undo_stack and not window.commands.get("edit.undo").is_enabled()
+    window.commands.action("edit.undo").trigger()
+    assert overview.undo_stack.count() == 2 and len(overview.graphs()) == 3
+    assert overview.layout_settings()["mode"] == "grid"
+
+
+def test_overview_paste_format_is_a_project_edit(window):
+    source = window.open_item(window.graphs[0])
+    source.edit("Style", lambda s: s["series"][0].__setitem__("style", {"color": "#123456"}))
+    props_mod.copy_graph_format(source, "style")
+    window.undo_stack.setClean()
+    window.set_overview(True)
+    overview = window.current_editor()
+    overview.select([window.graphs[1].id])
+    assert overview.paste_format() == 1
+    assert window.isWindowModified() and overview.undo_stack.count() == 0
+
+
+def test_overview_graph_buttons_and_properties_follow_the_selected_graph(window):
+    window.set_overview(True)
+    overview = window.current_editor()
+    graph_actions = window._kind_toolbar_actions["graph"]
+    assert all(a.isVisible() for a in graph_actions)
+    reg = window.commands
+    assert overview.graph_target() is None and not reg.get("graph.rescale").is_enabled()
+    assert isinstance(window._properties.widget, board_mod.OverviewPanel)
+    panel = window._properties.widget
+    assert panel.graph_title.isHidden()
+
+    overview.select([window.graphs[1].id])
+    target = overview.graph_target()
+    assert isinstance(target, GraphEditor) and target.graph is window.graphs[1]
+    assert overview.graph_target() is target
+    assert reg.get("graph.rescale").is_enabled()
+    # The tools and Fit page need a graph view, which the Overview does not give.
+    assert not reg.get("graph.pointer").is_enabled() and not reg.get("graph.fit_page").is_enabled()
+    assert panel._stack.currentWidget() is target.properties and not panel.graph_title.isHidden()
+    assert panel.graph_title.text() == "Graph: G2"
+
+    target.set_ranges({"x": (1, 2)})
+    assert window.graphs[1].settings["layers"][0]["x_range"] == [1.0, 2.0]
+    steps = window.undo_stack.count()
+    reg.action("graph.rescale_x").trigger()
+    assert "x_range" not in window.graphs[1].settings["layers"][0]
+    assert window.undo_stack.count() == steps + 1 and window.isWindowModified()
+    # Properties edit the graph itself, on the project stack.
+    assert target.properties.editor is target
+    assert target.set_value(("frame", "width_mm"), 77.0, "Change width")
+    assert window.graphs[1].settings["frame"]["width_mm"] == 77.0 and overview.undo_stack.count() == 0
+
+    overview.select([window.graphs[2].id, window.graphs[0].id])
+    assert overview.graph_target().graph is window.graphs[0]
+    overview.select([])
+    assert overview.graph_target() is None and panel.graph_title.isHidden()
+    assert panel._stack.currentWidget() is panel._hint
+
+
+def test_graph_buttons_are_hidden_on_a_board_tab_and_shown_in_the_overview(window):
+    graph_actions = window._kind_toolbar_actions["graph"]
+    window.open_item(window.board)
+    assert not any(a.isVisible() for a in graph_actions)
+    window.set_overview(True)
+    assert all(a.isVisible() for a in graph_actions)
+    window.set_overview(False)
+    assert not any(a.isVisible() for a in graph_actions)
+
+
+def test_new_project_drops_the_overview_state(window):
+    window.set_overview(True)
+    first = window.current_editor()
+    first.set_layout(mode="grid", cols=3, rows=2)
+    first.select([window.graphs[0].id])
+    window.setWindowModified(False)
+    window.new_project()
+    assert not window.overview_active and window._overview is None
+    assert window.active_undo_stack is window.undo_stack
+    window.set_overview(True)
+    second = window.current_editor()
+    assert second is not first and second.layout_settings()["mode"] == "fit"
+    assert second.selected == [] and second.undo_stack.count() == 0 and second.graphs() == []
+
+
+def test_save_as_board_from_overview_is_one_undo_step(window):
+    window.set_overview(True)
+    overview = window.current_editor()
+    overview.canvas.resize(900, 600)
+    overview.set_layout(mode="grid", cols=3, rows=2)
+    overview.remove_graph(window.graphs[3])
+    stack, root = window.undo_stack, window.project.root
+    n, count = stack.count(), len(root.children)
+    board = overview.save_as_board()
+    assert board is not None and board.name == "Board 2" and stack.count() == n + 1
+    assert board in root.children and len(root.children) == count + 1
+    assert board.settings["graphs"] == [g.id for g in window.graphs[:3]]
+    assert board.settings["layout"]["mode"] == "grid" and board.settings["layout"]["cols"] == 3
+    assert window._tree_items[board.id] is window._tree.currentItem()
+    stack.undo()
+    assert board not in root.children and board.id not in window._tree_items
+    stack.redo()
+    assert board in root.children
+
+
+def test_save_as_board_uses_two_or_more_selected_graphs_and_keeps_free_places(window, tmp_path):
+    editor = open_board(window)
+    fill(editor, window)
+    editor.set_layout(mode="free")
+    editor.move_items([window.graphs[1].id], 40.0, 10.0)
+    editor.resize_card(window.graphs[1].id, 50.0, 40.0)
+    editor.select([window.graphs[1].id])
+    assert len(editor.save_as_board().settings["graphs"]) == 4
+    editor.select([window.graphs[1].id, window.graphs[2].id])
+    shown = {pl.graph_id: pl.card for pl in editor.free_layout_now().placements}
+    board = editor.save_as_board()
+    assert board.settings["graphs"] == [window.graphs[1].id, window.graphs[2].id]
+    assert board.settings["layout"]["mode"] == "free"
+    places = board_mod.free_positions(board.settings)
+    for gid in board.settings["graphs"]:
+        assert places[gid] == pytest.approx((shown[gid].x(), shown[gid].y()), abs=0.01)
+    assert set(board_mod.free_sizes(board.settings)) == {window.graphs[1].id}
+    path = tmp_path / "p.xyp"
+    xypfile.save(window.project, path)
+    saved = {b.id: b for b in xypfile.load(path).root.children if isinstance(b, Board)}
+    assert saved[board.id].settings == board.settings
+    window.undo_stack.undo()
+    assert board not in window.project.root.children
+
+
+def test_save_as_board_without_graphs_does_nothing(window):
+    editor = open_board(window)
+    assert editor.save_as_board() is None
+    assert not window.commands.get("board.save_as").is_enabled()
+
+
+def test_tree_shows_board_numbers_left_of_the_icon(window):
+    g = window.graphs
+    editor = open_board(window)
+    editor.add_graphs([g[2], g[0]])
+    assert window._badges == {g[2].id: (1, False), g[0].id: (2, False)}
+    wide = tree_icon_width(window, g[0])
+    assert wide > 16 and tree_icon_width(window, g[1]) == wide and window._tree.iconSize().width() == wide
+    editor.select([g[0].id])
+    assert window._badges[g[0].id] == (2, True) and window._badges[g[2].id] == (1, False)
+    editor.remove_graph(g[2])
+    assert window._badges == {g[0].id: (1, True)}
+    window.open_item(g[1])
+    assert window._badges is None and window._tree.iconSize().width() == 16
+    window.set_overview(True)
+    assert [window._badges[x.id][0] for x in g] == [1, 2, 3, 4]
+    window.set_overview(False)
+    assert window._badges is None
+
+
+def test_tree_badge_icon_colors(window):
+    from xyplane.ui import mainwindow as mw
+    base = theme.icon("Graph")
+    plain = mw._badge_icon(base, (3, False)).pixmap(36, 16).toImage()
+    chosen = mw._badge_icon(base, (3, True)).pixmap(36, 16).toImage()
+    blank = mw._badge_icon(base, None).pixmap(36, 16).toImage()
+    assert plain.pixelColor(1, 1).name().upper() == theme.ACCENT.upper()
+    assert chosen.pixelColor(1, 1).name().upper() == theme.ORANGE.upper()
+    assert blank.pixelColor(1, 1).alpha() == 0
+
+
+def test_resize_graph_card_keeps_aspect_saves_mm_and_undoes(window, tmp_path):
+    editor = open_board(window)
+    fill(editor, window, 2)
+    g = window.graphs[0]
+    assert not editor.resize_card(g.id, 50, 50)
+    editor.set_layout(mode="free")
+    nw, nh = editor.natural_card_mm(g)
+    stack = window.undo_stack
+    n = stack.count()
+    assert editor.resize_card(g.id, nw / 2, nh * 3)
+    assert stack.count() == n + 1
+    w, h = editor.free_sizes()[g.id]
+    assert (w, h) == pytest.approx((nw / 2, nh / 2), abs=0.01)
+    placements = {p.graph_id: p for p in editor.free_layout_now().placements}
+    assert placements[g.id].card.width() == pytest.approx(w, abs=0.01)
+    assert placements[g.id].scale == pytest.approx(0.5, abs=0.001)
+    assert placements[window.graphs[1].id].scale == 1.0
+    path = tmp_path / "p.xyp"
+    xypfile.save(window.project, path)
+    saved = next(b for b in xypfile.load(path).root.children if isinstance(b, Board))
+    assert board_mod.free_sizes(saved.settings)[g.id] == pytest.approx((w, h))
+    stack.undo()
+    assert "free_size" not in window.board.settings
+    stack.redo()
+    assert g.id in editor.free_sizes()
+    assert editor.resize_card(g.id, nw, nh) and g.id not in editor.free_sizes()
+    assert editor.resize_card(g.id, 0.1, 0.1)
+    assert min(editor.free_sizes()[g.id]) == pytest.approx(figure.MIN_CARD_MM, abs=0.01)
+
+
+def test_resize_note_card_and_bad_size_entries(window):
+    editor = open_board(window)
+    fill(editor, window, 2)
+    note = editor.add_note("x", at=(5, 5))
+    assert editor.resize_card(note, 60.0, 40.0)
+    n = board_mod.notes_of(window.board.settings)[0]
+    assert (n["w"], n["h"]) == (60.0, 40.0)
+    assert editor.resize_card(note, 1.0, 1.0)
+    n = board_mod.notes_of(window.board.settings)[0]
+    assert (n["w"], n["h"]) == (board_mod.NOTE_MIN_MM,) * 2
+    window.undo_stack.undo()
+    # Two quick resizes of one card are one undo step.
+    assert board_mod.notes_of(window.board.settings)[0]["w"] == board_mod.NOTE_SIZE_MM[0]
+    assert board_mod.free_sizes({"graphs": []}) == {}
+    assert board_mod.free_sizes({"free_size": {"a": [10, 0], "b": "x", "c": [20, 30], 4: [1, 1]}}) == {"c": (20.0, 30.0)}
+
+
+def test_drag_the_corner_handle_resizes_a_card_in_one_step(window):
+    editor = open_board(window)
+    fill(editor, window, 2)
+    editor.set_layout(mode="free")
+    canvas = editor.canvas
+    g = window.graphs[0]
+    editor.select([g.id])
+    handles = dict(canvas.resize_handles())
+    assert set(handles) == {g.id}
+    start = handles[g.id].center()
+    assert canvas.hit(start) == ("resize", g.id)
+    nw, _ = editor.natural_card_mm(g)
+    k = editor.free_scale()
+    stack = window.undo_stack
+    n = stack.count()
+    QTest.mousePress(canvas, Qt.LeftButton, Qt.NoModifier, start.toPoint())
+    end = start + QPointF(-nw * k / 2, 0)
+    canvas._move_press(canvas._press, end)
+    canvas._press["active"] = True
+    assert editor.preview_resize is not None and stack.count() == n
+    canvas.mouseReleaseEvent(type("E", (), {"position": lambda self: end})())
+    assert stack.count() == n + 1 and editor.preview_resize is None
+    assert editor.free_sizes()[g.id][0] == pytest.approx(nw / 2, abs=nw * 0.03)
+    assert editor.selected == [g.id]
+
+    note = editor.add_note("m", at=(0, 80))
+    handle = dict(canvas.resize_handles())[note]
+    QTest.mousePress(canvas, Qt.LeftButton, Qt.NoModifier, handle.center().toPoint())
+    end = handle.center() + QPointF(30, 20)
+    canvas._move_press(canvas._press, end)
+    canvas._press["active"] = True
+    canvas.mouseReleaseEvent(type("E", (), {"position": lambda self: end})())
+    grown = board_mod.notes_of(window.board.settings)[0]
+    assert grown["w"] == pytest.approx(board_mod.NOTE_SIZE_MM[0] + 30 / k, abs=0.01)
+    assert grown["h"] == pytest.approx(board_mod.NOTE_SIZE_MM[1] + 20 / k, abs=0.01)
+
+
+def test_resized_cards_do_not_change_the_figure_export(window):
+    editor = open_board(window)
+    fill(editor, window)
+    editor.set_layout(mode="free")
+    before = editor.figure_size()
+    editor.resize_card(window.graphs[0].id, 20.0, 20.0)
+    assert editor.figure_size() == pytest.approx(before)
+
+
+def test_no_resize_handles_outside_free_mode(window):
+    editor = open_board(window)
+    fill(editor, window)
+    editor.select([window.graphs[0].id])
+    assert editor.canvas.resize_handles() == []

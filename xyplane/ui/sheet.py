@@ -12,8 +12,8 @@ import numpy as np
 from PySide6.QtCore import QAbstractTableModel, QItemSelection, QItemSelectionModel, QModelIndex, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QKeySequence, QPainter, QUndoCommand
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu, QSpinBox,
-    QTabBar, QTableView, QToolButton, QVBoxLayout, QWidget,
+    QAbstractItemView, QComboBox, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu, QPushButton,
+    QSpinBox, QTabBar, QTableView, QToolButton, QVBoxLayout, QWidget,
 )
 from shiboken6 import isValid
 
@@ -50,6 +50,13 @@ QTableCornerButton::section {{
     border: 0;
     border-right: 1px solid {theme.LINE};
     border-bottom: 1px solid {theme.LINE};
+}}
+QWidget#SourceBar {{
+    background: {theme.PANEL};
+    border-bottom: 1px solid {theme.LINE};
+}}
+QLabel#SourceText {{
+    color: {theme.TEXT2};
 }}
 QWidget#SheetBar {{
     background: {theme.PANEL};
@@ -147,13 +154,15 @@ def _new_column(sheet, role="Y"):
 
 def snapshot_book(book):
     return [(s, s.name, [(c, c.values.copy(), c.name, c.long_name, c.unit, c.role, c.comments, c.formula,
-                          c.decimals) for c in s.columns]) for s in book.sheets]
+                          c.decimals) for c in s.columns], dict(s.origin) if s.origin else None)
+            for s in book.sheets]
 
 
 def restore_book(book, snap):
-    book.sheets = [s for s, _, _ in snap]
-    for sheet, name, cols in snap:
+    book.sheets = [s for s, *_ in snap]
+    for sheet, name, cols, origin in snap:
         sheet.name = name
+        sheet.origin = dict(origin) if origin else None
         sheet.columns = [c[0] for c in cols]
         for c, values, cname, long_name, unit, role, comments, formula, decimals in cols:
             c.values = values.copy()
@@ -164,7 +173,7 @@ def restore_book(book, snap):
 def _same(a, b):
     if len(a) != len(b):
         return False
-    for (sa, na, ca), (sb, nb, cb) in zip(a, b):
+    for (sa, na, ca, _), (sb, nb, cb, _) in zip(a, b):
         if sa is not sb or na != nb or len(ca) != len(cb):
             return False
         for x, y in zip(ca, cb):
@@ -496,17 +505,39 @@ class SheetEditor(QWidget):
         row.addWidget(add)
         row.addStretch(1)
 
+        # The line above the header rows of a result sheet: where the result came from.
+        self.source_bar = QWidget()
+        self.source_bar.setObjectName("SourceBar")
+        self.source_bar.setAttribute(Qt.WA_StyledBackground, True)
+        self.source_label = QLabel()
+        self.source_label.setObjectName("SourceText")
+        self.source_button = QPushButton("Show graph")
+        self.source_button.clicked.connect(self._show_source)
+        source_row = QHBoxLayout(self.source_bar)
+        source_row.setContentsMargins(8, 3, 8, 3)
+        source_row.setSpacing(8)
+        source_row.addWidget(self.source_label)
+        source_row.addWidget(self.source_button)
+        source_row.addStretch(1)
+        self.source_bar.hide()
+
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
+        layout.addWidget(self.source_bar)
         layout.addWidget(self.view, 1)
         layout.addWidget(bar)
 
         self.panel = ColumnPanel(self)
+        self._origin = None
+        window.project_changed.connect(self._refresh_source)
+        # A Remove, an undo or a rename of the input changes the text without a project_changed.
+        window.undo_stack.indexChanged.connect(self._refresh_source)
         self._sync_tabs()
         self._recalc()
         self.model.refresh()
         self.panel.update_from_editor()
+        self._update_source()
 
     # State
 
@@ -598,6 +629,31 @@ class SheetEditor(QWidget):
 
     def _update_panel(self):
         self.panel.update_from_editor()
+        self._update_source()
+
+    def _update_source(self, *_):
+        # origin_info searches the whole project, so its result is kept until the project or the undo stack changes.
+        if self._origin is None or self._origin[0] is not self.sheet:
+            self._refresh_source()
+            return
+        self._show_origin(self._origin[1])
+
+    def _refresh_source(self, *_):
+        # Imported here because the analysis modules import this module.
+        from xyplane.ui.analysis import origin_info
+        info = origin_info(self.window.project, self.sheet)
+        self._origin = (self.sheet, info)
+        self._show_origin(info)
+
+    def _show_origin(self, info):
+        self.source_bar.setVisible(info is not None)
+        if info is not None:
+            self.source_label.setText(info["text"])
+            self.source_button.setEnabled(info["alive"])
+
+    def _show_source(self):
+        from xyplane.ui.analysis import show_source
+        show_source(self.window, self.sheet)
 
     # Editing
 

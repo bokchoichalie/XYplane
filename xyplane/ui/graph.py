@@ -804,8 +804,18 @@ def open_picker(window):
     return picker
 
 
-def _graph_editor(window):
+def _graph_tab(window):
+    """The graph editor of the current tab, or None."""
     editor = window.current_editor()
+    return editor if isinstance(editor, GraphEditor) else None
+
+
+def _graph_editor(window):
+    """The graph editor that graph commands act on: the current tab, or the Overview's selected graph."""
+    editor = window.current_editor()
+    target = getattr(editor, "graph_target", None)
+    if callable(target):
+        editor = target()
     return editor if isinstance(editor, GraphEditor) else None
 
 
@@ -818,9 +828,12 @@ def install(window):
     def in_graph():
         return _graph_editor(window) is not None
 
-    def call(fn):
+    def in_graph_tab():
+        return _graph_tab(window) is not None
+
+    def call(fn, find=_graph_editor):
         def run():
-            ed = _graph_editor(window)
+            ed = find(window)
             if ed is not None:
                 fn(ed)
         return run
@@ -833,7 +846,8 @@ def install(window):
     group = QActionGroup(window)
     group.setExclusive(True)
     for cid, text, icon, tool, tip in TOOLS:
-        reg(Command(cid, text, icon, "", tip, call(lambda ed, t=tool: ed.set_tool(t)), in_graph))
+        # Tools work on the graph view, which only a graph tab has.
+        reg(Command(cid, text, icon, "", tip, call(lambda ed, t=tool: ed.set_tool(t), _graph_tab), in_graph_tab))
         action = window.commands.action(cid)
         action.setCheckable(True)
         group.addAction(action)
@@ -843,7 +857,7 @@ def install(window):
             ("graph.rescale_y", "Rescale Y", "Rescale_Y", "y", "Fit the Y axis to the data")):
         reg(Command(cid, text, icon, "", tip, call(lambda ed, w=which: ed.rescale(w)), in_graph))
     reg(Command("graph.fit_page", "Fit page", "Fit_to_Window", "", "Fit the page to the window",
-                call(lambda ed: ed.view.fit_page()), in_graph))
+                call(lambda ed: ed.view.fit_page(), _graph_tab), in_graph_tab))
 
     reg(Command("plot.add_data", "Add Data to Graph…", "", "", "Add the selected columns to a graph as new series",
                 lambda: add_data_dialog(window), lambda: selected_columns(window) is not None))
@@ -884,7 +898,7 @@ def install(window):
     tool_actions = {tool: window.commands.action(cid) for cid, _, _, tool, _ in TOOLS}
 
     def sync(*_):
-        ed = _graph_editor(window)
+        ed = _graph_tab(window)
         for tool, action in tool_actions.items():
             action.setChecked(ed is not None and ed.tool == tool)
 

@@ -418,3 +418,21 @@ def test_snapshot_book_keeps_units_and_restores_them(window):
     col.unit, col.values, book.sheets[0].name = "ms", np.array([9.0]), "T"
     restore_book(book, snap)
     assert (col.unit, col.long_name, list(col.values), book.sheets[0].name) == ("s", "Time", [1.0, 2.0], "S")
+
+
+def test_plain_sheet_has_no_source_line(editor):
+    assert editor.source_bar.isHidden()
+
+
+def test_snapshot_book_keeps_the_origin_of_a_result_sheet(window):
+    from xyplane.ui.sheet import restore_book, snapshot_book
+
+    sheet = Sheet("S", [Column("A", np.array([1.0]))])
+    sheet.origin = {"owner": "g", "record": "r"}
+    book = Book("B", [sheet])
+    snap = snapshot_book(book)
+    sheet.origin = None
+    restore_book(book, snap)
+    assert sheet.origin == {"owner": "g", "record": "r"}
+    sheet.origin = {"owner": "x", "record": "y"}
+    assert snap[0][3] == {"owner": "g", "record": "r"}

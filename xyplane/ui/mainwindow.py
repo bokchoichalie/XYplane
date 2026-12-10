@@ -3,7 +3,7 @@ import re
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QRect, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QDrag, QMouseEvent, QPainter, QPen, QUndoCommand, QUndoStack
+from PySide6.QtGui import QColor, QDrag, QFont, QIcon, QMouseEvent, QPainter, QPen, QPixmap, QUndoCommand, QUndoStack
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMenu, QMenuBar, QMessageBox,
     QPushButton, QSplitter, QStackedWidget, QTabBar, QTabWidget, QToolBar, QToolButton, QTreeWidget,
@@ -23,6 +23,10 @@ EDITOR_KINDS = ("book", "graph", "board", "note")
 NODE_MIME = "application/x-xyplane-node"
 MENU_NAMES = ("File", "Data", "Plot", "Analyze", "Statistics", "DOE", "Reliability", "Help")
 FILE_FILTER = "XYplane project (*.xyp)"
+BADGE_PX = 16
+BADGE_GAP_PX = 4
+OVERVIEW_OFF_BG = "#CFF1E6"
+OVERVIEW_ON_BG = "#FFD7B5"
 
 # kind -> (class, tree icon, label used in names and menus)
 _KINDS = {
@@ -46,6 +50,31 @@ def iter_nodes(folder):
         yield child
         if isinstance(child, Folder):
             yield from iter_nodes(child)
+
+
+def _badge_icon(base, badge):
+    """The tree icon with a number square to its left: `badge` is (number, selected), or None for a blank
+    square, so that every row of the tree lines up."""
+    ratio = 2
+    pm = QPixmap((BADGE_PX + BADGE_GAP_PX + 16) * ratio, 16 * ratio)
+    pm.setDevicePixelRatio(ratio)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    if badge is not None:
+        number, selected = badge
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(theme.ORANGE if selected else theme.ACCENT))
+        p.drawRect(0, 0, BADGE_PX, BADGE_PX)
+        font = QFont(p.font())
+        font.setBold(True)
+        font.setPixelSize(10 if number < 100 else 8)
+        p.setFont(font)
+        p.setPen(QColor("#FFFFFF"))
+        p.drawText(QRect(0, 0, BADGE_PX, BADGE_PX), Qt.AlignCenter, str(number))
+    # drawPixmap would take the device-pixel size of the pixmap as logical size and show only a quarter of it.
+    base.paint(p, QRect(BADGE_PX + BADGE_GAP_PX, 0, 16, 16))
+    p.end()
+    return QIcon(pm)
 
 
 def _make_node(kind, name):
@@ -434,6 +463,10 @@ class MainWindow(QMainWindow):
         self._tree_items = {}
         self._active_tabs = None
         self._kind_toolbar_actions = {}
+        self._badges = None
+        self._overview = None
+        self._overview_factory = None
+        self._overview_on = False
 
         self.commands = CommandRegistry(self)
         self.commands.registered.connect(lambda c: self.addAction(self.commands.action(c.id)))
@@ -521,16 +554,19 @@ class MainWindow(QMainWindow):
         if kind not in EDITOR_KINDS:
             raise ValueError(f"unknown editor kind {kind!r}; use one of {EDITOR_KINDS}")
         self._kind_toolbar_actions.setdefault(kind, []).append(action)
-        action.setVisible(kind == self._current_kind())
+        action.setVisible(self._kind_visible(kind))
 
     def _current_kind(self):
         return getattr(self.current_editor(), "editor_kind", None)
 
+    def _kind_visible(self, kind):
+        # The Overview has the graph buttons too: they act on the selected graph.
+        return kind == self._current_kind() or (kind == "graph" and self._overview_on)
+
     def _update_toolbar(self):
-        current = self._current_kind()
         for kind, actions in self._kind_toolbar_actions.items():
             for action in actions:
-                action.setVisible(kind == current)
+                action.setVisible(self._kind_visible(kind))
 
     def _on_current_editor_changed(self, editor):
         self._update_toolbar()
@@ -538,8 +574,55 @@ class MainWindow(QMainWindow):
         self.commands.refresh()
 
     def current_editor(self):
-        """The current tab of the active tab area."""
+        """The Overview while it is on, otherwise the current tab of the active tab area."""
+        if self._overview_on:
+            return self._overview
         return self._tabs.currentWidget()
+
+    def register_overview(self, factory):
+        """Use factory(window) -> QWidget as the Overview workspace. It is built when Overview is first turned on."""
+        self._overview_factory = factory
+        self.commands.refresh()
+
+    @property
+    def overview_active(self):
+        return self._overview_on
+
+    @property
+    def active_undo_stack(self):
+        """The stack that Undo and Redo use. The Overview has its own stack for edits that are not saved with the
+        project; it is the active one only while the Overview is on."""
+        stack = getattr(self._overview, "undo_stack", None) if self._overview_on else None
+        return stack if stack is not None else self.undo_stack
+
+    def toggle_overview(self):
+        return self.set_overview(not self._overview_on)
+
+    def set_overview(self, on):
+        """Show or hide the Overview. It fills the center and hides the tab areas; turning it off shows the
+        tabs as they were. Returns the new state."""
+        on = bool(on) and self._overview_factory is not None
+        if on != self._overview_on:
+            if on:
+                if self._overview is None:
+                    self._overview = self._overview_factory(self)
+                    self._center.addWidget(self._overview)
+                self._overview_on = True
+                self._center.setCurrentWidget(self._overview)
+            else:
+                self._overview_on = False
+                self._center.setCurrentIndex(1 if any(a.count() for a in self.tab_areas) else 0)
+            self.current_editor_changed.emit(self.current_editor())
+        self.commands.action("view.overview").setChecked(self._overview_on)
+        return self._overview_on
+
+    def set_tree_badges(self, badges):
+        """Show a number square left of the icon of each graph row. `badges` maps node id to (number, selected);
+        None removes the squares. Editors that arrange graphs on a board call it for the current editor."""
+        self._badges = badges if badges else None
+        self._tree.setIconSize(QSize(BADGE_PX + BADGE_GAP_PX + 16, 16) if self._badges is not None else QSize(16, 16))
+        for item in self._tree_items.values():
+            item.setIcon(0, self._tree_icon(item.data(0, Qt.UserRole)))
 
     @property
     def _tabs(self):
@@ -570,6 +653,7 @@ class MainWindow(QMainWindow):
         """Open the item in a tab, or switch to its tab when it is open already."""
         if isinstance(node, Folder):
             return None
+        self.set_overview(False)
         widget = self._open.get(node.id)
         if widget is None:
             widget = self._create_editor(node)
@@ -836,13 +920,15 @@ class MainWindow(QMainWindow):
                   lambda: self.new_item("board")))
         r(Command("file.new_note", "New Note", "Note", "", "Add a note to the project",
                   lambda: self.new_item("note")))
+        r(Command("view.overview", "Overview", "Board", "", "See all graphs of the project on one screen",
+                  self.toggle_overview, lambda: self._overview_factory is not None))
         r(Command("file.settings", "Settings", "Settings", "", "Change XYplane settings",
                   lambda: self.status_message("Settings are not available yet."), enabled=False))
         r(Command("file.exit", "Exit", "", "Ctrl+Q", "Close XYplane", self.close))
-        r(Command("edit.undo", "Undo", "Undo", "Ctrl+Z", "Undo the last change", self.undo_stack.undo,
-                  self.undo_stack.canUndo))
-        r(Command("edit.redo", "Redo", "Redo", "Ctrl+Y", "Redo the change you undid", self.undo_stack.redo,
-                  self.undo_stack.canRedo))
+        r(Command("edit.undo", "Undo", "Undo", "Ctrl+Z", "Undo the last change",
+                  lambda: self.active_undo_stack.undo(), lambda: self.active_undo_stack.canUndo()))
+        r(Command("edit.redo", "Redo", "Redo", "Ctrl+Y", "Redo the change you undid",
+                  lambda: self.active_undo_stack.redo(), lambda: self.active_undo_stack.canRedo()))
         r(Command("app.palette", "Search commands", "Command_Search", "Ctrl+K",
                   "Find and run any command", self.show_palette))
         r(Command("help.about", "About XYplane", "Help", "", "Show the version",
@@ -910,6 +996,17 @@ class MainWindow(QMainWindow):
         for command_id in ("file.new", "file.open", "file.save"):
             self.add_to_toolbar(command_id)
         self.add_toolbar_separator()
+        action = self.commands.action("view.overview")
+        action.setCheckable(True)
+        button = self.add_to_toolbar("view.overview")
+        button.setObjectName("OverviewToggle")
+        button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        button.setFixedSize(100, 32)
+        button.setStyleSheet(
+            f"QToolButton#OverviewToggle {{ background: {OVERVIEW_OFF_BG}; border: 1px solid {theme.LINE2};"
+            f" border-radius: 4px; color: {theme.INK}; padding: 0 6px; }}"
+            f"QToolButton#OverviewToggle:checked {{ background: {OVERVIEW_ON_BG}; }}"
+            f"QToolButton#OverviewToggle:disabled {{ color: {theme.TEXT3}; }}")
 
     def _build_body(self):
         add_actions = [self.commands.action(c) for c in (
@@ -1000,7 +1097,7 @@ class MainWindow(QMainWindow):
 
     def _add_tree_item(self, parent_item, node):
         item = QTreeWidgetItem([node.name])
-        item.setIcon(0, theme.icon(_KINDS[kind_of(node)][1]))
+        item.setIcon(0, self._tree_icon(node))
         item.setData(0, Qt.UserRole, node)
         if parent_item is None:
             self._tree.addTopLevelItem(item)
@@ -1008,6 +1105,12 @@ class MainWindow(QMainWindow):
             parent_item.addChild(item)
         self._tree_items[node.id] = item
         return item
+
+    def _tree_icon(self, node):
+        base = theme.icon(_KINDS[kind_of(node)][1])
+        if self._badges is None:
+            return base
+        return _badge_icon(base, self._badges.get(node.id))
 
     def _target_folder_item(self):
         """The tree item a new item goes into: the selected folder, or the folder of the selected item."""
@@ -1178,10 +1281,17 @@ class MainWindow(QMainWindow):
         widget.deleteLater()
         if tabs.count() == 0:
             self._collapse(tabs)
-        if all(a.count() == 0 for a in self.tab_areas):
+        if all(a.count() == 0 for a in self.tab_areas) and not self._overview_on:
             self._center.setCurrentIndex(0)
 
     def _set_project(self, project, path):
+        self.set_overview(False)
+        if self._overview is not None:
+            # Its layout, selection and undo steps belong to the old project; the next Overview starts fresh.
+            self._center.removeWidget(self._overview)
+            self._overview.setParent(None)
+            self._overview.deleteLater()
+            self._overview = None
         for tabs in self.tab_areas:
             for index in reversed(range(tabs.count())):
                 self._close_tab(index, tabs)

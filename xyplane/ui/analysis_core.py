@@ -265,7 +265,11 @@ def design_for(project, chosen, index=None):
         for col in (value if isinstance(value, list) else [value]):
             owner = index.owner.get(col.id) if col is not None else None
             if owner is not None and owner[0].meta.get("doe"):
-                return doe.from_meta(owner[0].meta["doe"])
+                design = doe.from_meta(owner[0].meta["doe"])
+                # Imported here because doe_ops imports this module.
+                from xyplane.ui.doe_ops import check_table
+                check_table(owner[0], design)
+                return design
     raise AnalysisError("The input columns must be in a design table made with DOE > Create Design.")
 
 
@@ -358,7 +362,7 @@ def fingerprint(op, record, index):
 
 
 def new_record(op, source, inputs, params, place="columns", sheet_name=None):
-    return {"id": uuid.uuid4().hex, "op": op.id, "name": "", "sheet": source.sheet.id,
+    return {"id": uuid.uuid4().hex, "op": op.id, "name": "", "sheet": source.sheet.id if source is not None else None,
             "inputs": input_ids(inputs), "initial": input_ids(inputs), "params": op.resolve(params),
             "place": place, "sheet_name": sheet_name, "applied": None, "outputs": {}}
 
@@ -392,6 +396,14 @@ def next_sheet_name(book, prefix):
     while f"{prefix}{n}" in used:
         n += 1
     return f"{prefix}{n}"
+
+
+def _graph_sheet_name(book, graph, record):
+    """'Graph · Analysis' for the result sheet of an analysis started in a graph; None when that name is taken."""
+    if graph is None or not (record or {}).get("name"):
+        return None
+    name = f"{graph.name} · {record['name']}"
+    return None if name in {s.name for s in book.sheets} else name
 
 
 def _unique(base, used):
@@ -542,14 +554,14 @@ def edit_records(window, owner, text, change, key=None):
 
 # Writing a result
 
-def _report_columns(result, origin):
+def _report_columns(result):
     cols = []
     used = set()
     for name, values in result.tables:
         arr = to_array(values)
         cols.append(Column(_unique(name, used), arr, role="Label" if arr.dtype.kind == "U" else "Y"))
-    if cols:
-        cols[0].comments = f"{result.note}\n{origin}" if result.note else origin
+    if cols and result.note:
+        cols[0].comments = result.note
     return cols
 
 
@@ -573,7 +585,7 @@ def _plot_graph(window, book, sheet, spec):
                        "y_id": ycol.id, "kind": item.get("kind", "line"), "style": dict(item.get("style") or {}),
                        "layer": 0, "name": item.get("name", ycol.name)})
     layer = {k: spec[k] for k in ("x_title", "y_title", "x_scale", "y_scale") if spec.get(k)}
-    return Graph(window.next_name("Graph"), {"series": series, "layers": [layer]})
+    return Graph(window.next_name(spec.get("name") or "Graph"), {"series": series, "layers": [layer]})
 
 
 def graph_exists(project, record):
@@ -605,8 +617,6 @@ def write(window, title, source, result, place="columns", sheet_name=None, prefi
     if place not in ("columns", "sheet"):
         raise AnalysisError(f"Unknown output place: {place!r}")
     book, sheet, graph = source.book, source.sheet, source.graph
-    origin = (f"From {(graph.name if graph is not None else book.name)} · {sheet.name} "
-              f"({', '.join(c.name for c in source.columns)})")
     want_plot = plot is not None and graph is None and bool(result.tables)
     first = ((record or {}).get("outputs") or {}).get("sheet") is None
     if want_plot and sheet_name and first and sheet_name in {s.name for s in book.sheets}:
@@ -621,7 +631,7 @@ def write(window, title, source, result, place="columns", sheet_name=None, prefi
         holder = {c.id: c for s in book.sheets for c in s.columns}
 
         def sheet_for_new():
-            name = sheet_name or next_sheet_name(book, prefix)
+            name = sheet_name or _graph_sheet_name(book, graph, record) or next_sheet_name(book, prefix)
             if name in {s.name for s in book.sheets}:
                 raise AnalysisError(f"The book already has a sheet named {name}.")
             created = Sheet(name, [])
@@ -630,13 +640,16 @@ def write(window, title, source, result, place="columns", sheet_name=None, prefi
 
         new_sheet = sheets.get(old.get("sheet"))
         if result.tables:
-            cols = _report_columns(result, origin)
+            cols = _report_columns(result)
             if new_sheet is None:
                 new_sheet = sheet_for_new()
                 new_sheet.columns = cols
             else:
                 live = set(old_cols.values())
                 new_sheet.columns = cols + [c for c in new_sheet.columns if c.id in live]
+        if new_sheet is not None and owner is not None and record is not None and not new_sheet.origin:
+            # Ids, not names, so the link survives a rename and the .xyp round trip.
+            new_sheet.origin = {"owner": owner.id, "record": record["id"]}
         added, series, new_cols, shown = [], [], {}, []
         target = None
         if result.curves:
@@ -645,6 +658,8 @@ def write(window, title, source, result, place="columns", sheet_name=None, prefi
                 if place == "sheet":
                     new_sheet = new_sheet or sheet_for_new()
                     target = new_sheet
+                    if owner is not None and record is not None and not new_sheet.origin:
+                        new_sheet.origin = {"owner": owner.id, "record": record["id"]}
                 else:
                     target = sheet
             reserved = {c.name for c in target.columns}

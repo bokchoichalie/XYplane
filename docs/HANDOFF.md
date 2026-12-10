@@ -66,10 +66,11 @@
 | # | 작업 | 주요 파일 | 상태 |
 |---|---|---|---|
 | A1 | 분석 미리보기 곡선(빨강), 선택 곡선 3 pt, Output의 Show on graph | `plot/render.py`, `ui/graph.py`, `ui/analysis_panel.py` | 완료 |
-| A2 | 결과 시트 맨 위 출처 줄, Show graph, "Source deleted" | `ui/sheet.py`, `ui/analysis_core.py` | 대기 |
-| B1 | 보드: Overview 토글, Save as board, 트리 번호 표시, 카드 크기 조절 | `ui/board.py`, `ui/mainwindow.py` | 대기 |
+| A2 | 결과 시트 맨 위 출처 줄, Show graph, "Source deleted" | `ui/sheet.py`, `ui/analysis_core.py` | 완료(결과 탭을 원본 오른쪽에 여는 것은 못 함: 탭 위치 API 없음) |
+| B1 | 보드: Overview 토글, Save as board, 트리 번호 표시, 카드 크기 조절 | `ui/board.py`, `ui/mainwindow.py` | 완료(트리의 Overview 항목, Overview에서 그래프 도구 단추는 아직) |
 | B2 | 상태 줄: 화면 배율 [Fit] [−] NN% [+], 고른 열 통계(개수, 평균, 표준편차) | `ui/mainwindow.py`, `ui/sheet.py`, `ui/graph.py`, `ui/board.py` | 대기 |
 | B3 | 탭 떼어 내기(별도 창) | `ui/mainwindow.py` | 대기 |
+| B4 | 트리에서 항목 삭제를 undo로 되돌리기(지금은 삭제가 undo 스택에 없다) | `ui/mainwindow.py` | 대기 |
 | C1 | DOE 메뉴: 계획, 다구치, 반응표면, 최적화 | `calc/doe.py`, `ui/doe_ops.py` | 완료 |
 | C2 | Reliability 메뉴: Weibull, 확률지, 가속 수명, 피로 S–N, 열화, 신뢰성 성장, 시스템 | `calc/reliability.py`, `ui/reliability_ops.py` | 완료 |
 | C3 | Statistics ▸ Multivariate: PCA, 계층 군집, K-means, LDA, PLS, 상관 행렬 | `calc/multivariate.py`, `ui/analysis_ops.py` | 완료 |

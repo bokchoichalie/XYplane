@@ -19,8 +19,10 @@ window.commands                         CommandRegistry. Register a Command once
                                          window.add_toolbar_separator(kind=None) follows the same rule.
                                          MainWindow calls commands.refresh() on every current_editor_changed; call it
                                          yourself only when other state that a command's `enabled` reads changes.
-window.undo_stack                       The single QUndoStack. The window shows `*` while the stack is not at its saved
+window.undo_stack                       The project QUndoStack. The window shows `*` while the stack is not at its saved
                                          state. window.mark_modified() is only for changes that are not on the stack.
+window.active_undo_stack                The stack that Undo and Redo use: the Overview's own stack while the Overview is
+                                         on (an editor with an `undo_stack` attribute), otherwise window.undo_stack.
 window.data_edit_hooks                  List of callables hook(book). A sheet edit of `book` opens an undo macro, pushes
                                          the edit, then calls window.data_edited(book), which runs the hooks. Whatever
                                          a hook pushes on the undo stack is part of that edit's single undo step.
@@ -34,4 +36,17 @@ Project tree                            window.add_nodes(folder_or_None, nodes),
 window.parent_folder(node)              The Folder that holds `node`, or None for the root and for unknown nodes.
 window.next_name(label)                 "label N" with N one above the highest "label N" in the project.
 window.open_item(node),window.close_item(node), window.current_editor(), window.current_editor_changed.
+window.register_overview(factory)       factory(window) -> QWidget, the Overview workspace; built when Overview is first
+                                         turned on. The toolbar button Overview (command view.overview) is enabled once a
+                                         factory is registered.
+window.set_overview(on), window.toggle_overview(), window.overview_active
+                                         Overview fills the center and hides the tab areas. While it is on,
+                                         window.current_editor() is the Overview editor (editor_kind 'board'), so board
+                                         toolbar buttons and Properties follow it. The 'graph' toolbar buttons show too;
+                                         the Overview editor's graph_target() gives the GraphEditor they act on (the
+                                         selected graph). open_item turns it off. A new or opened project turns it off
+                                         and drops the Overview, so the next one starts fresh.
+window.set_tree_badges(map_or_None)     {node id: (number, selected)}: number squares left of the icons of tree rows, e.g.
+                                         the place of a graph on a board. None removes them. Board editors call it for
+                                         the current editor.
 """

@@ -192,3 +192,15 @@ def test_graph_and_board_settings_keys_round_trip(tmp_path):
     assert got_board.settings["free"] == {graph.id: [1.5, 2.5]}
     assert got_board.settings["notes"] == board.settings["notes"]
     assert got_board.settings["export"]["panel_letters"] is True
+
+
+def test_sheet_origin_round_trip_and_old_files_have_none(tmp_path):
+    origin = {"owner": "g1", "record": "r1"}
+    project = Project(Folder("P", [Book("B", [Sheet("Plain", [Column("A", [1.0])]),
+                                              Sheet("Result", [Column("A", [1.0])], origin=origin)])]))
+    path = tmp_path / "o.xyp"
+    xypfile.save(project, path)
+    plain, result = xypfile.load(path).root.children[0].sheets
+    assert plain.origin is None and result.origin == origin
+    with zipfile.ZipFile(path) as zf:
+        assert "origin" not in json.loads(zf.read(xypfile.PROJECT_JSON))["root"]["children"][0]["sheets"][0]

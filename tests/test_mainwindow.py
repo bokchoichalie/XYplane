@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QApplication, QLabel
 
 from xyplane import xypfile
 from xyplane.model import Book, Folder, Project
+from xyplane.ui import theme
 from xyplane.ui.commands import Command, CommandButton
 from xyplane.ui.mainwindow import MainWindow, iter_nodes, kind_of
 from xyplane.ui.splash import SplashScreen, animations_enabled
@@ -582,3 +583,127 @@ def test_tab_drop_signal_and_shield(window):
     area._shield.dropEvent(event)
     area.arm_drop(False)
     assert len(window.tab_areas) == 2 and window.tab_areas[1].indexOf(w[1]) >= 0
+
+
+# Overview and tree numbers
+
+def test_overview_button_is_a_toggle_after_the_file_buttons(window):
+    action = window.commands.action("view.overview")
+    assert action.isCheckable() and not action.isChecked()
+    assert not action.isEnabled()
+    assert not window.set_overview(True) and not window.overview_active
+    buttons = [window._toolbar.widgetForAction(a) for a in window._toolbar.actions()]
+    commands = [b.command.id for b in buttons if isinstance(b, CommandButton)]
+    assert commands[:4] == ["file.new", "file.open", "file.save", "view.overview"]
+
+
+def test_overview_uses_the_registered_workspace(window):
+    made = []
+
+    def factory(win):
+        made.append(win)
+        label = QLabel("overview")
+        label.editor_kind = "board"
+        return label
+
+    window.register_overview(factory)
+    action = window.commands.action("view.overview")
+    assert action.isEnabled()
+    window.new_item("book")
+    book = window.open_item(window.project.root.children[0])
+    seen = []
+    window.current_editor_changed.connect(seen.append)
+    assert window.set_overview(True) and action.isChecked()
+    assert window.current_editor() is window._overview and seen == [window._overview]
+    assert window._center.currentWidget() is window._overview
+    assert window.set_overview(True) and len(seen) == 1
+    action.trigger()
+    assert not window.overview_active and not action.isChecked()
+    assert window.current_editor() is book and seen[-1] is book and window._center.currentWidget() is window._tab_split
+    window.set_overview(True)
+    window.mark_modified(False)
+    window.new_project()
+    assert not window.overview_active and len(made) == 1
+    assert window._overview is None
+    window.set_overview(True)
+    assert len(made) == 2 and window._overview is not None
+
+
+def test_overview_has_its_own_undo_stack_for_undo_and_redo(window):
+    from PySide6.QtGui import QUndoStack
+
+    class Step(QUndoCommand):
+        def __init__(self, log):
+            super().__init__("step")
+            self.log = log
+
+        def redo(self):
+            self.log.append("redo")
+
+        def undo(self):
+            self.log.append("undo")
+
+    def factory(win):
+        label = QLabel("overview")
+        label.editor_kind = "board"
+        label.undo_stack = QUndoStack(label)
+        label.undo_stack.canUndoChanged.connect(lambda _: win.commands.refresh())
+        label.undo_stack.canRedoChanged.connect(lambda _: win.commands.refresh())
+        return label
+
+    window.register_overview(factory)
+    window.set_overview(True)
+    stack = window._overview.undo_stack
+    assert window.active_undo_stack is stack
+    log = []
+    stack.push(Step(log))
+    assert not window.isWindowModified() and window.commands.get("edit.undo").is_enabled()
+    window.commands.action("edit.undo").trigger()
+    assert log == ["redo", "undo"] and not stack.canUndo()
+    window.set_overview(False)
+    assert window.active_undo_stack is window.undo_stack
+    assert not window.commands.get("edit.undo").is_enabled()
+    window.set_overview(True)
+    assert window.commands.get("edit.redo").is_enabled()
+
+
+def test_badge_icon_draws_the_whole_base_icon_right_of_the_number():
+    from PySide6.QtCore import QRect, QSize
+    from PySide6.QtGui import QPainter, QPixmap
+    from xyplane.ui import mainwindow as mw
+    base = theme.icon("Graph")
+    ratio = 2
+    shifted = mw.BADGE_PX + mw.BADGE_GAP_PX
+    badged = mw._badge_icon(base, (3, False)).pixmap(QSize(shifted + 16, 16), ratio).toImage()
+    ref = QPixmap(16 * ratio, 16 * ratio)
+    ref.setDevicePixelRatio(ratio)
+    ref.fill(Qt.transparent)
+    p = QPainter(ref)
+    base.paint(p, QRect(0, 0, 16, 16))
+    p.end()
+    ref = ref.toImage()
+    assert badged.width() == (shifted + 16) * ratio
+    # The icon area holds the whole icon: every pixel equals the original icon drawn at 16 x 16, and the
+    # bottom-right quadrant is not empty.
+    left = shifted * ratio
+    same = all(badged.pixelColor(left + x, y) == ref.pixelColor(x, y)
+               for x in range(ref.width()) for y in range(ref.height()))
+    assert same
+    half = ref.width() // 2
+    assert any(ref.pixelColor(x, y).alpha() > 0 for x in range(half, ref.width()) for y in range(half, ref.height()))
+
+
+def test_tree_badges_put_a_number_left_of_the_icon(window):
+    graph = window.new_item("graph")
+    book = window.new_item("book")
+    base = window._tree.iconSize().width()
+    window.set_tree_badges({graph.id: (2, True)})
+    wide = window._tree.iconSize().width()
+    assert wide > base == 16
+    item = window._tree_items[graph.id]
+    assert item.icon(0).actualSize(window._tree.iconSize()).width() == wide
+    assert window._tree_items[book.id].icon(0).actualSize(window._tree.iconSize()).width() == wide
+    window.refresh_tree()
+    assert window._tree_items[graph.id].icon(0).actualSize(window._tree.iconSize()).width() == wide
+    window.set_tree_badges(None)
+    assert window._tree.iconSize().width() == 16

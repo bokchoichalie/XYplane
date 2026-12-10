@@ -228,7 +228,7 @@ def test_undo_and_redo_restore_book_and_graph(window):
     assert [c.name for c in sh.columns] == ["A", "B", "C", "D", "G"]
     assert len(g.settings["series"]) == 1
     stack.redo()
-    assert [s.name for s in window.book.sheets] == ["Sheet1", "FitNL1"]
+    assert [s.name for s in window.book.sheets] == ["Sheet1", f"{g.name} · Nonlinear Fit 1"]
     assert len(sh.columns) == 7 and len(g.settings["series"]) == 2
 
 
@@ -1113,13 +1113,14 @@ def test_full_factorial_makes_a_design_book_and_undoes(window):
     assert len(sh.columns[0].values) == 8 and np.isnan(column(sh, "Response").values).all()
     assert sorted(set(column(sh, "T").values)) == [10.0, 20.0]
     assert book.meta["doe"] == doe.to_meta(doe.full_factorial([[10, 20], [1, 3], [0, 1]], ["T", "P", "C"]))
-    assert len(window.book.meta["analyses"]) == 1
+    assert not window.book.meta.get("analyses")
+    assert book.meta["analyses"][0]["outputs"]["book"] == book.id
     stack.undo()
     assert len(window.project.root.children) == before
     assert not window.book.meta.get("analyses")
     stack.redo()
     assert len(window.project.root.children) == before + 1
-    assert window.book.meta["analyses"][0]["outputs"]["book"] == book.id
+    assert book.meta["analyses"][0]["outputs"]["book"] == book.id
 
 
 def test_other_designs_are_created(window):
@@ -1342,3 +1343,214 @@ def test_overlay_preview_is_skipped_for_ops_without_curves(window, monkeypatch):
     assert calls == []
     analysis.run_command(window, analysis.OPS["signal.smooth"])
     assert "signal.smooth" in calls
+
+
+def _graph_result(window):
+    sh = window.sheet
+    g = graph.create_graph(window, window.book, sh, [column(sh, "A"), column(sh, "D")], "line")
+    out = analysis.execute(window, "fit.nl", analysis.source_from_window(window), params={"model": "ExpDec1"})
+    editor = window.open_item(window.book)
+    editor.sheet_index = window.book.sheets.index(out.sheet)
+    editor.after_restore()
+    return g, out.sheet, editor
+
+
+def test_result_sheet_shows_source_line(window):
+    g, result, editor = _graph_result(window)
+    assert result.name == f"{g.name} · Nonlinear Fit 1"
+    assert result.origin["owner"] == g.id
+    assert not editor.source_bar.isHidden()
+    assert editor.source_label.text() == f"From {g.name} · Sheet1 (A, D)"
+    assert editor.source_button.text() == "Show graph" and editor.source_button.isEnabled()
+    assert not any("From " in c.comments for c in result.columns)
+    editor.sheet_index = 0
+    editor.after_restore()
+    assert editor.source_bar.isHidden()
+
+
+def test_show_graph_opens_the_tab_and_selects_the_record(window):
+    g, result, editor = _graph_result(window)
+    editor.source_button.click()
+    assert window.current_editor().graph is g
+    panel = window.analysis_panel
+    assert panel.owner is g and panel.current == result.origin["record"]
+    assert window.analysis_expanded
+
+
+def test_show_graph_of_a_book_analysis_goes_to_the_input_sheet(window):
+    out = analysis.execute(window, "fit.linear", source(window, "A", "B"))
+    editor = window.open_item(window.book)
+    editor.sheet_index = window.book.sheets.index(out.sheet)
+    editor.after_restore()
+    assert editor.source_label.text() == "From Book1 · Sheet1 (A, B)"
+    editor.source_button.click()
+    assert window.current_editor() is editor and editor.sheet is window.sheet
+    assert window.analysis_panel.owner is window.book
+
+
+def test_source_deleted_keeps_the_result_and_comes_back_with_the_graph(window):
+    g, result, editor = _graph_result(window)
+    parent = window.parent_folder(g)
+    window.remove_nodes([g])
+    assert editor.source_label.text() == "Source deleted"
+    assert not editor.source_button.isEnabled() and not editor.source_bar.isHidden()
+    assert result in window.book.sheets
+    window.add_nodes(parent, [g])
+    assert editor.source_label.text().startswith("From ") and editor.source_button.isEnabled()
+
+
+def test_source_line_survives_save_and_open(window, tmp_path):
+    g, result, _ = _graph_result(window)
+    path = tmp_path / "r.xyp"
+    xypfile.save(window.project, path)
+    loaded = xypfile.load(path)
+    book = loaded.root.children[0]
+    sh = book.sheets[1]
+    assert sh.origin == result.origin
+    info = analysis.origin_info(loaded, sh)
+    assert info["alive"] and info["text"] == f"From {g.name} · Sheet1 (A, D)"
+    loaded.root.children[:] = [n for n in loaded.root.children if not isinstance(n, Graph)]
+    assert analysis.origin_info(loaded, sh) == {"alive": False, "text": "Source deleted", "owner": None, "record": None}
+
+
+# Review fixes
+
+def test_source_line_follows_rename_remove_and_undo(window):
+    out = analysis.execute(window, "fit.linear", source(window, "A", "B"))
+    editor = window.open_item(window.book)
+    editor.sheet_index = window.book.sheets.index(out.sheet)
+    editor.after_restore()
+    stack = window.undo_stack
+    assert editor.source_label.text() == "From Book1 · Sheet1 (A, B)"
+    col = column(window.sheet, "A")
+    editor.sheet_index = 0
+    editor._commit("Rename column", lambda: setattr(col, "name", "AA"))
+    editor.sheet_index = window.book.sheets.index(out.sheet)
+    editor.after_restore()
+    assert editor.source_label.text() == "From Book1 · Sheet1 (AA, B)"
+    stack.undo()
+    assert editor.source_label.text() == "From Book1 · Sheet1 (A, B)"
+    window.analysis_panel.set_owner(window.book)
+    window.analysis_panel.select(window.book.meta["analyses"][0]["id"])
+    window.analysis_panel.remove()
+    assert editor.source_label.text() == "Source deleted"
+    stack.undo()
+    assert editor.source_label.text() == "From Book1 · Sheet1 (A, B)"
+
+
+def test_source_text_is_not_searched_again_on_selection(window, monkeypatch):
+    out = analysis.execute(window, "fit.linear", source(window, "A", "B"))
+    editor = window.open_item(window.book)
+    editor.sheet_index = window.book.sheets.index(out.sheet)
+    editor.after_restore()
+    calls = []
+    real = analysis.origin_info
+    monkeypatch.setattr(analysis, "origin_info", lambda *a: calls.append(a) or real(*a))
+    editor._on_selection()
+    editor._update_panel()
+    assert calls == []
+    window.undo_stack.undo()
+    assert calls
+
+
+def test_design_is_created_without_an_open_book_and_undoes(window):
+    window.close_item(window.book)
+    assert window.current_editor() is None
+    assert window.commands.get("analysis.doe.full").is_enabled()
+    before = len(window.project.root.children)
+    out = analysis.execute(window, "doe.full", None, params={"factors": 2})
+    book, _ = find_sheet(window.project, out.sheet.id)
+    assert len(window.project.root.children) == before + 1
+    assert book.meta["analyses"][0]["outputs"]["book"] == book.id
+    window.undo_stack.undo()
+    assert len(window.project.root.children) == before
+    window.undo_stack.redo()
+    assert len(window.project.root.children) == before + 1 and book.meta["analyses"][0]["op"] == "doe.full"
+
+
+def test_run_command_for_a_design_moves_its_record_to_the_new_book(window):
+    window.close_item(window.book)
+    record = analysis.run_command(window, analysis.OPS["doe.full"])
+    assert record is not None and window.book.meta["analyses"][0]["id"] == record["id"]
+    before = len(window.project.root.children)
+    window.analysis_panel.apply()
+    assert len(window.project.root.children) == before + 1
+    assert not window.book.meta.get("analyses")
+    book = window.project.root.children[-1]
+    assert [r["id"] for r in book.meta["analyses"]] == [record["id"]]
+    window.undo_stack.undo()
+    assert [r["id"] for r in window.book.meta["analyses"]] == [record["id"]]
+
+
+def test_applying_a_design_record_again_updates_the_book_in_place(window):
+    book, sh = make_design(window, "doe.full", {"factors": 2})
+    count = len(window.project.root.children)
+    column(sh, "Response").values[:] = [1.0, 2.0, 3.0, 4.0]
+    record = book.meta["analyses"][0]
+    stack = window.undo_stack
+    steps = stack.count()
+    analysis.apply_record(window, book, record, form={"params": {"factors": 2, "names": "T, P"}})
+    assert len(window.project.root.children) == count and stack.count() == steps + 1
+    assert [c.name for c in sh.columns] == ["Run order", "T", "P", "Response"]
+    assert list(column(sh, "Response").values) == [1.0, 2.0, 3.0, 4.0]
+    assert book.meta["doe"] == doe.to_meta(doe.full_factorial([2, 2], ["T", "P"]))
+    assert "kept" in window.statusBar().currentMessage()
+    analysis.apply_record(window, book, book.meta["analyses"][0], form={"params": {"factors": 3}})
+    assert len(sh.columns[0].values) == 8 and [c.name for c in sh.columns][-1] == "Response"
+    assert np.isnan(column(sh, "Response").values).all() and "cleared" in window.statusBar().currentMessage()
+    stack.undo()
+    assert len(sh.columns[0].values) == 4 and list(column(sh, "Response").values) == [1.0, 2.0, 3.0, 4.0]
+    assert [c.name for c in sh.columns] == ["Run order", "T", "P", "Response"]
+
+
+def test_show_toggle_error_goes_to_the_panel_and_unchecks(window, monkeypatch):
+    from xyplane.ui import analysis_panel
+    decay_graph(window)
+    panel = window.analysis_panel
+    analysis.run_command(window, analysis.OPS["signal.smooth"])
+    panel.apply()
+
+    def fail(*a, **k):
+        raise analysis.AnalysisError("The sheet of the analysis no longer exists.")
+
+    monkeypatch.setattr(analysis_panel, "set_show", fail)
+    panel.show_box.setChecked(False)
+    assert panel.error.text() == "The sheet of the analysis no longer exists."
+    assert panel.show_box.isChecked()
+
+
+def test_result_graph_uses_the_spec_name(window):
+    window.sheet.columns += [Column("LT", LIFE)]
+    inputs = {"t": column(window.sheet, "LT")}
+    first = analysis.execute(window, "rel.probplot", source(window, "LT"), inputs=inputs).plot
+    second = analysis.execute(window, "rel.probplot", source(window, "LT"), inputs=inputs).plot
+    assert (first.name, second.name) == ("Probability plot 1", "Probability plot 2")
+
+
+def test_degradation_direction_is_passed_to_calc(window):
+    unit = np.repeat([1.0, 2, 3], 4)
+    tm = np.tile([0.0, 10, 20, 30], 3)
+    y = 10 - tm * np.repeat([0.2, 0.25, 0.3], 4)
+    window.sheet.columns += [Column("DU", unit), Column("DT", tm), Column("DY", y)]
+    c = lambda n: column(window.sheet, n)
+    inputs = {"u": c("DU"), "t": c("DT"), "y": c("DY")}
+    out = analysis.execute(window, "rel.degrade", source(window, "DU"), inputs=inputs,
+                           params={"threshold": 2.0, "direction": "decreasing"})
+    want = rel.degradation_fit(unit, tm, y, 2.0, direction="decreasing")
+    assert list(column(out.sheet, "Pseudo Life").values) == pytest.approx(list(want["t_star"]))
+    assert [f.key for f in analysis.OPS["rel.degrade"].fields][2] == "direction"
+    with pytest.raises(analysis.AnalysisError):
+        analysis.OPS["rel.degrade"].resolve({"direction": "sideways"})
+
+
+def test_design_analysis_checks_the_table_against_the_design(window):
+    book, sh = make_design(window, "doe.full", {"factors": 2})
+    column(sh, "Response").values[:] = [1.0, 2.5, 3.0, 4.5]
+    analysis.execute(window, "doe.factorial", design_source(book))
+    order = [3, 1, 0, 2]
+    for c in sh.columns:
+        c.values = c.values[order]
+    analysis.execute(window, "doe.factorial", design_source(book))
+    column(sh, "A").values[0] = 99.0
+    with pytest.raises(analysis.AnalysisError, match="no longer matches its design"):
+        analysis.execute(window, "doe.factorial", design_source(book))

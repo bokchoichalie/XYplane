@@ -24,6 +24,8 @@ MAX_GRID = 8
 LETTER_MM = 3.2
 LETTER_INSET_MM = 0.6
 FREE_FIT_VIEW = (1000.0, 700.0)
+MIN_CARD_MM = 10.0
+MAX_CARD_SCALE = 10.0
 
 
 @dataclass
@@ -36,6 +38,7 @@ class Placement:
     box: QRectF
     card: QRectF
     origin: QPointF
+    scale: float = 1.0
 
 
 @dataclass
@@ -197,17 +200,31 @@ def panel_letter(index):
             return f"({out})"
 
 
-def free_layout(scenes, positions, off_h, off_v):
+def card_scale(natural_w, natural_h, size):
+    """The scale of a card resized to `size` (w, h) mm: the graph keeps its aspect, so the smaller ratio wins.
+    Cards stay between MIN_CARD_MM on the short side and MAX_CARD_SCALE times the natural size."""
+    if size is None or natural_w <= 0 or natural_h <= 0:
+        return 1.0
+    s = min(size[0] / natural_w, size[1] / natural_h)
+    return min(max(s, MIN_CARD_MM / min(natural_w, natural_h)), MAX_CARD_SCALE)
+
+
+def free_layout(scenes, positions, off_h, off_v, sizes=None):
     """A layout whose cards sit at `positions` {graph_id: (x, y)} in mm, the top-left corner of the card. A graph
-    without a position stays where the Fit arrangement puts it. Free layouts have no cells."""
+    without a position stays where the Fit arrangement puts it. `sizes` {graph_id: (w, h)} in mm resizes cards:
+    the graph is drawn scaled to the card. Free layouts have no cells."""
+    sizes = sizes or {}
     cols = fit_columns(scenes, off_h, off_v, *FREE_FIT_VIEW)
     base = arrange(scenes, cols, math.ceil(len(scenes) / cols) if scenes else 1, off_h, off_v)
     placements = []
     for pl in base.placements:
         x, y = positions.get(pl.graph_id, (pl.card.x(), pl.card.y()))
-        dx, dy = x - pl.card.x(), y - pl.card.y()
-        placements.append(replace(pl, cell=pl.cell.translated(dx, dy), box=pl.box.translated(dx, dy),
-                                  card=pl.card.translated(dx, dy), origin=QPointF(pl.origin.x() + dx, pl.origin.y() + dy)))
+        s = card_scale(pl.card.width(), pl.card.height(), sizes.get(pl.graph_id))
+        card = QRectF(x, y, pl.card.width() * s, pl.card.height() * s)
+        box = QRectF(x + (pl.box.x() - pl.card.x()) * s, y + (pl.box.y() - pl.card.y()) * s,
+                     pl.box.width() * s, pl.box.height() * s)
+        origin = QPointF(x - (pl.card.x() - pl.origin.x()) * s, y - (pl.card.y() - pl.origin.y()) * s)
+        placements.append(replace(pl, cell=card, box=box, card=card, origin=origin, scale=s))
     right = max((pl.card.right() for pl in placements), default=0.0)
     bottom = max((pl.card.bottom() for pl in placements), default=0.0)
     return replace(base, placements=placements, cells=[], width=right, height=bottom)
@@ -226,7 +243,7 @@ def draw_layout(p, layout, scenes, k, origin, letters=False):
         card = QRectF(origin.x() + pl.card.x() * k, origin.y() + pl.card.y() * k,
                       pl.card.width() * k, pl.card.height() * k)
         page = QRectF(origin.x() + pl.origin.x() * k, origin.y() + pl.origin.y() * k,
-                      scene.page_w / PT_PER_MM * k, scene.page_h / PT_PER_MM * k)
+                      scene.page_w / PT_PER_MM * k * pl.scale, scene.page_h / PT_PER_MM * k * pl.scale)
         p.save()
         p.setClipRect(card, Qt.IntersectClip)
         draw_scene(scene, p, page)

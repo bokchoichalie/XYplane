@@ -146,6 +146,23 @@ _CREATE = (
 
 # Analyze
 
+def check_table(book, design):
+    """Raise AnalysisError when the factor columns of the design table differ from the design in Book.meta["doe"].
+    Rows may be in another order when the Run order column moved with them."""
+    sheet, by_name = _design_columns(book, design)
+    cols = [by_name[n] for n in (RUN_ORDER, *design.names)]
+    want = np.column_stack([design.run_order.astype(float), design.actual])
+    wrong = AnalysisError("The design table no longer matches its design. Recreate the design or undo the edits.")
+    if any(not c.is_numeric or len(c.values) != len(want) for c in cols):
+        raise wrong
+    have = np.column_stack([np.asarray(c.values, float) for c in cols])
+    # Sort by run order first, then by the factors, so a reordered table lines up with the design.
+    have = have[np.lexsort(have.T[::-1])]
+    want = want[np.lexsort(want.T[::-1])]
+    if not np.allclose(have, want, rtol=1e-9, atol=1e-12, equal_nan=True):
+        raise wrong
+
+
 def _response(col, design):
     y = np.asarray(col.values, float)
     if len(y) != design.n_runs:

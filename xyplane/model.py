@@ -46,6 +46,7 @@ class Sheet:
     name: str
     columns: list = field(default_factory=list)
     id: str = field(default_factory=new_id)
+    origin: dict | None = None  # {"owner": id, "record": id} of the analysis record that wrote this result sheet
 
 
 @dataclass

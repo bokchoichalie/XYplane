@@ -228,7 +228,7 @@ def _run_degradation(inp, p):
     else:
         ok &= ids != ""
     r = rel.degradation_fit(ids[ok], t[ok], y[ok], p["threshold"], p["model"], p["dist"], p["conf"],
-                            [v / 100 for v in _percents(p["bp"])])
+                            [v / 100 for v in _percents(p["bp"])], p["direction"])
     units = [f"{u:g}" if isinstance(u, (float, np.floating)) else str(u) for u in r["ids"]]
     tables = [("Unit", units), ("Intercept (a)", r["a"]), ("Rate (b)", r["b"]), ("Pseudo Life", r["t_star"]),
               ("Censored", r["censored"].astype(float))] + _fit_tables(r["life"])
@@ -324,6 +324,9 @@ RELIABILITY_OPS = (
         (Input("u", "Unit", "any"), Input("t", "Time", "num"), Input("y", "Measurement", "num")),
         (Field("threshold", "Failure threshold", "float", 1.0, lo=-1e12),
          Field("model", "Path", "choice", "linear", (("linear", "Linear"), ("exponential", "Exponential"))),
+         Field("direction", "Direction", "choice", "auto",
+               (("auto", "Auto"), ("increasing", "Increasing"), ("decreasing", "Decreasing")),
+               tip="Auto: from the sign of the mean fitted slope"),
          Field("dist", "Distribution", "choice", "weibull", _DIST), _CONF, _BP),
         "Life distribution from the degradation path of each unit"),
     _op("rel.growth", "Reliability Growth", None, "Growth", _run_growth,

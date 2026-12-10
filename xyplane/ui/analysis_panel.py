@@ -223,6 +223,12 @@ class AnalysisPanel(QWidget):
         self.current = record_id
         self.refresh()
 
+    def show_record(self, owner, record_id):
+        """Open the panel on `owner` and select its record."""
+        self.set_owner(owner)
+        self.select(record_id)
+        self._window.expand_analysis(True)
+
     def refresh(self, *_):
         """Show the analyses of the owner again, with their current states, and rebuild the form."""
         if self._busy:
@@ -522,6 +528,12 @@ class AnalysisPanel(QWidget):
             self._busy = True
             try:
                 set_show(self._window, self.owner, rec["id"], values["show"], values)
+            except AnalysisError as e:
+                self.error.setText(str(e))
+                self.show_box.blockSignals(True)
+                self.show_box.setChecked(not values["show"])
+                self.show_box.blockSignals(False)
+                return False
             finally:
                 self._busy = False
             self._update_states()

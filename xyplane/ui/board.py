@@ -7,12 +7,20 @@ A board is a project item (`model.Board`). Its settings are stored in the .xyp f
           Free places every card by `free`; the Figure export of a Free board uses the Fit arrangement.
   free    {graph id: [x_mm, y_mm]}  top-left corner of each card in Free mode. A graph with no entry sits where
           the Fit arrangement puts it. The entries stay when the mode changes, so Free returns to the same places.
+  free_size  {graph id: [w_mm, h_mm]}  size of a resized Free card. The graph keeps its aspect and is drawn scaled
+          to the card, so the stored size is the largest fit. A graph with no entry has its natural size.
+          Files without the key open as before.
   notes   [{id, text, x, y, w, h}]  memo cards in mm. They show in Free mode only.
   export  {format, dpi, width_mm, panel_letters}  Figure export; width_mm 0 keeps the actual size of the
           graphs; a new board starts at 90 mm. panel_letters writes (a), (b), (c) at the top-left of each
           card, in board order.
 
 Zoom and pan of the Free view belong to the editor, not to the file.
+
+`OverviewEditor` is a board that is not in the project: it lists every graph of the project, and the trash only
+takes a graph off the Overview. Its settings are kept for the session and never saved; "Save as board" turns
+what it shows into a project board. Its edits go on its own undo stack, which does not mark the project as modified;
+only a change to real graphs (Paste graph format) or items (Save as board) goes on the project stack.
 
 Every change goes through BoardEditor.edit() as one undo step. `install(window)` plugs the editor, the board
 commands and their menu entries into the main window. The layout code is in `xyplane.ui.figure`.
@@ -24,10 +32,10 @@ import uuid
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen, QUndoCommand
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen, QUndoCommand, QUndoStack
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel,
-    QPushButton, QSpinBox, QVBoxLayout, QWidget,
+    QPushButton, QScrollArea, QSpinBox, QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 from xyplane import plot
@@ -35,7 +43,7 @@ from xyplane.model import Board, Folder, Graph
 from xyplane.plot import settings as st
 from xyplane.ui import figure, theme
 from xyplane.ui.commands import Command
-from xyplane.ui.graph import FILE_FILTERS, MERGE_WINDOW_S, SettingsCommand, hub_for
+from xyplane.ui.graph import FILE_FILTERS, MERGE_WINDOW_S, GraphEditor, SettingsCommand, hub_for
 from xyplane.ui.mainwindow import dragged_node_ids, iter_nodes
 from xyplane.ui.properties import clipboard
 
@@ -56,6 +64,8 @@ FREE_MARGIN_PX = 24
 NOTE_SIZE_MM = (45.0, 28.0)
 NOTE_TEXT_MM = 3.4
 NOTE_FILL = "#FFF6C8"
+NOTE_MIN_MM = 5.0
+RESIZE_PX = 10
 
 
 def _number(value, default, lo, hi, cast=float):
@@ -103,6 +113,20 @@ def free_positions(settings):
     return out
 
 
+def free_sizes(settings):
+    """{graph id: (w_mm, h_mm)} of the resized Free cards; entries that are not two positive numbers are dropped."""
+    raw = settings.get("free_size") if isinstance(settings.get("free_size"), dict) else {}
+    out = {}
+    for gid, wh in raw.items():
+        try:
+            w, h = float(wh[0]), float(wh[1])
+        except (TypeError, ValueError, IndexError, KeyError):
+            continue
+        if isinstance(gid, str) and w > 0 and h > 0 and w < 1e5 and h < 1e5:
+            out[gid] = (w, h)
+    return out
+
+
 def notes_of(settings):
     """The memo cards, each with every field filled in. Entries without an id are dropped."""
     out = []
@@ -111,8 +135,8 @@ def notes_of(settings):
             continue
         out.append({"id": raw["id"], "text": str(raw.get("text", "")),
                     "x": _number(raw.get("x"), 0.0, -1e5, 1e5), "y": _number(raw.get("y"), 0.0, -1e5, 1e5),
-                    "w": _number(raw.get("w"), NOTE_SIZE_MM[0], 5.0, 1000.0),
-                    "h": _number(raw.get("h"), NOTE_SIZE_MM[1], 5.0, 1000.0)})
+                    "w": _number(raw.get("w"), NOTE_SIZE_MM[0], NOTE_MIN_MM, 1000.0),
+                    "h": _number(raw.get("h"), NOTE_SIZE_MM[1], NOTE_MIN_MM, 1000.0)})
     return out
 
 
@@ -194,6 +218,7 @@ class BoardEditor(QWidget):
     changed = Signal()
     view_changed = Signal()
     editor_kind = "board"
+    is_overview = False
 
     def __init__(self, board, window):
         super().__init__()
@@ -203,6 +228,7 @@ class BoardEditor(QWidget):
         self.zoom = 1.0
         self.pan = [FREE_MARGIN_PX, FREE_MARGIN_PX]
         self.preview_move = None
+        self.preview_resize = None
         self._scenes = {}
         self.setAcceptDrops(True)
 
@@ -278,17 +304,22 @@ class BoardEditor(QWidget):
     def free_layout_now(self):
         """The Free layout, with the cards of an unfinished drag (`preview_move`) shifted."""
         ls = self.layout_settings()
-        entries, positions = self.entries(), self.free_positions()
-        lay = figure.free_layout(entries, positions, ls["h_offset_mm"], ls["v_offset_mm"])
+        entries, positions, sizes = self.entries(), self.free_positions(), self.free_sizes()
+        if self.preview_resize is not None:
+            sizes[self.preview_resize[0]] = self.preview_resize[1:]
+        lay = figure.free_layout(entries, positions, ls["h_offset_mm"], ls["v_offset_mm"], sizes)
         if self.preview_move is not None:
             ids, _, dx, dy = self.preview_move
             moved = {pl.graph_id: (pl.card.x() + (dx if pl.graph_id in ids else 0.0),
                                    pl.card.y() + (dy if pl.graph_id in ids else 0.0)) for pl in lay.placements}
-            lay = figure.free_layout(entries, moved, ls["h_offset_mm"], ls["v_offset_mm"])
+            lay = figure.free_layout(entries, moved, ls["h_offset_mm"], ls["v_offset_mm"], sizes)
         return lay
 
+    def free_sizes(self):
+        return free_sizes(self.board.settings)
+
     def notes(self):
-        """The memo cards, with the cards of an unfinished drag shifted."""
+        """The memo cards, with the cards of an unfinished drag shifted or resized."""
         out = notes_of(self.board.settings)
         if self.preview_move is not None:
             _, ids, dx, dy = self.preview_move
@@ -296,7 +327,55 @@ class BoardEditor(QWidget):
                 if n["id"] in ids:
                     n["x"] += dx
                     n["y"] += dy
+        if self.preview_resize is not None:
+            for n in out:
+                if n["id"] == self.preview_resize[0]:
+                    n["w"], n["h"] = self.preview_resize[1:]
         return out
+
+    def natural_card_mm(self, graph):
+        """(w, h) in mm of the card of `graph` at its own size."""
+        r = figure.card_rect(self.scene_of(graph))
+        return r.width() / st.PT_PER_MM, r.height() / st.PT_PER_MM
+
+    def card_size_for(self, item_id, w_mm, h_mm):
+        """The size in mm that a card gets when it is resized to about (w_mm, h_mm): memo cards take it within
+        their limits, graph cards keep their aspect. None when `item_id` is not a card of the board."""
+        if any(n["id"] == item_id for n in notes_of(self.board.settings)):
+            return (round(min(max(w_mm, NOTE_MIN_MM), 1000.0), 3), round(min(max(h_mm, NOTE_MIN_MM), 1000.0), 3))
+        graph = next((g for g in self.graphs() if g.id == item_id), None)
+        if graph is None:
+            return None
+        nw, nh = self.natural_card_mm(graph)
+        s = figure.card_scale(nw, nh, (w_mm, h_mm))
+        return round(nw * s, 3), round(nh * s, 3)
+
+    def resize_card(self, item_id, w_mm, h_mm):
+        """Resize a Free graph card or memo card as one undo step. A graph card keeps its aspect: the graph is drawn
+        scaled to fit (w_mm, h_mm). Returns False when nothing changed."""
+        size = self.card_size_for(item_id, w_mm, h_mm) if self.is_free() else None
+        if size is None:
+            return False
+        is_note = any(n["id"] == item_id for n in notes_of(self.board.settings))
+        graph = None if is_note else next(g for g in self.graphs() if g.id == item_id)
+        natural = None if graph is None else tuple(round(v, 3) for v in self.natural_card_mm(graph))
+
+        def fn(s):
+            if is_note:
+                for n in s.get("notes", []):
+                    if n.get("id") == item_id:
+                        n["w"], n["h"] = size
+                return
+            sizes = s.get("free_size") if isinstance(s.get("free_size"), dict) else {}
+            if size == natural:
+                sizes.pop(item_id, None)
+            else:
+                sizes[item_id] = list(size)
+            if sizes:
+                s["free_size"] = sizes
+            else:
+                s.pop("free_size", None)
+        return self.edit("Resize card", fn, key=("resize", item_id))
 
     def free_scale(self):
         """View px per mm in Free mode."""
@@ -355,6 +434,17 @@ class BoardEditor(QWidget):
     def refresh(self, *_):
         self._invalidate()
         self.panel.load()
+        self.push_tree_badges()
+
+    def tree_badges(self):
+        """{graph id: (number, selected)} for the Project tree: the number is the place on the board."""
+        selected = set(self.selected)
+        return {g.id: (i + 1, g.id in selected) for i, g in enumerate(self.graphs())}
+
+    def push_tree_badges(self):
+        """Show the board numbers in the Project tree while this editor is the current one."""
+        if self.main_window.current_editor() is self:
+            self.main_window.set_tree_badges(self.tree_badges())
 
     def _on_graph_changed(self, graph):
         if graph.id in self.board.settings.get("graphs", []):
@@ -391,6 +481,7 @@ class BoardEditor(QWidget):
         self.selected, self.selected_notes = ids, note_ids
         self.canvas.update()
         self.panel.load()
+        self.push_tree_badges()
         self.selection_changed.emit()
 
     def select_all(self):
@@ -406,8 +497,12 @@ class BoardEditor(QWidget):
         fn(after)
         if after == before:
             return False
-        self.main_window.undo_stack.push(BoardCommand(self.hub, self.board, before, after, text, key))
+        self.edit_stack().push(BoardCommand(self.hub, self.board, before, after, text, key))
         return True
+
+    def edit_stack(self):
+        """The undo stack for edits of the board settings."""
+        return self.main_window.undo_stack
 
     def add_graphs(self, graphs, index=None, at=None):
         """Put graphs on the board, at `index` (default: at the end). A graph that is on the board already moves.
@@ -557,6 +652,34 @@ class BoardEditor(QWidget):
         window.open_item(new)
         return new
 
+    def save_as_board(self, selected_only=None):
+        """Add a new project board with the graphs that are shown: the selected ones when `selected_only` is True
+        (default: when two or more are selected), otherwise all. Layout, export settings and, in Free mode, card
+        places and sizes come along. It is one undo step. Returns the new Board, or None when there is nothing to save."""
+        if selected_only is None:
+            selected_only = len(self.selected) > 1
+        graphs = self.selected_graphs() if selected_only else self.graphs()
+        if not graphs:
+            return None
+        keep = {g.id for g in graphs}
+        settings = {"graphs": [g.id for g in graphs], "layout": self.layout_settings(),
+                    "export": self.export_settings()}
+        if self.is_free():
+            # A subset has a different Fit arrangement, so the places on screen are written out.
+            lay = self.free_layout_now()
+            settings["free"] = {pl.graph_id: [round(pl.card.x(), 3), round(pl.card.y(), 3)]
+                                for pl in lay.placements if pl.graph_id in keep}
+            sizes = {gid: list(wh) for gid, wh in self.free_sizes().items() if gid in keep}
+            if sizes:
+                settings["free_size"] = sizes
+            if len(graphs) == len(self.graphs()):
+                settings["notes"] = copy.deepcopy(notes_of(self.board.settings))
+        window = self.main_window
+        board = Board(window.next_name("Board"), settings)
+        window.push_add_nodes([board], "Save as board", folder=window.parent_folder(self.board) or self.project.root)
+        window.status_message(f"Saved {board.name} with {len(graphs)} graph{'s' if len(graphs) != 1 else ''}")
+        return board
+
     def set_export(self, **values):
         unknown = set(values) - set(DEFAULT_EXPORT)
         if unknown:
@@ -641,6 +764,140 @@ class BoardEditor(QWidget):
         return out
 
 
+class OverviewEditor(BoardEditor):
+    """All graphs of the project on one board that is not a project item. A graph that the project gets later joins
+    at the end; the trash takes a graph off the Overview only (`seen` remembers the graphs so that it stays off)."""
+
+    is_overview = True
+
+    def __init__(self, window):
+        graphs = [n.id for n in iter_nodes(window.project.root) if isinstance(n, Graph)]
+        super().__init__(Board("Overview", {"graphs": graphs, "seen": list(graphs)}), window)
+        # The Overview is not saved, so its edits must not mark the project as modified or be undone by a later
+        # Ctrl+Z in a tab. MainWindow.active_undo_stack picks this stack while the Overview is on.
+        self.undo_stack = QUndoStack(self)
+        self.undo_stack.canUndoChanged.connect(lambda _: window.commands.refresh())
+        self.undo_stack.canRedoChanged.connect(lambda _: window.commands.refresh())
+        self._graph_editors = {}
+        self._properties = OverviewPanel(self)
+
+    def edit_stack(self):
+        return self.undo_stack
+
+    def graph_target(self):
+        """The GraphEditor that the graph buttons and Properties act on: it belongs to the selected graph (the one
+        selected last), or is None. The editor has no tab; it is the object that graph commands and the Properties
+        panel talk to, and its edits are project edits on the project undo stack."""
+        by_id = {g.id: g for g in self.selected_graphs()}
+        graph = next((by_id[i] for i in reversed(self.selected) if i in by_id), None)
+        if graph is None:
+            return None
+        ed = self._graph_editors.get(graph.id)
+        if ed is None or ed.graph is not graph:
+            ed = GraphEditor(graph, self.main_window)
+            ed.setParent(self)
+            ed.hide()
+            self._graph_editors[graph.id] = ed
+        return ed
+
+    def properties_widget(self):
+        self.panel.load()
+        self._properties.update_graph()
+        return self._properties
+
+    def sync_graphs(self):
+        """Append the graphs the Overview has not seen yet. It changes the settings without an undo step."""
+        s = self.board.settings
+        seen = s.get("seen") if isinstance(s.get("seen"), list) else []
+        new = [n.id for n in iter_nodes(self.project.root) if isinstance(n, Graph) and n.id not in seen]
+        if new:
+            s["graphs"] = graph_ids(s) + new
+            s["seen"] = seen + new
+
+    def refresh(self, *_):
+        self.sync_graphs()
+        super().refresh()
+
+
+class OverviewPanel(QWidget):
+    """Properties area of the Overview: the Layout panel on top (it folds), and below it the Properties of the
+    selected graph, the same panel that the graph tab shows."""
+
+    LAYOUT_HEIGHT = 260
+
+    def __init__(self, editor):
+        super().__init__()
+        self.editor = editor
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        self.layout_toggle = QToolButton()
+        self.layout_toggle.setObjectName("LayoutToggle")
+        self.layout_toggle.setCheckable(True)
+        self.layout_toggle.setChecked(True)
+        self.layout_toggle.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        self.layout_toggle.setStyleSheet(
+            f"QToolButton#LayoutToggle {{ border: none; border-bottom: 1px solid {theme.LINE}; text-align: left;"
+            f" padding: 6px 12px; font-weight: bold; background: {theme.PANEL}; }}")
+        self.layout_toggle.toggled.connect(self._fold_layout)
+        outer.addWidget(self.layout_toggle)
+
+        self._split = QSplitter(Qt.Vertical)
+        self._split.setChildrenCollapsible(False)
+        self._layout_scroll = QScrollArea()
+        self._layout_scroll.setWidgetResizable(True)
+        self._layout_scroll.setFrameShape(QScrollArea.NoFrame)
+        self._layout_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self._layout_scroll.setWidget(editor.panel)
+        self._split.addWidget(self._layout_scroll)
+
+        lower = QWidget()
+        lower_layout = QVBoxLayout(lower)
+        lower_layout.setContentsMargins(0, 0, 0, 0)
+        lower_layout.setSpacing(0)
+        self.graph_title = QLabel()
+        self.graph_title.setObjectName("PanelTitle")
+        self.graph_title.setContentsMargins(12, 8, 12, 4)
+        lower_layout.addWidget(self.graph_title)
+        self._stack = QStackedWidget()
+        self._hint = QLabel("Select a graph to see its Properties")
+        self._hint.setObjectName("EmptyHint")
+        self._hint.setAlignment(Qt.AlignCenter)
+        self._hint.setWordWrap(True)
+        self._stack.addWidget(self._hint)
+        lower_layout.addWidget(self._stack, 1)
+        self._split.addWidget(lower)
+        self._split.setStretchFactor(0, 0)
+        self._split.setStretchFactor(1, 1)
+        self._split.setSizes([self.LAYOUT_HEIGHT, 400])
+        outer.addWidget(self._split, 1)
+
+        self._fold_layout(True)
+        editor.selection_changed.connect(self.update_graph)
+        self.update_graph()
+
+    def _fold_layout(self, open_):
+        self.layout_toggle.setText(("▾" if open_ else "▸") + "  LAYOUT")
+        self._layout_scroll.setVisible(open_)
+
+    def update_graph(self, *_):
+        """Show the Properties of the selected graph, or a hint when no graph is selected."""
+        target = self.editor.graph_target()
+        if target is None:
+            self.graph_title.setText("")
+            self.graph_title.hide()
+            self._stack.setCurrentWidget(self._hint)
+            return
+        panel = target.properties_widget()
+        if self._stack.indexOf(panel) < 0:
+            self._stack.addWidget(panel)
+        panel.refresh()
+        self._stack.setCurrentWidget(panel)
+        self.graph_title.setText(f"Graph: {target.graph.name}")
+        self.graph_title.show()
+
+
 class BoardCanvas(QWidget):
     """Draws the cards and handles selection, handle drags, Free moves, pan, zoom and drops."""
 
@@ -700,9 +957,30 @@ class BoardCanvas(QWidget):
     def graph_name(self, graph_id):
         return next((g.name for g in self.editor.graphs() if g.id == graph_id), "")
 
-    def hit(self, pos):
-        """('trash', id), ('tab', id), ('note', id), ('card', id) or None."""
+    def resize_handles(self):
+        """[(id, handle rect)] at the bottom-right corner of every selected card in Free mode."""
+        if not self.editor.is_free():
+            return []
         geo = self.geometry_now()
+        rects = [(pl.graph_id, geo.rect_to_view(pl.card)) for pl in geo.layout.placements
+                 if pl.graph_id in self.editor.selected]
+        rects += [(n["id"], self.note_rect(n)) for n in self.editor.notes() if n["id"] in self.editor.selected_notes]
+        return [(i, QRectF(r.right() - RESIZE_PX, r.bottom() - RESIZE_PX, RESIZE_PX, RESIZE_PX)) for i, r in rects]
+
+    def card_origin_mm(self, item_id):
+        """Top-left corner in mm of a graph card or memo card, or None."""
+        for n in self.editor.notes():
+            if n["id"] == item_id:
+                return n["x"], n["y"]
+        pl = next((p for p in self.geometry_now().layout.placements if p.graph_id == item_id), None)
+        return None if pl is None else (pl.card.x(), pl.card.y())
+
+    def hit(self, pos):
+        """('resize', id), ('trash', id), ('tab', id), ('note', id), ('card', id) or None."""
+        geo = self.geometry_now()
+        for item_id, handle in self.resize_handles():
+            if handle.contains(pos):
+                return ("resize", item_id)
         if self._hover is not None:
             pl = next((p for p in geo.layout.placements if p.graph_id == self._hover), None)
             if pl is not None:
@@ -778,6 +1056,10 @@ class BoardCanvas(QWidget):
                 p.drawRect(geo.rect_to_view(lay.expanded(rect)))
         for pl in lay.placements:
             self._paint_handle(p, pl, pl.graph_id in selected)
+        p.setPen(QPen(QColor("#FFFFFF"), 1))
+        p.setBrush(QColor(theme.ORANGE))
+        for _, handle in self.resize_handles():
+            p.drawRect(handle)
         p.end()
 
     def _paint_note(self, p, note, k):
@@ -832,6 +1114,7 @@ class BoardCanvas(QWidget):
                 self._move_press(press, pos)
             return
         hit = self.hit(pos)
+        self.setCursor(Qt.SizeFDiagCursor if hit and hit[0] == "resize" else Qt.ArrowCursor)
         hover = hit[1] if hit and hit[0] in ("tab", "card", "trash") else None
         if hover != self._hover:
             self._hover = hover
@@ -850,6 +1133,15 @@ class BoardCanvas(QWidget):
             self.editor.preview_move = (set(press["ids"]), set(press["notes"]),
                                         (pos.x() - press["start"].x()) / k, (pos.y() - press["start"].y()) / k)
             self._geo = None
+        elif kind == "resize":
+            tl = press["topleft"]
+            at = self.geometry_now().to_board(pos + press["grab"])
+            w, h = at.x() - tl[0], at.y() - tl[1]
+            # A graph card keeps its aspect, so the width alone decides its size.
+            size = self.editor.card_size_for(press["id"], w, h if press["note"] else 1e9)
+            if size is not None:
+                self.editor.preview_resize = (press["id"], *size)
+                self._geo = None
         else:
             self._drag = press
         self.update()
@@ -871,6 +1163,13 @@ class BoardCanvas(QWidget):
                                "pan0": list(self.editor.pan)}
             return
         kind, gid = hit
+        if kind == "resize":
+            corner = dict(self.resize_handles())[gid].bottomRight()
+            # The card follows the corner, not the pointer, so a grab off the corner does not jump.
+            self._press = {"kind": "resize", "id": gid, "start": pos, "pos": pos, "active": False,
+                           "topleft": self.card_origin_mm(gid), "note": gid in self.editor.selected_notes,
+                           "grab": corner - pos}
+            return
         if kind == "trash":
             graph = next((g for g in self.editor.graphs() if g.id == gid), None)
             if graph is not None:
@@ -899,8 +1198,12 @@ class BoardCanvas(QWidget):
     def mouseReleaseEvent(self, event):
         press, self._press, self._drag = self._press, None, None
         preview, self.editor.preview_move = self.editor.preview_move, None
+        resized, self.editor.preview_resize = self.editor.preview_resize, None
         if press is not None and press["active"]:
-            if press["kind"] == "handle":
+            if press["kind"] == "resize":
+                if resized is not None:
+                    self.editor.resize_card(*resized)
+            elif press["kind"] == "handle":
                 self.drop_handle(press["id"], event.position())
             elif press["kind"] == "move" and preview is not None:
                 self.editor.move_items(preview[0], preview[2], preview[3], preview[1])
@@ -1045,6 +1348,13 @@ class BoardPanel(QWidget):
         self.duplicate_button = QPushButton("Duplicate board")
         self.duplicate_button.clicked.connect(lambda: self.editor.duplicate_board())
         outer.addWidget(self.duplicate_button)
+        self.save_board_button = QPushButton("Save as board")
+        self.save_board_button.clicked.connect(lambda: self.editor.save_as_board())
+        outer.addWidget(self.save_board_button)
+        if editor.is_overview:
+            # The Overview is not a project item: it has no memo cards and nothing to duplicate.
+            self.note_button.hide()
+            self.duplicate_button.hide()
 
         outer.addWidget(self._title("Graph format"))
         self.selection_label = QLabel()
@@ -1167,6 +1477,7 @@ class BoardPanel(QWidget):
                 tip = f"Style and layout from {clipboard.graph_source}"
             self.paste_button.setToolTip(tip)
             self.export_button.setEnabled(bool(editor.graphs()))
+            self.save_board_button.setEnabled(bool(editor.graphs()))
             self._update_size()
         finally:
             self._loading = False
@@ -1181,10 +1492,15 @@ def install(window):
     """Register the board editor, the board commands and their Plot > Board menu entries."""
     board_hub_for(window)
     window.register_editor("board", lambda item, win: BoardEditor(item, win))
+    window.register_overview(lambda win: OverviewEditor(win))
     reg = window.commands.register
 
     def in_board():
         return _board_editor(window) is not None
+
+    def in_board_tab():
+        ed = _board_editor(window)
+        return ed is not None and not ed.is_overview
 
     def has_graphs():
         ed = _board_editor(window)
@@ -1222,9 +1538,12 @@ def install(window):
     reg(Command("board.zoom_fit", "Zoom to fit", "Rescale", "", "Show every card on the board",
                 call(lambda ed: ed.zoom_fit()), in_free))
     reg(Command("board.add_note", "Add note", "Note", "", "Put a memo card on the board",
-                call(lambda ed: ed.add_note()), in_board))
+                call(lambda ed: ed.add_note()), in_board_tab))
     reg(Command("board.duplicate", "Duplicate board", "Duplicate", "", "Add a copy of this board to the project",
-                call(lambda ed: ed.duplicate_board()), in_board))
+                call(lambda ed: ed.duplicate_board()), in_board_tab))
+    reg(Command("board.save_as", "Save as board", "New_Board", "",
+                "Add a board with the graphs shown here to the project",
+                call(lambda ed: ed.save_as_board()), has_graphs))
     reg(Command("board.paste_format", "Paste Graph Format", "Paste", "",
                 "Paste the copied graph format on the selected graphs",
                 call(lambda ed: ed.panel.paste()), paste_enabled))
@@ -1234,11 +1553,12 @@ def install(window):
                 call(lambda ed: ed.export_dialog()), has_graphs))
 
     sub = window.menu("Plot").addMenu("Board")
-    for cid in ("board.fit", "board.grid", "board.free", "board.zoom_in", "board.zoom_out", "board.zoom_fit",
-                "board.add_note", "board.duplicate", "board.paste_format", "board.remove", "board.export_figure"):
+    for cid in ("board.save_as", "board.fit", "board.grid", "board.free", "board.zoom_in", "board.zoom_out",
+                "board.zoom_fit", "board.add_note", "board.duplicate", "board.paste_format", "board.remove",
+                "board.export_figure"):
         sub.addAction(window.commands.action(cid))
-    for cid in ("board.fit", "board.grid", "board.free", "board.zoom_in", "board.zoom_out", "board.zoom_fit",
-                "board.add_note", "board.duplicate", "board.paste_format", "board.export_figure"):
+    for cid in ("board.save_as", "board.fit", "board.grid", "board.free", "board.zoom_in", "board.zoom_out",
+                "board.zoom_fit", "board.add_note", "board.duplicate", "board.paste_format", "board.export_figure"):
         window.add_to_toolbar(cid, "board")
 
     def sync(*_):
@@ -1250,6 +1570,7 @@ def install(window):
             editor.changed.connect(sync)
             editor.view_changed.connect(sync)
             editor._synced = True
+        window.set_tree_badges(editor.tree_badges() if isinstance(editor, BoardEditor) else None)
 
     window.current_editor_changed.connect(on_current)
 
