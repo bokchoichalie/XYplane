@@ -41,6 +41,18 @@ _KINDS = {
     "note": (Note, "Note", "Note"),
 }
 
+COPYRIGHT = "Copyright (C) 2026 bokchoichalie"
+
+
+def about_text():
+    # GPL-3.0 section 5(d): an interactive program shows the copyright, the license and the absence of warranty.
+    return (f"{theme.APP_NAME} {__version__}\nScientific graphing & analysis\n\n{COPYRIGHT}\n\n"
+            "This program is free software: you can redistribute it and/or modify it under the terms of the "
+            "GNU General Public License as published by the Free Software Foundation, either version 3 of the "
+            "License, or (at your option) any later version.\n\n"
+            "This program is distributed WITHOUT ANY WARRANTY. See LICENSE.txt and THIRD_PARTY_NOTICES.txt "
+            "next to the program for details.")
+
 
 def kind_of(node):
     for kind, (cls, _, _) in _KINDS.items():
@@ -1515,8 +1527,7 @@ class MainWindow(QMainWindow):
         self._palette.popup()
 
     def _show_about(self):
-        QMessageBox.about(self, f"About {theme.APP_NAME}",
-                          f"{theme.APP_NAME} {__version__}\nScientific graphing & analysis")
+        QMessageBox.about(self, f"About {theme.APP_NAME}", about_text())
 
     def _build_menus(self):
         row = QWidget()
