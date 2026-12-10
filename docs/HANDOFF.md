@@ -21,6 +21,7 @@
 - E1 Assistant 패널을 연결했다. GitHub 목업에 맞춰 모델 표시, 설정 팝업, 승인 카드, 사용량 줄과 입력창을 배치했다. 키는 앱 세션에만 둔다.
 - [Assistant 자연어 테스트 목록](ASSISTANT_TEST_CASES.md)에 연결이 필요한 기능 위주로 한국어 요청 70개와 기대 동작을 기록했다. 열 이름 지정과 동명 열 확인을 먼저 연결할 때 A01~A06을 사용한다. 사례 ID·문장 중복과 문서 링크를 확인했고 전체 offscreen 테스트 770개가 통과했다.
 - [공학 데이터 후처리 자연어 사례](ASSISTANT_ENGINEERING_CASES.md)에 인장시험, 스무딩·FFT·피크, 교정, 피로·수명, 기울기·적분 사례 36개를 추가했다. 기대 동작에 입력 열·단위·계산 구간·되묻기 기준을 적었다. 기존 스무딩·FFT 필터·적분·곡선 평균부터 연결할 수 있다. 사례 구조와 수치 예시를 확인했고 전체 offscreen 테스트 770개가 통과했다.
+- 합성 프로젝트와 로컬 Qwen3.5-9B로 일반 70개·공학 36개 요청을 현재 Assistant에 각각 한 번 보냈다. 프로젝트 편집 74건, 승인 카드 21건, 텍스트만 7건, 호출 후 편집 없음 4건을 관찰했다. 동명 열 요청은 빈 그래프 생성, 스무딩은 선형 피팅, 구간 탄성계수는 축 범위 변경으로 잘못 이어졌다. 이 시험은 미연결 기능의 현재 반응을 확인한 것이다. 연결된 기능 대조군 3건, 공학 계산 직접 검증 11건, 전체 offscreen 테스트 770개가 통과했다.
 - [Assistant 기능 목록](ASSISTANT.md)에 현재 실행할 수 있는 기능과 연결이 필요한 기능을 정리했다. 선택한 시트 열로 산점도 만들기와 선택한 숫자 Y 열 또는 그래프 계열의 선형 피팅을 연결했다. 두 동작을 함께 요청하면 새 그래프에 피팅을 적용하고 프로젝트 Undo 한 단계로 기록한다. 로컬 Qwen3.5-9B로 두 명령을 따로 보낸 경우와 한 문장으로 보낸 경우를 검증했다. 전체 offscreen 테스트 770개 통과.
 - 로컬 Assistant에 기능별 도구를 전달한다. 한 축 범위와 두 축 범위, 자동 스케일, 워크북 만들기 등을 기존 승인·Undo 경로에 연결했다. 동일한 한국어 요청 6개를 각 3회 실행했다. Qwen3.5-2B Q4_K_M은 0/18 → 9/18(5800X CPU, 중앙값 2.225 → 3.135초), Qwen3.5-9B Q4_K_M은 12/18 → 18/18(RTX 3060, 1.600 → 1.130초)였다. 2B는 모호한 요청에 임의의 범위를 적용해 그램 기본 후보 검증이 남았다. 전체 offscreen 테스트 766개 통과.
 - 내장 Assistant에서 클라우드 Nemotron 3.5 Lightning(Kilo Gateway)과 로컬 Qwen3-4B(llama.cpp)로 X축을 1–9로 바꾸고 Undo/Redo와 .xyp 재열기를 확인했다. 패널 사용량은 실제 응답과 각각 일치했다. 클라우드는 입력 533 + 출력 139 = 672 토큰, 비용 USD 0.000000을 표시했다. 로컬은 입력 377 + 출력 40 = 417 토큰을 표시했다. 클라우드 모델에 두 축을 한꺼번에 요청한 시험에서는 X축 호출 한 건만 반환했다.
@@ -155,6 +156,7 @@
 | E1 기능 연결 | Assistant 기능 목록, 선택한 열의 산점도와 선형 피팅 | `docs/ASSISTANT.md`, `ui/assistant.py`, `assistant_provider.py`, `ui/sheet.py`, `tests/test_assistant.py` | 완료. 결합 요청 Undo/Redo, .xyp 재열기, 분리 창·Overview 피팅, 실제 로컬 모델 호출 검증. 전체 770개 테스트 통과 |
 | E1 자연어 시험 목록 | 미연결 기능의 한국어 요청과 채점 기준 | `docs/ASSISTANT_TEST_CASES.md`, `docs/ASSISTANT.md` | 목록 70개 작성 완료. 열 이름 지정과 동명 열 확인부터 기능 연결 및 모델 시험 대기 |
 | E1 공학 후처리 사례 | 공학 용어의 계산 정의와 한국어 요청별 합격 기준 | `docs/ASSISTANT_ENGINEERING_CASES.md`, `docs/ASSISTANT_TEST_CASES.md` | 사례 36개 작성 완료. 스무딩과 탄성계수 등 도구 연결 및 모델 시험 대기 |
+| E1 자연어 기준 시험 | 일반 70개·공학 36개를 현재 로컬 Assistant에서 실행 | `docs/ASSISTANT_TEST_CASES.md`, `docs/ASSISTANT_ENGINEERING_CASES.md` | 완료. 연결이 없는 기능을 요청했을 때 관련 없는 편집이나 승인 카드가 나오는 사례 확인. 기능별 연결과 합격 판정 시험 대기 |
 | E1 후속 | 외부 MCP 서버, 등록 명령과 승인 카드 공유, 요청 단위 Undo | `ui/assistant_mcp.py`, `ui/assistant.py`, `ui/mainwindow.py`, `tests/test_assistant.py` | 완료. Inspector에서 저장 승인·취소, 독립 창과 Overview의 Undo/Redo를 검증했다. Codex CLI 실제 모델에서 축 일괄 변경, 삭제 승인, 완료 상태 조회, Undo/Redo 및 .xyp 재열기를 확인했다. |
 | 배포 | Anthropic·Google 직접 연결, 앱 버전과 릴리스 태그 | `assistant_provider.py`, `xyplane/__init__.py` | `v0.1.0` 릴리스 완료. 직접 연결은 다음 배포 전 확인 |
 | 라이선스 | GPL-3.0 LICENSE, 서드파티 고지, README, About 고지, 빌드 포함 | `LICENSE`, `THIRD_PARTY_NOTICES.txt`, `tools/third_party_notices.py`, `packaging/build.ps1`, `ui/mainwindow.py` | 완료. 저장소 공개 전환은 사용자 요청 후 |
