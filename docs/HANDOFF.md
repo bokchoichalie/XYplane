@@ -6,10 +6,10 @@
 
 ### 안티그래비티에서 이어받기
 
-- 로컬 작업 폴더는 `D:\XYplane`, 브랜치는 `main`이다. 인수인계 기준 구현 커밋은 `7d3f253`(Taguchi L16 기본 열 배치와 저장 호환성)이다. 이 커밋을 포함한 작업은 로컬에 커밋돼 있다.
-- 같은 작업 폴더를 열고 `git status --short --branch`와 `git log --oneline origin/main..HEAD`를 확인한다. GitHub에서만 가져온 사본에는 아직 push하지 않은 로컬 변경이 빠질 수 있다. 원격 반영은 사용자가 요청할 때만 한다.
+- 로컬 작업 폴더는 `D:\XYplane`, 브랜치는 `main`이다. 앞선 인수인계의 구현 기준은 `7d3f253`(Taguchi L16 호환성)이고, 그 이후에 `v0.1.0` 릴리스 태그 `7ae0648`과 목업 후속 작업이 추가됐다.
+- 같은 작업 폴더를 열고 `git status --short --branch`, `git log -8 --oneline --decorate`, `git diff --stat`로 현재 HEAD와 작업 중인 변경을 확인한다. 작업 트리의 미커밋 변경도 인수 범위에 포함하므로 GitHub에서 새로 받은 사본만 보고 현재 코드라고 판단하지 않는다. 기존 변경을 보존하고 원격 반영은 사용자가 요청할 때만 한다.
 - `AGENTS.md` → `CLAUDE.md` → 이 문서 0절 → `DESIGN.md`의 해당 절 → `xyplane/ui/__init__.py` 순서로 읽는다. 화면을 고치면 `docs/mockups/`의 관련 목업도 확인한다.
-- 승인된 미완료 구현 항목은 현재 없다. 아래 순서는 다음 작업이 승인됐을 때의 기준이다. 8절은 알려진 제약을 기록한 곳이며, 사용자와 범위가 정해진 항목부터 수정한다.
+- 먼저 작업 중인 변경의 범위와 테스트 기준선을 확인하고 사용자가 요청한 항목을 이어서 맡는다. 8절은 알려진 제약과 검토 제안을 기록한다.
 
 ### 완료한 동작과 검증 기준
 
@@ -50,7 +50,7 @@
 ### 이어서 할 일
 
 1. **지금**. 최신 로컬 커밋과 offscreen 테스트 기준선을 확인한다. 그다음 사용자가 승인한 작업부터 하나씩 진행한다.
-2. **배포 전으로 이월**. Anthropic·Google은 모의 테스트까지 완료했다. 실제 연결과 도구 호출은 배포 전 단계에서 확인한다. 앱 버전은 현재 `0.1.0`이다. 릴리스 버전이 정해지면 `xyplane/__init__.py` 값과 태그를 맞춘다.
+2. **다음 배포 전 확인**. Anthropic·Google은 모의 테스트까지 완료했다. 실제 연결과 도구 호출은 다음 배포 준비 단계에서 확인한다. 현재 앱 버전과 기존 릴리스 태그는 각각 `0.1.0`, `v0.1.0`이다. 다음 릴리스 버전이 정해지면 `xyplane/__init__.py` 값과 태그를 맞춘다.
 3. **Windows 환경에서 별도 진행**. 실제 화면의 125%·150% DPI, 모니터 이동, 탭 드래그와 Esc 취소, 독립 창의 최소화와 앞뒤 순서를 수동으로 확인한다. Windows 자격 증명 관리자 연동과 exe 빌드·실행 시험도 이 단계에 포함한다. GitHub Release 생성은 사용자 요청 후에 진행한다.
 
 ### 작업을 마칠 때
@@ -141,7 +141,7 @@
 | F2 | 시트 단위 선택, 값 환산, 단위가 다른 수식 열 | `ui/sheet.py`, `units.py` | 완료. 독립 창, Undo/Redo와 .xyp 검증 |
 | E1 | Assistant 패널(Anthropic, Google, OpenAI 호환, 로컬), 세션 키, 승인 카드, 데이터 값 전송 선택 | `ui/assistant.py`, `assistant_provider.py`, `ui/mainwindow.py` | 패널을 목업에 맞춤. 실제 OpenAI 호환 클라우드와 로컬 모델을 검증했다. Anthropic·Google은 모의 테스트 완료, 직접 연결은 배포 전 대기 |
 | E1 후속 | 외부 MCP 서버, 등록 명령과 승인 카드 공유, 요청 단위 Undo | `ui/assistant_mcp.py`, `ui/assistant.py`, `ui/mainwindow.py`, `tests/test_assistant.py` | 완료. Inspector에서 저장 승인·취소, 독립 창과 Overview의 Undo/Redo를 검증했다. Codex CLI 실제 모델에서 축 일괄 변경, 삭제 승인, 완료 상태 조회, Undo/Redo 및 .xyp 재열기를 확인했다. |
-| 배포 | Anthropic·Google 직접 연결, 앱 버전과 릴리스 태그 | `assistant_provider.py`, `xyplane/__init__.py` | 배포 전 대기. 버전·태그는 릴리스 버전 확정 후 맞춤 |
+| 배포 | Anthropic·Google 직접 연결, 앱 버전과 릴리스 태그 | `assistant_provider.py`, `xyplane/__init__.py` | `v0.1.0` 릴리스 완료. 직접 연결은 다음 배포 전 확인 |
 | 라이선스 | GPL-3.0 LICENSE, 서드파티 고지, README, About 고지, 빌드 포함 | `LICENSE`, `THIRD_PARTY_NOTICES.txt`, `tools/third_party_notices.py`, `packaging/build.ps1`, `ui/mainwindow.py` | 완료. 저장소 공개 전환은 사용자 요청 후 |
 | Windows | 실제 DPI·창 동작, 자격 증명 관리자, exe 빌드·실행 시험 | `ui/mainwindow.py`, `ui/assistant.py`, `packaging/` | exe 빌드와 프로세스 유지 확인. 창 제목, 실제 DPI·창 동작, 자격 증명 관리자는 대기 |
 
