@@ -470,10 +470,10 @@ class AnalysisPanel(_Panel):
 class _DetachedWindow(QMainWindow):
     """An independent window sharing the main window's project."""
 
-    def __init__(self, main, editor, node_id, text, icon):
+    def __init__(self, main, editor, node_id, text, icon, tip):
         super().__init__()
         self.main, self.editor, self.node_id = main, editor, node_id
-        self.tab_text, self.tab_icon = text, icon
+        self.tab_text, self.tab_icon, self.tab_tip = text, icon, tip
         self.toolbar_actions = []
         self._done = False
         self.setWindowTitle(f"{text} - {theme.APP_NAME}")
@@ -854,8 +854,8 @@ class MainWindow(QMainWindow):
     def split_orientation(self):
         return self._tab_split.orientation()
 
-    def open_item(self, node):
-        """Open the item in a tab, or switch to its tab when it is open already."""
+    def open_item(self, node, *, after=None):
+        """Open or activate the item, beside `after` if that item is in a main-window tab."""
         if isinstance(node, Folder):
             return None
         self.set_overview(False)
@@ -864,6 +864,10 @@ class MainWindow(QMainWindow):
         if detached is not None:
             self._show_detached(detached)
             return widget
+        anchor = self._open.get(after.id) if after is not None else None
+        area = self._area_of(anchor) if anchor is not None and anchor is not widget else None
+        if area is not None:
+            self._set_active(area)
         if widget is None:
             widget = self._create_editor(node)
             kind = kind_of(node)
@@ -872,7 +876,14 @@ class MainWindow(QMainWindow):
             self._open[node.id] = widget
             widget.setProperty("xyplane_item_id", node.id)
         else:
-            self._set_active(self._area_of(widget))
+            current_area = self._area_of(widget)
+            if area is not None and area is not current_area:
+                self._move_tab(widget, current_area, area)
+            else:
+                self._set_active(current_area)
+        if area is not None:
+            source, target = area.indexOf(widget), area.indexOf(anchor)
+            area.tabBar().moveTab(source, target + (source > target))
         self._tabs.setCurrentWidget(widget)
         self._center.setCurrentIndex(1)
         self._leave_detached()
@@ -880,6 +891,17 @@ class MainWindow(QMainWindow):
         self.raise_()
         self.activateWindow()
         return widget
+
+    def set_editor_tab_label(self, editor, text, tip):
+        """Update a main tab or detached editor's caption as its contents change."""
+        area = self._area_of(editor)
+        if area is not None:
+            index = area.indexOf(editor)
+            area.setTabText(index, text)
+            area.setTabToolTip(index, tip)
+        elif (window := self.detached_window_of(editor)) is not None:
+            window.tab_text, window.tab_tip = text, tip
+            window.setWindowTitle(f"{text} - {theme.APP_NAME}")
 
     def close_item(self, node):
         """Close the tab of the item, or the detached window that shows it."""
@@ -998,14 +1020,14 @@ class MainWindow(QMainWindow):
         if source is None:
             return None
         index = source.indexOf(widget)
-        icon, text = source.tabIcon(index), source.tabText(index)
+        icon, text, tip = source.tabIcon(index), source.tabText(index), source.tabToolTip(index)
         if widget is self.current_editor():
             self._properties.set_widget(None)
         source.removeTab(index)
         if source.count() == 0 and len(self.tab_areas) > 1:
             self._collapse(source)
         node_id = widget.property("xyplane_item_id")
-        win = _DetachedWindow(self, widget, node_id, text, icon)
+        win = _DetachedWindow(self, widget, node_id, text, icon, tip)
         self._detached[node_id] = win
         self._build_detached_window(win)
         win.move(pos - QPoint(40, 16) if pos is not None else self.pos() + QPoint(80 + 30 * len(self._detached), 80))
@@ -1035,7 +1057,7 @@ class MainWindow(QMainWindow):
         self.set_overview(False)
         area = self._active_tabs
         index = area.addTab(editor, icon, text)
-        area.setTabToolTip(index, text)
+        area.setTabToolTip(index, win.tab_tip)
         area.setCurrentWidget(editor)
         self._center.setCurrentIndex(1)
         self.current_editor_changed.emit(self.current_editor())

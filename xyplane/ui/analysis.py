@@ -248,8 +248,7 @@ def _owners(project):
 # Source of a result sheet
 
 def origin_info(project, sheet):
-    """What the source line of a result sheet shows: {"alive", "text", "owner", "record"}. None when the sheet is not
-    a result of an analysis. `alive` is False when the graph or book that started the analysis, or its record, is gone."""
+    """Return the source line, the source record and its analysis title for a result sheet."""
     origin = getattr(sheet, "origin", None)
     if not origin:
         return None
@@ -270,7 +269,9 @@ def origin_info(project, sheet):
                 if col is not None and col.name not in names:
                     names.append(col.name)
         text += f" · {input_sheet.name}" + (f" ({', '.join(names)})" if names else "")
-    return {"alive": True, "text": text, "owner": owner, "record": record}
+    op = OPS.get(record.get("op"))
+    return {"alive": True, "text": text, "owner": owner, "record": record,
+            "analysis_title": op.title if op is not None else None}
 
 
 def show_source(window, sheet):

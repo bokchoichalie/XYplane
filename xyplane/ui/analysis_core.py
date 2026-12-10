@@ -628,7 +628,8 @@ def write(window, title, source, result, place="columns", sheet_name=None, prefi
     existing = result_graph(window.project, record) if graph is None else None
     want_plot = plot is not None and graph is None and bool(result.tables)
     replace_plot = want_plot and existing is not None
-    first = ((record or {}).get("outputs") or {}).get("sheet") is None
+    previous_sheet_id = ((record or {}).get("outputs") or {}).get("sheet")
+    first = previous_sheet_id is None
     if want_plot and sheet_name and first and sheet_name in {s.name for s in book.sheets}:
         raise AnalysisError(f"The book already has a sheet named {sheet_name}.")
 
@@ -761,6 +762,11 @@ def write(window, title, source, result, place="columns", sheet_name=None, prefi
     finally:
         if want_plot:
             stack.endMacro()
+    if follow and graph is not None and out.sheet is not None and out.sheet.id != previous_sheet_id:
+        editor = window.open_item(book, after=graph)
+        if isinstance(editor, SheetEditor):
+            editor.sheet_index = book.sheets.index(out.sheet)
+            editor.after_restore()
     return out
 
 

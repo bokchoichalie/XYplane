@@ -23,8 +23,9 @@
 - PCA 분석은 점수·적재·바이플롯·스크리 중 하나를 그린다. 선택판에서도 네 종류를 고를 수 있다.
 - 빈 프로젝트에서 DOE 계획의 미리보기를 열 수 있다. 계획 Book은 Apply에서만 생성한다. 기존 계획을 다시 적용할 때 새 인자 이름이 사용자 열과 겹치면 오류를 표시하고 기존 데이터와 Undo/Redo 기록을 보존한다.
 - Reliability 메뉴에서 Probability Plot, Reliability and Hazard Plots, Accelerated Life 뒤에 Fatigue 하위 메뉴를 둔다. 독립 창과 Overview에서 같은 순서를 확인했다.
+- 그래프 분석에서 새 결과 시트를 만들면 원본 그래프 바로 오른쪽에 Book 탭을 열어 결과를 표시한다. 기존 Book 탭은 재사용하며 결과 시트 이름과 분석 이름을 탭 제목과 도움말에 표시한다. 원본이나 Book이 독립 창에 있으면 기존 창 배치를 사용한다.
 - Properties의 Plot type에서 통계 그래프를 고르면 원본 시트의 열로 현재 탭을 변환한다. 여러 계열과 축 설정을 Undo 한 번으로 되돌릴 수 있다.
-- 끝난 웨이브: 1, 1b, 2, 3, 4, 5. 최종 offscreen 전체 테스트 697개 통과.
+- 끝난 웨이브: 1, 1b, 2, 3, 4, 5. 최종 offscreen 전체 테스트 703개 통과.
 
 ### 이어서 할 일
 
@@ -101,7 +102,7 @@
 | # | 작업 | 주요 파일 | 상태 |
 |---|---|---|---|
 | A1 | 분석 미리보기 곡선(빨강), 선택 곡선 3 pt, Output의 Show on graph | `plot/render.py`, `ui/graph.py`, `ui/analysis_panel.py` | 완료 |
-| A2 | 결과 시트 맨 위 출처 줄, Show graph, "Source deleted" | `ui/sheet.py`, `ui/analysis_core.py` | 완료(결과 탭을 원본 오른쪽에 여는 것은 못 함: 탭 위치 API 없음) |
+| A2 | 원본 그래프 오른쪽에 결과 시트 열기, 출처 줄, Show graph, "Source deleted" | `ui/mainwindow.py`, `ui/sheet.py`, `ui/analysis_core.py`, `ui/analysis.py` | 완료. 기존 Book 탭 재사용, Undo/Redo, .xyp 재열기, 독립 창과 Overview 검증 |
 | B1 | 보드: Overview 토글, Save as board, 트리 번호 표시, 카드 크기 조절, Full screen, 그래프 도구 | `ui/board.py`, `ui/mainwindow.py`, `ui/graph.py` | 완료. 트리에서 열기, Fit page, 그래프에 주석을 넣고 Undo/Redo 및 .xyp 저장 검증 |
 | B2 | 상태 줄: 화면 배율, 고른 셀 통계(개수, 평균, 표준편차) | `ui/statusbar.py`, `ui/sheet.py`, `ui/graph.py`, `ui/board.py` | 완료 |
 | B3 | 탭 떼어 내기(별도 창) | `ui/mainwindow.py` `_DetachedWindow` | 독립 창 후속 수정 완료 |

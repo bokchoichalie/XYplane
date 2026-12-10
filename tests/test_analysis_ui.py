@@ -204,7 +204,7 @@ def test_graph_source_adds_series(window):
     fit = resolve_series(ColumnIndex(window.project), series[1])
     assert fit.ycol is column(sh, "D_Fit") and fit.xcol is column(sh, "D_FitX")
     assert fit.y.max() == pytest.approx(DECAY.max(), rel=0.05)
-    names = [name for name, _ in window.current_editor().targets()]
+    names = [name for name, _ in window.open_item(g).targets()]
     assert any("Series 2" in n for n in names)
     assert value_of(out.sheet, "Parameter", "t1", "Value") == pytest.approx(4.0, rel=1e-3)
 
@@ -636,6 +636,7 @@ def test_show_on_graph_off_writes_columns_only(window):
 def test_analysis_list_survives_the_xyp_file(window, tmp_path):
     g = decay_graph(window)
     analysis.execute(window, "fit.nl", analysis.source_from_window(window), params={"model": "ExpDec1"})
+    window.open_item(g)
     analysis.run_command(window, analysis.OPS["signal.smooth"])
     path = tmp_path / "project.xyp"
     xypfile.save(window.project, path)
@@ -1392,10 +1393,64 @@ def _graph_result(window):
     sh = window.sheet
     g = graph.create_graph(window, window.book, sh, [column(sh, "A"), column(sh, "D")], "line")
     out = analysis.execute(window, "fit.nl", analysis.source_from_window(window), params={"model": "ExpDec1"})
-    editor = window.open_item(window.book)
-    editor.sheet_index = window.book.sheets.index(out.sheet)
-    editor.after_restore()
+    editor = window.current_editor()
+    assert editor.book is window.book and editor.sheet is out.sheet
     return g, out.sheet, editor
+
+
+@pytest.mark.parametrize("placement", ["closed", "open", "split"])
+def test_applying_graph_analysis_opens_result_next_to_source(window, placement):
+    book_editor = window.open_item(window.book) if placement != "closed" else None
+    g = decay_graph(window)
+    graph_editor = window.current_editor()
+    window.new_item("note")
+    if placement == "split":
+        assert window.split_tab(graph_editor, "right")
+    window.open_item(g)
+    area_count = len(window.tab_areas)
+    analysis.run_command(window, analysis.OPS["fit.nl"])
+    stack = window.undo_stack
+    before = stack.index()
+    window.analysis_panel.apply_button.click()
+
+    editor = window.current_editor()
+    assert editor.book is window.book and (book_editor is None or book_editor is editor)
+    assert len(window.tab_areas) == area_count
+    area = next(area for area in window.tab_areas if area.indexOf(graph_editor) >= 0)
+    result_index = area.indexOf(graph_editor) + 1
+    assert area.widget(result_index) is editor and editor.sheet.origin["owner"] == g.id
+    assert area.tabText(result_index) == editor.sheet.name
+    assert area.tabToolTip(result_index) == "Nonlinear Fit"
+    assert stack.index() == before + 1
+    stack.undo()
+    assert area.tabText(result_index) == window.book.name and len(window.book.sheets) == 1
+    stack.redo()
+    assert len(window.book.sheets) == 2 and len(window.all_editors("book")) == 1
+
+
+@pytest.mark.parametrize("placement", ["detached graph", "detached book", "overview"])
+def test_result_opens_with_detached_windows_or_overview(window, placement):
+    g = decay_graph(window)
+    src = analysis.source_from_window(window)
+    graph_editor = window.current_editor()
+    detached = None
+    if placement == "detached graph":
+        detached = window.detach_tab(graph_editor)
+    elif placement == "detached book":
+        detached = window.detach_tab(window.open_item(window.book))
+    else:
+        board_ui.install(window)
+        assert window.set_overview(True)
+    out = analysis.execute(window, "fit.nl", src, params={"model": "ExpDec1"})
+    editor = window.current_editor()
+    assert editor.book is window.book and editor.sheet is out.sheet
+    if detached is not None:
+        assert detached in window.detached_windows
+        assert detached.editor is (graph_editor if placement == "detached graph" else editor)
+    else:
+        assert not window.overview_active
+    editor.source_button.click()
+    assert window.current_editor() is graph_editor
 
 
 def test_result_sheet_shows_source_line(window):

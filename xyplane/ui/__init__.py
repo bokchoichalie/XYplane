@@ -40,7 +40,10 @@ Project tree                            window.add_nodes(folder_or_None, nodes),
                                          push_add_nodes, so New and Import undo in one step.
 window.parent_folder(node)              The Folder that holds `node`, or None for the root and for unknown nodes.
 window.next_name(label)                 "label N" with N one above the highest "label N" in the project.
-window.open_item(node),window.close_item(node), window.current_editor(), window.current_editor_changed.
+window.open_item(node, after=None), window.close_item(node), window.current_editor(), window.current_editor_changed.
+                                         An item opened with `after` goes to the right of that main-window tab.
+window.set_editor_tab_label(editor, text, tip)
+                                         Update the editor's tab label and tooltip while preserving its item identity.
 window.register_overview(factory)       factory(window) -> QWidget, the Overview workspace; built when Overview is first
                                          turned on. The toolbar button Overview (command view.overview) is enabled once a
                                          factory is registered.
