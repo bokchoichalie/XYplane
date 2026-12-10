@@ -300,7 +300,7 @@ def test_mcp_graph_batch_round_trips_with_one_undo(chat, mcp, location, tmp_path
     assert request("project_summary")["graphs"] == [saved.name]
 
 
-@pytest.mark.parametrize("provider", api.PROVIDERS)
+@pytest.mark.parametrize("provider", ["Anthropic", "Google", "OpenAI compatible"])
 def test_provider_tools_and_usage(monkeypatch, provider):
     args = {"command": "file.new_book"}
     if provider == "Anthropic":
@@ -327,12 +327,70 @@ def test_provider_tools_and_usage(monkeypatch, provider):
                 assert headers["x-goog-api-key"] == "secret" and body["tools"][0]["functionDeclarations"]
                 return {"candidates": [{"content": {"parts": [{"functionCall": {"name": "run_command", "args": args}}]}}],
                         "usageMetadata": {"totalTokenCount": 5}}
-            assert ("Authorization" in headers) == (provider != "Local")
+            assert headers["Authorization"] == "Bearer secret"
             return {"choices": [{"message": {"tool_calls": [{"function": {"name": "run_command",
                                                                           "arguments": json.dumps(args)}}]}}],
                     "usage": {"total_tokens": 5}}
         monkeypatch.setattr(api, "_post", post)
     assert api.request(provider, "model", "https://example.org", "secret", "message", ["file.new_book"])[1:3] == ([args], 5)
+
+
+@pytest.mark.parametrize("location", ["detached", "overview"])
+def test_local_tools_use_registry_and_group_axis_edits(chat, monkeypatch, location, tmp_path):
+    window = chat.window
+    board.install(window)
+    node = window.new_item("graph")
+    if location == "detached":
+        window.detach_tab(window.current_editor())
+    else:
+        window.set_overview(True)
+        window.current_editor().select([node.id])
+    chat.configure("Local", "model", "http://127.0.0.1:18081/v1", "", False)
+
+    def post(provider, url, headers, body):
+        assert provider == "Local" and url.endswith("/v1/chat/completions") and not headers
+        tools = {tool["function"]["name"]: tool["function"] for tool in body["tools"]}
+        assert set(api.LOCAL_TOOLS) == assistant.EDITS | assistant.APPROVAL
+        assert tools["set_axis_range"]["parameters"]["required"] == ["axis", "minimum", "maximum"]
+        assert tools["create_workbook"]["parameters"]["properties"] == {}
+        assert "autoscale_y_axis" in tools
+        assert tools["set_both_axis_ranges"]["parameters"]["required"] == [
+            "x_minimum", "x_maximum", "y_minimum", "y_maximum"]
+        calls = [{"function": {"name": "set_both_axis_ranges", "arguments": json.dumps({
+            "x_minimum": 0, "x_maximum": 8, "y_minimum": 1, "y_maximum": 9})}}]
+        return {"choices": [{"message": {"tool_calls": calls}}], "usage": {"total_tokens": 23}}
+
+    monkeypatch.setattr(api, "_post", post)
+    before = window.undo_stack.index()
+    chat.input.setPlainText("가로는 0부터 8, 세로는 1부터 9까지 맞춰줘.")
+    chat.submit()
+    for _ in range(100):
+        QTest.qWait(10)
+        if chat.job is None:
+            break
+    assert chat.usage.text() == "23 tokens"
+    assert window.undo_stack.index() == before + 1
+    assert node.settings["layers"][0]["y_range"] == [1, 9]
+    window.commands.action("edit.undo").trigger()
+    assert "y_range" not in (node.settings.get("layers") or [{}])[0]
+    window.commands.action("edit.redo").trigger()
+    assert node.settings["layers"][0]["x_range"] == [0, 8]
+    path = tmp_path / "local.xyp"
+    assert window.save_project(path) and window.open_project(path)
+    assert window.project.root.children[0].settings["layers"][0]["y_range"] == [1, 9]
+
+
+@pytest.mark.parametrize("name,args,commands", [
+    ("set_axis_range", {"axis": "x", "minimum": 0}, ["graph.set_range"]),
+    ("set_both_axis_ranges", {"x_minimum": 0, "x_maximum": 8, "y_minimum": 1}, ["graph.set_range"]),
+    ("create_workbook", {"command": "tree.delete"}, ["file.new_book"]),
+    ("delete_selected_items", {}, ["file.new_book"]),
+])
+def test_local_rejects_invalid_or_unavailable_tool_calls(monkeypatch, name, args, commands):
+    calls = [{"function": {"name": name, "arguments": json.dumps(args)}}]
+    monkeypatch.setattr(api, "_post", lambda *args: {"choices": [{"message": {"tool_calls": calls}}]})
+    with pytest.raises(ValueError, match="Invalid command request"):
+        api.request("Local", "model", "http://127.0.0.1/v1", "", "message", commands)
 
 
 @pytest.mark.parametrize("url", ["https://example.org", "http://user@127.0.0.1", "file:///tmp/server"])
