@@ -3,7 +3,7 @@ import re
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QMimeData, QPoint, QRect, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor, QCursor, QDrag, QFont, QGuiApplication, QIcon, QMouseEvent, QPainter, QPen, QPixmap, QUndoCommand, QUndoStack,
 )
@@ -724,6 +724,8 @@ class MainWindow(QMainWindow):
         self._update_toolbar()
         self.refresh_properties(editor)
         self.commands.refresh()
+        if self._compact_panels:
+            QTimer.singleShot(0, self, self._position_panel_overlays)
 
     def all_editors(self, kind=None):
         editors = [area.widget(i) for area in self.tab_areas for i in range(area.count())]
@@ -1564,7 +1566,98 @@ class MainWindow(QMainWindow):
         split.setStretchFactor(2, 0)
         split.setSizes([232, 768, 280])
         self._split = split
-        self.setCentralWidget(split)
+
+        self._compact_panels = False
+        self._normal_panel_widths = (232, 280)
+        split.splitterMoved.connect(self._remember_panel_widths)
+        host = QWidget()
+        row = QHBoxLayout(host)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+        self._panel_buttons = []
+        for side, panel, name, icon in (
+            ("left", left, "Project", "Show_Project_Tree"),
+            ("right", right, "Properties", "Show_Properties"),
+        ):
+            rail = QWidget()
+            rail.setFixedWidth(40)
+            rail.setStyleSheet(f"background: {theme.PANEL};")
+            column = QVBoxLayout(rail)
+            column.setContentsMargins(4, 4, 4, 4)
+            button = TipButton()
+            button.setIcon(theme.icon(icon))
+            button.setAccessibleName(name)
+            button.set_tip(f"{name}\nShow or hide the {name} panel")
+            button.setCheckable(True)
+            button.toggled.connect(lambda visible, p=panel: self._toggle_panel_overlay(p, visible))
+            column.addWidget(button)
+            column.addStretch()
+            self._panel_buttons.append((rail, button, panel))
+            row.addWidget(rail)
+            rail.hide()
+            if side == "left":
+                row.addWidget(split, 1)
+        self.setCentralWidget(host)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if not hasattr(self, "_panel_buttons"):
+            return
+        compact = self.width() <= 1100
+        if compact != self._compact_panels:
+            self._set_compact_panels(compact)
+        if compact:
+            QTimer.singleShot(0, self, self._position_panel_overlays)
+
+    def _set_compact_panels(self, compact):
+        self._compact_panels = compact
+        left, right = self._left_split, self._right_split
+        if compact:
+            for rail, button, panel in self._panel_buttons:
+                panel.hide()
+                panel.setParent(self.centralWidget())
+                rail.show()
+        else:
+            for rail, button, panel in self._panel_buttons:
+                button.setChecked(False)
+                rail.hide()
+            self._split.insertWidget(0, left)
+            self._split.addWidget(right)
+            for panel in (left, right):
+                panel.show()
+            lw, rw = self._normal_panel_widths
+            self._split.setSizes([lw, max(1, self.width() - lw - rw), rw])
+
+    def _remember_panel_widths(self, *_):
+        if not self._compact_panels:
+            left, _, right = self._split.sizes()
+            self._normal_panel_widths = (left, right)
+
+    def show_project_panel(self):
+        if self._compact_panels:
+            self._panel_buttons[0][1].setChecked(True)
+
+    def _toggle_panel_overlay(self, panel, visible):
+        panel.setVisible(visible)
+        if visible:
+            self._position_panel_overlays()
+            panel.raise_()
+
+    def _position_panel_overlays(self):
+        if not self._compact_panels:
+            return
+        host = self.centralWidget()
+        left = self._split.geometry().left()
+        right = self._split.geometry().right() + 1
+        top = 0
+        for tabs in self.tab_areas:
+            editor = tabs.currentWidget()
+            bar = getattr(editor, "page_bar", None)
+            if bar is not None and bar.isVisible():
+                top = max(top, bar.mapTo(host, bar.rect().bottomLeft()).y() + 1)
+        lw, rw = self._normal_panel_widths
+        self._left_split.setGeometry(left, top, lw, max(0, host.height() - top))
+        self._right_split.setGeometry(right - rw, top, rw, max(0, host.height() - top))
 
     def _on_assistant_toggled(self, collapsed):
         if not collapsed:

@@ -48,6 +48,19 @@ def check_layout(scale):
             window.resize(width, 640)
             app.processEvents()
             assert window.width() == width
+            compact = width == 1024
+            assert window._compact_panels == compact
+            if compact:
+                assert not window._tree.isVisible() and not window._properties.isVisible()
+                assert all(button.isVisible() for _, button, _ in window._panel_buttons)
+                window.show_project_panel()
+                assert window._tree.isVisible()
+                window._panel_buttons[1][1].click()
+                app.processEvents()
+                assert window._right_split.y() > bar.mapTo(window.centralWidget(), bar.rect().bottomLeft()).y()
+                assert window._right_split.parentWidget() is window.centralWidget()
+            else:
+                assert window._split.count() == 3 and window._properties.isVisible()
             for widget in (bar.copy, bar.export, props.copy_style, props.copy_all, props.paste):
                 assert QRegion(widget.rect()).subtracted(widget.visibleRegion()).isEmpty(), (width, family, widget)
                 assert widget.width() >= widget.sizeHint().width() - 1, (width, family, widget)
@@ -62,6 +75,10 @@ def check_layout(scale):
                 longest = spin.textFromValue(spin.maximum()) + spin.suffix()
                 assert spin.lineEdit().contentsRect().width() >= spin.fontMetrics().horizontalAdvance(longest)
             bar.page_dialog.hide()
+            if compact:
+                for _, button, _ in window._panel_buttons:
+                    button.click()
+                assert not window._tree.isVisible() and not window._properties.isVisible()
             assert editor.view.width() > 0 and editor.view.height() > 0
             book_editor = window.open_item(book)
             app.processEvents()

@@ -268,6 +268,7 @@ class Assistant(QWidget):
 
     def show_settings(self):
         dialog = Settings(self)
+        self.window.show_project_panel()
         panel = self.window._assistant
         panel.set_collapsed(False)
         dialog.setWindowFlags(Qt.Popup)

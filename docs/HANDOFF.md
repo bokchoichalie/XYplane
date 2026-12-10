@@ -8,6 +8,7 @@
 - F1 완료. 시트를 아래로 스크롤해도 위의 네 머리 행을 편집할 수 있다. Qt가 시트 스타일을 적용한 뒤 여백을 포함한 행 머리글 폭을 잰다.
 - 시트 Unit 행과 Properties에서 단위를 고른다. 같은 종류에는 값 환산과 라벨 변경 선택이 있다. 다른 종류에는 수식을 입력해 새 열을 만든다.
 - D1 검증에서 그래프 입력 칸과 버튼, 시트 머리글이 창 폭 4개와 배율 3개, 글꼴 2종에서 모두 보였다. 페이지 막대는 좁아지면 픽셀 수를 말줄임하고 형식 드롭다운과 `Page…`를 사용한다.
+- 메인 창은 Qt 논리 폭 1100px 이하에서 Project와 Properties를 아이콘 줄로 접는다. 열면 그래프 페이지 막대 아래에 겹치며 넓은 창으로 돌아가면 이전 패널 폭을 복원한다.
 - E1 Assistant 패널을 연결했다. GitHub 목업에 맞춰 모델 표시, 설정 팝업, 승인 카드, 사용량 줄과 입력창을 배치했다. 키는 앱 세션에만 둔다. 제공자 응답을 모의해 검증했다.
 - C4 완료. 범주별 빈도·누적 백분율 파레토와 DOE 효과 파레토를 추가했다. Weibull 확률지, 등고선·반응표면, PCA 점수·바이플롯, 덴드로그램, 산점도 행렬, 주효과와 교호작용을 선택판에 연결했다.
 - Plot 선택판은 검색, 분류 탐색, 선택한 열의 미리보기를 제공한다. Plot 하위 메뉴에서 사용 가능한 종류를 고르면 즉시 그린다.
@@ -21,7 +22,7 @@
 2. **Windows 수동 검증**. 실제 화면의 125%·150% DPI와 모니터 이동, 탭 드래그와 Esc 취소, 독립 창의 최소화와 앞뒤 순서를 확인한다.
 3. **Assistant 후속**. 실제 클라우드·로컬 모델의 도구 호출과 사용량을 확인한다. 외부 MCP 서버와 Windows 자격 증명 관리자 연동이 남았다.
 4. **그래프 후속**. 기존 계열의 Properties에서 통계 그래프로 전환하는 UI가 남았다.
-5. **목업 보완**. 좁은 메인 창의 Project 아이콘 줄과 Properties 겹침을 구현한다.
+5. **Overview 후속**. 트리의 Overview 항목과 일부 그래프 도구가 남아 있다.
 
 ## 1. 먼저 읽을 것
 
@@ -101,7 +102,7 @@
 | C2 | Reliability 메뉴: Weibull, 확률지, 가속 수명, 피로 S–N, 열화, 신뢰성 성장, 시스템 | `calc/reliability.py`, `ui/reliability_ops.py` | 완료 |
 | C3 | Statistics ▸ Multivariate: PCA, 계층 군집, K-means, LDA, PLS, 상관 행렬 | `calc/multivariate.py`, `ui/analysis_ops.py` | 완료 |
 | C4 | Weibull 확률지, 등고선·반응표면, 파레토 2종, PCA 점수·적재·바이플롯·스크리, 덴드로그램, 산점도 행렬, 주효과·교호작용 | `plot/statistical.py`, `plot/render.py`, `ui/picker.py`, 분석 모듈 | 완료. 선택판 검색과 분류 탐색, 하위 메뉴 즉시 그리기 검증 |
-| D1 | 좁은 창과 배율(100/125/150%) 글자 잘림 테스트와 수정 | `ui/graph.py`, `tests/test_window_scaling.py` | 페이지 막대 축약과 24개 조합 검증 완료. 메인 창 패널 축약은 남음 |
+| D1 | 좁은 창과 배율(100/125/150%) 글자 잘림 테스트와 수정 | `ui/graph.py`, `ui/mainwindow.py`, `tests/test_window_scaling.py` | 페이지 막대·패널 축약과 24개 조합 검증 완료. 실제 Windows 모니터 간 전환 검증 대기 |
 | F1 | 시트 머리 행 고정(스크롤해도 Long name, Unit, Comments, F(x)= 행이 위에 남음) | `ui/sheet.py` | 완료. 목업 검토에서 찾은 머리글 잘림 수정 |
 | F2 | 시트 단위 선택, 값 환산, 단위가 다른 수식 열 | `ui/sheet.py`, `units.py` | 완료. 독립 창, Undo/Redo와 .xyp 검증 |
 | E1 | Assistant 패널(Anthropic, Google, OpenAI 호환, 로컬), 세션 키, 승인 카드, 데이터 값 전송 선택 | `ui/assistant.py`, `assistant_provider.py`, `ui/mainwindow.py` | 모델 표시·설정 팝업·승인 카드·입력창을 목업에 맞춤. 실제 모델 연결은 미검증 |
