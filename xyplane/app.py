@@ -1,6 +1,7 @@
 import ctypes
 import sys
 import traceback
+from pathlib import Path
 
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
@@ -45,6 +46,32 @@ def build_window(project=None):
     return window
 
 
+def startup_file_arg(argv):
+    """Return the first non-flag file path passed on the command line, or None."""
+    for raw in argv[1:]:
+        text = str(raw).strip()
+        if not text or text.startswith("-"):
+            continue
+        return Path(text)
+    return None
+
+
+def open_startup_arg(window, argv):
+    """Open a project or supported data file passed via command-line arguments."""
+    path = startup_file_arg(argv)
+    if path is None:
+        return False
+    suffix = path.suffix.lower()
+    if suffix == ".xyp":
+        return bool(window.open_project(path))
+    from xyplane.ui import importer
+    supported = importer.CSV_SUFFIXES + importer.EXCEL_SUFFIXES + (importer.OPJU_SUFFIX,)
+    if suffix in supported:
+        return importer.handle_drop(window, [str(path)]) > 0
+    window.show_error(f"Could not open {path.name}.", "Unsupported file type.")
+    return False
+
+
 def main():
     if sys.platform == "win32":
         # Without its own AppUserModelID, Windows groups the window under
@@ -81,6 +108,8 @@ def main():
 
     step("Ready", 100)
     splash.finish(window)
+    opened_from_cli = open_startup_arg(window, sys.argv)
     window.start_autosave()
-    window.check_recovery()
+    if not opened_from_cli:
+        window.check_recovery()
     return app.exec()

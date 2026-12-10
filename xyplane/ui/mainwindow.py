@@ -5,7 +5,9 @@ import sys
 from contextlib import contextmanager
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QMimeData, QPoint, QRect, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import (
+    QEvent, QMimeData, QObject, QPoint, QRect, QRunnable, QSize, Qt, QThreadPool, QTimer, QUrl, Signal,
+)
 from PySide6.QtGui import (
     QBrush, QColor, QCursor, QDesktopServices, QDrag, QFont, QGuiApplication, QIcon, QMouseEvent, QPainter, QPen,
     QPixmap, QUndoCommand, QUndoStack,
@@ -18,7 +20,7 @@ from PySide6.QtWidgets import (
 
 from shiboken6 import isValid
 
-from xyplane import __version__, crashlog, prefs, recovery, xypfile
+from xyplane import __version__, crashlog, prefs, recovery, updater, xypfile
 from xyplane.model import Board, Book, Column, Folder, Graph, Note, Project, Sheet
 from xyplane.ui import theme
 from xyplane.ui.commands import Command, CommandButton, CommandPalette, CommandRegistry, TipButton
@@ -590,6 +592,19 @@ def books_used_by_graph(project, graph):
     return [b for b in iter_nodes(project.root) if isinstance(b, Book) and any(g is graph for g in graphs_using_book(project, b))]
 
 
+class _UpdateCheckSignals(QObject):
+    finished = Signal(object)
+
+
+class _UpdateCheckWorker(QRunnable):
+    def __init__(self, signals):
+        super().__init__()
+        self.signals = signals
+
+    def run(self):
+        self.signals.finished.emit(updater.check_latest_version())
+
+
 class _ProjectUndoStack(QUndoStack):
     _group_title = None
     _group_started = False
@@ -726,6 +741,7 @@ class MainWindow(QMainWindow):
         self._autosave_active = False
         self._autosave_timer = QTimer(self)
         self._autosave_timer.timeout.connect(self.save_recovery_backup)
+        self._update_check_running = False
 
         self.commands = CommandRegistry(self)
         self.commands.registered.connect(lambda c: self.addAction(self.commands.action(c.id)))
@@ -1688,8 +1704,8 @@ class MainWindow(QMainWindow):
                   lambda: QDesktopServices.openUrl(QUrl("https://bokchoichalie.github.io/XYplane/"))))
         r(Command("help.shortcuts", "Keyboard Shortcuts", "", "", "Show keyboard shortcuts",
                   self._show_shortcuts))
-        r(Command("help.updates", "Check for Updates", "", "", "Open releases page to check for updates",
-                  lambda: QDesktopServices.openUrl(QUrl("https://github.com/bokchoichalie/XYplane/releases"))))
+        r(Command("help.updates", "Check for Updates", "", "", "Check GitHub for a newer version of XYplane",
+                  self.check_for_updates))
         r(Command("help.report", "Report a Problem", "", "", "Open GitHub issues to report a problem",
                   lambda: QDesktopServices.openUrl(QUrl("https://github.com/bokchoichalie/XYplane/issues"))))
         r(Command("help.logs", "Open Logs Folder", "", "", "Open the folder where crash logs are saved",
@@ -1796,6 +1812,62 @@ class MainWindow(QMainWindow):
         directory = crashlog.logs_dir()
         directory.mkdir(parents=True, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(directory)))
+
+    def check_for_updates(self):
+        if self._update_check_running:
+            return
+        self._update_check_running = True
+        self.status_message("Checking for updates…")
+        signals = _UpdateCheckSignals(self)
+        worker = _UpdateCheckWorker(signals)
+        signals.finished.connect(self._on_update_check_finished)
+        signals.finished.connect(signals.deleteLater)
+        QThreadPool.globalInstance().start(worker)
+
+    def _on_update_check_finished(self, result):
+        if not isValid(self):
+            return
+        self._update_check_running = False
+        if result.status == "update_available":
+            box = QMessageBox(
+                QMessageBox.Information,
+                theme.APP_NAME,
+                "A new version of XYplane is available.",
+                QMessageBox.NoButton,
+                self,
+            )
+            box.setInformativeText(
+                f"Current version: {result.current_version}\nLatest version: {result.latest_version}"
+            )
+            download_btn = box.addButton("Download", QMessageBox.AcceptRole)
+            box.addButton("Close", QMessageBox.RejectRole)
+            box.setDefaultButton(download_btn)
+            box.exec()
+            if box.clickedButton() == download_btn:
+                QDesktopServices.openUrl(QUrl(result.release_url))
+            self.status_message(f"Update available: {result.latest_version}")
+        elif result.status == "up_to_date":
+            QMessageBox.information(
+                self,
+                theme.APP_NAME,
+                f"XYplane is up to date.\n\nCurrent version: {result.current_version}",
+            )
+            self.status_message("XYplane is up to date")
+        else:
+            box = QMessageBox(
+                QMessageBox.Warning,
+                theme.APP_NAME,
+                "Could not check for updates.",
+                QMessageBox.NoButton,
+                self,
+            )
+            box.setInformativeText(result.error)
+            open_btn = box.addButton("Open Releases Page", QMessageBox.AcceptRole)
+            box.addButton("Close", QMessageBox.RejectRole)
+            box.exec()
+            if box.clickedButton() == open_btn:
+                QDesktopServices.openUrl(QUrl(updater.RELEASES_PAGE_URL))
+            self.status_message("Could not check for updates")
 
     def save_window_state(self, settings=None):
         prefs.save_window_state(self, settings)
