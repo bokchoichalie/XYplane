@@ -16,12 +16,13 @@ import json
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Callable, Optional
 
 import numpy as np
 from PySide6.QtGui import QUndoCommand
 from shiboken6 import isValid
 
+from xyplane.calc import doe
 from xyplane.model import Book, Column, Folder, Graph, Sheet
 from xyplane.plot.data import ColumnIndex, resolve
 from xyplane.ui.graph import MERGE_WINDOW_S, hub_for, push_settings
@@ -30,6 +31,95 @@ from xyplane.ui.sheet import SheetEditor, refresh_book_editors, restore_book, sn
 
 class AnalysisError(ValueError):
     """The input cannot be analyzed. The message is shown to the user."""
+
+
+@dataclass
+class Field:
+    """One parameter. kind: int, float, optfloat (blank means automatic), choice, bool, text, multi."""
+
+    key: str
+    label: str
+    kind: str
+    default: object = None
+    choices: tuple = ()
+    lo: float = 0.0
+    hi: float = 1e12
+    decimals: int = 4
+    when: tuple = None
+    tip: str = ""
+
+
+@dataclass
+class Input:
+    """One input column. kind: x (numeric, or row numbers), opt (numeric or none), num, any, nums (several
+    numeric columns)."""
+
+    key: str
+    label: str
+    kind: str
+
+
+@dataclass
+class Op:
+    """`design` True: run() also gets inp["design"], the DOE design of the book that holds the input columns.
+    `make` set: the operation has no input columns; make(params) returns a Made and Apply adds it as a new book."""
+
+    id: str
+    title: str
+    menu: tuple
+    prefix: str
+    run: Callable
+    inputs: tuple = ()
+    fields: tuple = ()
+    tables: bool = False
+    curves: bool = False
+    tip: str = ""
+    design: bool = False
+    make: Callable = None
+
+    def defaults(self):
+        return {f.key: (list(f.default) if f.kind == "multi" else f.default) for f in self.fields}
+
+    def resolve(self, params):
+        """The parameters with defaults filled in and every value converted to its kind."""
+        given = dict(params or {})
+        unknown = set(given) - {f.key for f in self.fields}
+        if unknown:
+            raise AnalysisError(f"Unknown parameter: {sorted(unknown)[0]}")
+        out = self.defaults()
+        for f in self.fields:
+            if f.key not in given:
+                continue
+            v = given[f.key]
+            try:
+                if f.kind == "int":
+                    v = int(v)
+                elif f.kind == "float":
+                    v = float(v)
+                elif f.kind == "optfloat":
+                    v = None if v is None or v == "" else float(v)
+                elif f.kind == "bool":
+                    v = bool(v)
+                elif f.kind == "text":
+                    v = str(v)
+                elif f.kind == "multi":
+                    v = list(v)
+            except (TypeError, ValueError):
+                raise AnalysisError(f"{f.label} must be a number.") from None
+            if f.kind == "choice" and v not in [c for c, _ in f.choices]:
+                raise AnalysisError(f"Unknown {f.label.lower()}: {v}")
+            out[f.key] = v
+        return out
+
+
+@dataclass
+class Made:
+    """What a `make` operation builds: the columns of the first sheet and the book meta (for example "doe")."""
+
+    prefix: str
+    columns: list
+    meta: dict = field(default_factory=dict)
+    sheet_name: str = "Sheet1"
 
 
 @dataclass
@@ -59,11 +149,14 @@ class Curve:
 
 @dataclass
 class Result:
-    """What an analysis calculated. `tables` are (column name, values) pairs; they become a new sheet."""
+    """What an analysis calculated. `tables` are (column name, values) pairs; they become a new sheet.
+    `graph` asks for a new Graph of table columns: {name, x_title, y_title, x_scale, y_scale, series: [{x, y,
+    kind, name, style}]} where x and y are table column names. A graph source ignores it."""
 
     tables: list = field(default_factory=list)
     curves: list = field(default_factory=list)
     note: str = ""
+    graph: Optional[dict] = None
 
 
 @dataclass
@@ -72,6 +165,7 @@ class Outcome:
     columns: list
     series: list
     graph: object
+    plot: object = None
 
     def message(self, title):
         parts = []
@@ -81,6 +175,8 @@ class Outcome:
             parts.append(f"{len(self.columns)} column{'s' if len(self.columns) != 1 else ''}")
         if self.series:
             parts.append(f"{len(self.series)} graph series")
+        if self.plot is not None:
+            parts.append(f"graph {self.plot.name}")
         return f"{title}: added " + ", ".join(parts) if parts else f"{title}: done"
 
 
@@ -127,6 +223,12 @@ def default_inputs(op, source):
     in_sheet = [c for c in sheet.columns if c.is_numeric]
     candidates = ([c for c in numeric if c.role != "X"] or numeric
                   or [c for c in in_sheet if c.role != "X"] or in_sheet)
+    plan = source.book.meta.get("doe") if op.design else None
+    if plan:
+        # The factor columns are not responses, so a design analysis starts from the other columns.
+        skip = {"Run order", *(f["name"] for f in plan["factors"])}
+        candidates = ([c for c in numeric if c.name not in skip] or [c for c in in_sheet if c.name not in skip]
+                      or candidates)
     out, used = {}, []
     for spec in op.inputs:
         if spec.kind == "x":
@@ -154,6 +256,24 @@ def default_inputs(op, source):
             out[spec.key] = col
             used.append(col)
     return out
+
+
+def design_for(project, chosen, index=None):
+    """The DOE design of the book that holds the chosen columns."""
+    index = index or ColumnIndex(project)
+    for value in chosen.values():
+        for col in (value if isinstance(value, list) else [value]):
+            owner = index.owner.get(col.id) if col is not None else None
+            if owner is not None and owner[0].meta.get("doe"):
+                return doe.from_meta(owner[0].meta["doe"])
+    raise AnalysisError("The input columns must be in a design table made with DOE > Create Design.")
+
+
+def run_op(project, op, chosen, params, index=None):
+    """op.run(), with the design of the input book added for an operation that needs it."""
+    if op.design:
+        chosen = {**chosen, "design": design_for(project, chosen, index)}
+    return op.run(chosen, params)
 
 
 def check_inputs(op, inputs):
@@ -305,19 +425,20 @@ def to_array(values):
 def _snapshot(book, graph):
     # Columns change in place on a recalculation, so the book snapshot keeps their values and labels.
     return (snapshot_book(book), copy.deepcopy(graph.settings) if graph is not None else None,
-            copy.deepcopy(book.meta.get("analyses")))
+            copy.deepcopy(book.meta.get("analyses")), copy.deepcopy(book.meta.get("doe")))
 
 
 def _restore(book, graph, snap):
-    sheets, settings, analyses = snap
+    sheets, settings, analyses, plan = snap
     restore_book(book, sheets)
     if graph is not None and settings is not None:
         graph.settings.clear()
         graph.settings.update(copy.deepcopy(settings))
-    if analyses is None:
-        book.meta.pop("analyses", None)
-    else:
-        book.meta["analyses"] = copy.deepcopy(analyses)
+    for key, value in (("analyses", analyses), ("doe", plan)):
+        if value is None:
+            book.meta.pop(key, None)
+        else:
+            book.meta[key] = copy.deepcopy(value)
 
 
 def _show(window, book, graph, show=None):
@@ -432,15 +553,53 @@ def _report_columns(result, origin):
     return cols
 
 
+def _series_dict(book, sheet, x_ref, ycol, name):
+    s = {"book": book.name, "sheet": sheet.name, "x": x_ref.name if x_ref else "", "y": ycol.name,
+         "y_id": ycol.id, "kind": "line", "style": {"linewidth": 1.5}, "layer": 0, "name": name}
+    if x_ref is not None:
+        s["x_id"] = x_ref.id
+    return s
+
+
+def _plot_graph(window, book, sheet, spec):
+    """A new Graph of columns of the result sheet, as the `graph` of a Result describes."""
+    by_name = {c.name: c for c in sheet.columns}
+    series = []
+    for item in spec["series"]:
+        xcol, ycol = by_name.get(item["x"]), by_name.get(item["y"])
+        if xcol is None or ycol is None:
+            continue
+        series.append({"book": book.name, "sheet": sheet.name, "x": xcol.name, "y": ycol.name, "x_id": xcol.id,
+                       "y_id": ycol.id, "kind": item.get("kind", "line"), "style": dict(item.get("style") or {}),
+                       "layer": 0, "name": item.get("name", ycol.name)})
+    layer = {k: spec[k] for k in ("x_title", "y_title", "x_scale", "y_scale") if spec.get(k)}
+    return Graph(window.next_name("Graph"), {"series": series, "layers": [layer]})
+
+
+def graph_exists(project, record):
+    """True when the Graph that an earlier Apply of this record made is still in the project."""
+    graph_id = ((record or {}).get("outputs") or {}).get("graph")
+    stack = [project.root]
+    while graph_id and stack:
+        for node in stack.pop().children:
+            if isinstance(node, Folder):
+                stack.append(node)
+            elif isinstance(node, Graph) and node.id == graph_id:
+                return True
+    return False
+
+
 def write(window, title, source, result, place="columns", sheet_name=None, prefix="Result", x_col=None,
-          owner=None, record=None, applied=None, form=None, follow=True):
+          owner=None, record=None, applied=None, form=None, follow=True, show=True, plot=None):
     """Add the result to the source book: the tables as a new sheet, the curves as new columns of the source
-    sheet (place 'columns') or in a new sheet (place 'sheet'). A graph source also gets the curves as series.
+    sheet (place 'columns') or in a new sheet (place 'sheet'). A graph source also gets the curves as series
+    when `show` is True.
 
     With a `record` that was applied before, the columns it wrote are updated in place, so graph series that
     show them keep their style. The record then gets the ids of the columns and `applied`, and it joins the
     list of `owner` when it is not there yet. `form` (input ids, parameters, place) is stored into the record
-    inside the same undo step, so saving the form and applying it undo together."""
+    inside the same undo step, so saving the form and applying it undo together.
+    `plot` (the `graph` of a Result) adds a new Graph of the result tables, in the same undo step."""
     if not result.tables and not result.curves:
         raise AnalysisError("The analysis gave no result.")
     if place not in ("columns", "sheet"):
@@ -448,6 +607,10 @@ def write(window, title, source, result, place="columns", sheet_name=None, prefi
     book, sheet, graph = source.book, source.sheet, source.graph
     origin = (f"From {(graph.name if graph is not None else book.name)} · {sheet.name} "
               f"({', '.join(c.name for c in source.columns)})")
+    want_plot = plot is not None and graph is None and bool(result.tables)
+    first = ((record or {}).get("outputs") or {}).get("sheet") is None
+    if want_plot and sheet_name and first and sheet_name in {s.name for s in book.sheets}:
+        raise AnalysisError(f"The book already has a sheet named {sheet_name}.")
 
     def change():
         if form and record is not None:
@@ -474,7 +637,7 @@ def write(window, title, source, result, place="columns", sheet_name=None, prefi
             else:
                 live = set(old_cols.values())
                 new_sheet.columns = cols + [c for c in new_sheet.columns if c.id in live]
-        added, series, new_cols = [], [], {}
+        added, series, new_cols, shown = [], [], {}, []
         target = None
         if result.curves:
             target = sheets.get(old.get("target")) if old else None
@@ -513,14 +676,11 @@ def write(window, title, source, result, place="columns", sheet_name=None, prefi
                         own[key] = put(f"x{i}", curve.x, "X", curve.x_name or f"{curve.name}X")
                     x_ref = own[key]
                 ycol = put(f"y{i}", curve.y, "Y", curve.name, long_name=curve.long_name, comments=curve.comment)
-                if graph is not None and curve.plot and not any(
+                shown.append({"y": ycol.id, "x": x_ref.id if x_ref is not None else None, "plot": bool(curve.plot),
+                              "name": curve.long_name or curve.name})
+                if graph is not None and show and curve.plot and not any(
                         isinstance(s, dict) and s.get("y_id") == ycol.id for s in graph.settings.get("series", [])):
-                    s = {"book": book.name, "sheet": target.name, "x": x_ref.name if x_ref else "", "y": ycol.name,
-                         "y_id": ycol.id, "kind": "line", "style": {"linewidth": 1.5}, "layer": 0,
-                         "name": curve.long_name or curve.name}
-                    if x_ref is not None:
-                        s["x_id"] = x_ref.id
-                    series.append(s)
+                    series.append(_series_dict(book, target, x_ref, ycol, curve.long_name or curve.name))
             if series:
                 graph.settings.setdefault("series", []).extend(series)
         stale = {cid for key, cid in old_cols.items() if key not in new_cols}
@@ -530,12 +690,62 @@ def write(window, title, source, result, place="columns", sheet_name=None, prefi
             if graph is not None:
                 graph.settings["series"] = [s for s in graph.settings.get("series", [])
                                             if not (isinstance(s, dict) and s.get("y_id") in stale)]
+        node = _plot_graph(window, book, new_sheet, plot) if want_plot and new_sheet is not None else None
         if record is not None:
             record["outputs"] = {"sheet": new_sheet.id if new_sheet is not None else None,
-                                 "target": target.id if target is not None else None, "cols": new_cols}
+                                 "target": target.id if target is not None else None, "cols": new_cols,
+                                 "curves": shown}
+            if node is not None:
+                record["outputs"]["graph"] = node.id
+            elif old.get("graph"):
+                record["outputs"]["graph"] = old["graph"]
             record["applied"] = applied
             if owner is not None and not any(r is record for r in store(owner)):
                 store(owner).append(record)
-        return Outcome(new_sheet, added, series, graph)
+        return Outcome(new_sheet, added, series, graph, node)
 
-    return commit(window, title, book, graph, change, follow)
+    stack = window.undo_stack
+    if want_plot:
+        stack.beginMacro(title)
+    try:
+        out = commit(window, title, book, graph, change, follow)
+        if out.plot is not None:
+            window.push_add_nodes([out.plot], f"Plot {out.plot.name}")
+    finally:
+        if want_plot:
+            stack.endMacro()
+    return out
+
+
+def set_show(window, owner, record_id, show, form=None):
+    """Add the result curves of an applied analysis to its graph, or take them off, as one undo step. The result
+    columns stay. `form` (the record fields of the panel form) is stored in the same step."""
+    if not isinstance(owner, Graph):
+        raise AnalysisError("Only an analysis of a graph shows its result on the graph.")
+    record = find_record(owner, record_id)
+    book, _ = find_sheet(window.project, record.get("sheet")) if record else (None, None)
+    if book is None:
+        raise AnalysisError("The sheet of the analysis no longer exists.")
+
+    def change():
+        live = find_record(owner, record_id)
+        if form:
+            live.update(copy.deepcopy(form))
+        live["show"] = bool(show)
+        shown = ((live.get("outputs") or {}).get("curves")) or []
+        holder = {c.id: (s, c) for s in book.sheets for c in s.columns}
+        series = owner.settings.setdefault("series", [])
+        ids = {item["y"] for item in shown}
+        if show:
+            have = {s.get("y_id") for s in series if isinstance(s, dict)}
+            for item in shown:
+                if not item["plot"] or item["y"] in have or item["y"] not in holder:
+                    continue
+                target, ycol = holder[item["y"]]
+                x_ref = holder[item["x"]][1] if item.get("x") in holder else None
+                series.append(_series_dict(book, target, x_ref, ycol, item["name"]))
+        else:
+            series[:] = [s for s in series if not (isinstance(s, dict) and s.get("y_id") in ids)]
+
+    return commit(window, "Show analysis on graph" if show else "Hide analysis from graph", book, owner, change,
+                  follow=False)

@@ -251,6 +251,49 @@ def test_resolve_reads_names_from_ids(project):
     assert (b, sh, x.name, y.name, e.name) == (book, sheet, "A", "C", "D")
 
 
+# Overlays
+
+def red_pixels(image):
+    return sum(1 for x in range(image.width()) for y in range(image.height())
+               if (c := QColor(image.pixel(x, y))).red() > 200 and c.green() < 90 and c.blue() < 90)
+
+
+def paint_with(graph, project, overlays, w=400, h=300):
+    image = QImage(w, h, QImage.Format_ARGB32)
+    image.fill(0xFFFFFFFF)
+    p = QPainter(image)
+    plot.render(graph, project, p, QRectF(0, 0, w, h), overlays=overlays)
+    p.end()
+    return image
+
+
+def test_overlay_draws_above_the_series_without_changing_the_graph(project):
+    g = graph_of(series("line", style={"color": "#0000FF", "linewidth": 1.0}))
+    before = copy.deepcopy(g.settings)
+    x = np.linspace(0, 10, 21)
+    curve = {"x": x, "y": 100 - x * 5, "color": "#E53935", "width": 2.0}
+    assert red_pixels(paint(g, project)) == 0
+    assert red_pixels(paint_with(g, project, [curve])) > 50
+    assert g.settings == before
+
+
+def test_overlay_of_a_series_is_drawn_thicker_in_its_own_color(project):
+    g = graph_of(series("line", style={"color": "#0000FF", "linewidth": 1.0}))
+    plain = paint(g, project)
+    thick = paint_with(g, project, [{"series": 0, "width": 3.0}])
+
+    def blue(image):
+        return sum(1 for x in range(image.width()) for y in range(image.height())
+                   if QColor(image.pixel(x, y)).blue() > 200 and QColor(image.pixel(x, y)).red() < 90)
+    assert blue(thick) > blue(plain)
+
+
+def test_export_ignores_overlays(project, tmp_path):
+    g = graph_of(series("line", style={"color": "#0000FF", "linewidth": 1.0}))
+    image = plot.render_image(g, project, 100)
+    assert red_pixels(image) == 0
+
+
 # Export
 
 @pytest.mark.parametrize("fmt,magic", [("png", b"\x89PNG"), ("svg", b"<?xml"), ("pdf", b"%PDF")])

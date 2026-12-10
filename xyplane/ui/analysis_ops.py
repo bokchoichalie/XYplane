@@ -4,8 +4,6 @@ An Op is data plus one run(inputs, params) -> Result function. The ANALYSIS pane
 and the tests call run() through analysis.execute() without a panel. Run functions never touch the project."""
 
 import re
-from dataclasses import dataclass
-from typing import Callable
 
 import numpy as np
 from scipy import stats as sps
@@ -13,82 +11,10 @@ from scipy.interpolate import CubicSpline
 from scipy.signal import hilbert
 
 from xyplane.calc import analysis as calc_analysis
-from xyplane.calc import fitter, hypotest, peaks, regress, signals, stats
-from xyplane.ui.analysis_core import AnalysisError, Curve, Result
-
-
-@dataclass
-class Field:
-    """One parameter. kind: int, float, optfloat (blank means automatic), choice, bool, text, multi."""
-
-    key: str
-    label: str
-    kind: str
-    default: object = None
-    choices: tuple = ()
-    lo: float = 0.0
-    hi: float = 1e12
-    decimals: int = 4
-    when: tuple = None
-    tip: str = ""
-
-
-@dataclass
-class Input:
-    """One input column. kind: x (numeric, or row numbers), opt (numeric or none), num, any, nums (several
-    numeric columns)."""
-
-    key: str
-    label: str
-    kind: str
-
-
-@dataclass
-class Op:
-    id: str
-    title: str
-    menu: tuple
-    prefix: str
-    run: Callable
-    inputs: tuple = ()
-    fields: tuple = ()
-    tables: bool = False
-    curves: bool = False
-    tip: str = ""
-
-    def defaults(self):
-        return {f.key: (list(f.default) if f.kind == "multi" else f.default) for f in self.fields}
-
-    def resolve(self, params):
-        """The parameters with defaults filled in and every value converted to its kind."""
-        given = dict(params or {})
-        unknown = set(given) - {f.key for f in self.fields}
-        if unknown:
-            raise AnalysisError(f"Unknown parameter: {sorted(unknown)[0]}")
-        out = self.defaults()
-        for f in self.fields:
-            if f.key not in given:
-                continue
-            v = given[f.key]
-            try:
-                if f.kind == "int":
-                    v = int(v)
-                elif f.kind == "float":
-                    v = float(v)
-                elif f.kind == "optfloat":
-                    v = None if v is None or v == "" else float(v)
-                elif f.kind == "bool":
-                    v = bool(v)
-                elif f.kind == "text":
-                    v = str(v)
-                elif f.kind == "multi":
-                    v = list(v)
-            except (TypeError, ValueError):
-                raise AnalysisError(f"{f.label} must be a number.") from None
-            if f.kind == "choice" and v not in [c for c, _ in f.choices]:
-                raise AnalysisError(f"Unknown {f.label.lower()}: {v}")
-            out[f.key] = v
-        return out
+from xyplane.calc import fitter, hypotest, multivariate, peaks, regress, signals, stats
+from xyplane.ui.analysis_core import AnalysisError, Curve, Field, Input, Op, Result
+from xyplane.ui.doe_ops import DOE_OPS, DOE_ORDER
+from xyplane.ui.reliability_ops import RELIABILITY_OPS, RELIABILITY_ORDER
 
 
 # Helpers
@@ -893,6 +819,183 @@ def _run_corr_coef(inp, p):
                    ("p-value", [r[4] for r in rows])], note=f"{label} correlation of {', '.join(c.name for c in cols)}")
 
 
+# Multivariate
+
+def _complete_rows(cols, min_cols=1, extra=None):
+    """(names, matrix of the rows where every column is a number, row mask). `extra` is a list of per-row flags
+    that must also hold. The mask has one item per row of the shortest column."""
+    if len(cols) < min_cols:
+        raise AnalysisError(f"Select at least {min_cols} column{'s' if min_cols != 1 else ''}.")
+    n = min(len(c.values) for c in cols)
+    if extra is not None:
+        n = min(n, len(extra))
+    arr = np.column_stack([_numeric(c)[:n].astype(float) for c in cols])
+    mask = np.isfinite(arr).all(axis=1)
+    if extra is not None:
+        mask &= np.asarray(extra, dtype=bool)[:n]
+    return [c.name for c in cols], arr[mask], mask
+
+
+def _calc(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except ValueError as e:
+        raise AnalysisError(str(e)) from None
+
+
+def _names(cols):
+    return ", ".join(c.name for c in cols)
+
+
+def _run_pca(inp, p):
+    cols = inp["cols"]
+    names, a, mask = _complete_rows(cols, 2)
+    r = _calc(multivariate.pca, a, p["standardize"], p["ncomp"] or None)
+    k = r["loadings"].shape[1]
+    pcs = [f"PC{j + 1}" for j in range(k)]
+    count = len(r["eigenvalues"])
+    tables = [("Component", list(range(1, count + 1))), ("Eigenvalue", r["eigenvalues"]),
+              ("Explained Variance", r["explained"]), ("Cumulative Variance", r["cumulative"]),
+              ("Variable", names)] + [(pc, r["loadings"][:, j]) for j, pc in enumerate(pcs)]
+    if k >= 2:
+        # Arrows run from the origin to each variable; a blank row lets one line series draw all of them.
+        ax, ay = [], []
+        for u, v in r["biplot_loadings"][:, :2]:
+            ax += [0.0, u, np.nan]
+            ay += [0.0, v, np.nan]
+        tables += [("Biplot Score PC1", r["biplot_scores"][:, 0]), ("Biplot Score PC2", r["biplot_scores"][:, 1]),
+                   ("Biplot Variable", names), ("Biplot Loading PC1", r["biplot_loadings"][:, 0]),
+                   ("Biplot Loading PC2", r["biplot_loadings"][:, 1]), ("Biplot Arrow X", ax), ("Biplot Arrow Y", ay)]
+    text = f"PCA of {_names(cols)}, {'standardized' if p['standardize'] else 'centered'}, {len(a)} observations"
+    curves = [Curve(f"PCA_{pc}", _spread(mask, r["scores"][:, j]), long_name=f"{pc} score", comment=text, plot=False)
+              for j, pc in enumerate(pcs)]
+    return Result(tables, curves, text)
+
+
+_LINKAGE_LABEL = (("single", "Single"), ("complete", "Complete"), ("average", "Average"), ("ward", "Ward"))
+_METRIC_LABEL = (("euclidean", "Euclidean"), ("sqeuclidean", "Squared Euclidean"), ("cityblock", "City block"),
+                 ("chebyshev", "Chebyshev"), ("correlation", "Correlation"), ("cosine", "Cosine"))
+
+
+def _run_hcluster(inp, p):
+    cols = inp["cols"]
+    names, a, mask = _complete_rows(cols, 1)
+    # The form hides Distance for Ward linkage, so a value left over from an earlier choice must not apply.
+    metric = "euclidean" if p["method"] == "ward" else p["metric"]
+    r = _calc(multivariate.hcluster, a, p["method"], metric, p["nclusters"], p["standardize"])
+    z = r["linkage"]
+    rows = np.flatnonzero(mask) + 1
+    n = len(rows)
+
+    def joined(idx):
+        # Observations use sheet row numbers like Leaf Row. A merged cluster gets a number after the last row,
+        # so it cannot collide with a row of the sheet.
+        idx = idx.astype(int)
+        return np.where(idx < n, rows[np.minimum(idx, n - 1)], mask.size + (idx - n) + 1)
+    tables = [("Step", list(range(1, len(z) + 1))), ("Joined A", joined(z[:, 0])), ("Joined B", joined(z[:, 1])),
+              ("Distance", z[:, 2]), ("Size", z[:, 3]),
+              ("Leaf Order", list(range(1, len(r["leaves"]) + 1))), ("Leaf Row", rows[r["leaves"]]),
+              ("Dendrogram X", r["dendrogram_x"]), ("Dendrogram Y", r["dendrogram_y"])]
+    tables += _kv([("Clusters", p["nclusters"]), ("Cophenetic Correlation", r["cophenetic"])], "Item", "Value")
+    label = dict(_LINKAGE_LABEL)[p["method"]].lower()
+    text = f"{label} linkage clustering of {_names(cols)}, {dict(_METRIC_LABEL)[metric].lower()} distance"
+    return Result(tables, [Curve("HClust_Cluster", _spread(mask, r["labels"].astype(float)),
+                                 long_name="Cluster number", comment=text, plot=False)], text)
+
+
+def _run_kmeans(inp, p):
+    cols = inp["cols"]
+    names, a, mask = _complete_rows(cols, 1)
+    r = _calc(multivariate.kmeans, a, p["k"], p["seed"], p["max_iter"])
+    k = p["k"]
+    tables = [("Cluster", list(range(1, k + 1))), ("Size", r["sizes"])]
+    tables += [(f"Center {n}", r["centers"][:, j]) for j, n in enumerate(names)]
+    tables += _kv([("Inertia", r["inertia"]), ("Iterations", r["iterations"])], "Item", "Value")
+    text = f"K-means clustering of {_names(cols)}, k = {k}"
+    return Result(tables, [Curve("KMeans_Cluster", _spread(mask, r["labels"] + 1.0), long_name="Cluster number",
+                                 comment=text, plot=False)], text)
+
+
+def _group_labels(col, n):
+    """Text label of each row of a group column, None where the value is missing."""
+    if col.is_numeric:
+        return [None if np.isnan(v) else f"{v:g}" for v in col.values[:n]]
+    return [str(v) if str(v) != "" else None for v in col.values[:n]]
+
+
+def _run_lda(inp, p):
+    g, cols = inp["g"], inp["cols"]
+    if any(c is g for c in cols):
+        raise AnalysisError("The group column cannot also be a feature column.")
+    n = min([len(g.values)] + [len(c.values) for c in cols])
+    labels = _group_labels(g, n)
+    names, a, mask = _complete_rows(cols, 1, [v is not None for v in labels])
+    kept = [labels[i] for i in np.flatnonzero(mask)]
+    r = _calc(multivariate.lda, a, kept, p["priors"])
+    classes = r["classes"]
+    m = r["axes"].shape[1]
+    lds = [f"LD{j + 1}" for j in range(m)]
+    tables = [("Class", classes), ("Constant", r["constants"])]
+    tables += [(f"Function {c}", r["coefficients"][:, j]) for j, c in enumerate(names)]
+    tables += [("Axis Variable", names)] + [(f"Axis {ld}", r["axes"][:, j]) for j, ld in enumerate(lds)]
+    tables += [("Axis", list(range(1, m + 1))), ("Axis Eigenvalue", r["eigenvalues"]),
+               ("Axis Proportion", r["proportion"])]
+    tables += [("Actual", classes)] + [(f"Predicted {c}", r["confusion"][:, j]) for j, c in enumerate(classes)]
+    correct = int(np.trace(r["confusion"]))
+    tables += _kv([("Accuracy", r["accuracy"]), ("Correct", correct), ("Observations", len(a))], "Item", "Value")
+    text = f"Discriminant analysis of {g.name} by {_names(cols)}"
+    pred = np.full(n, "", dtype=object)
+    pred[np.flatnonzero(mask)] = r["predicted"]
+    curves = [Curve("LDA_Predicted", [str(v) for v in pred], long_name=f"Predicted {g.name}", comment=text,
+                    plot=False)]
+    curves += [Curve(f"LDA_{ld}", _spread(mask, r["scores"][:, j]), long_name=f"{ld} score", comment=text, plot=False)
+               for j, ld in enumerate(lds)]
+    return Result(tables, curves, text)
+
+
+def _run_pls(inp, p):
+    y, xs = inp["y"], inp["xs"]
+    if any(c is y for c in xs):
+        raise AnalysisError("The dependent column cannot also be an independent column.")
+    names, a, mask = _complete_rows(list(xs) + [y], 2)
+    r = _calc(multivariate.pls, a[:, :-1], a[:, -1], p["ncomp"], p["standardize"])
+    k = p["ncomp"]
+    coef = r["coefficients"][:, 0]
+    tables = [("Variable", names[:-1]), ("Coefficient", coef),
+              ("Component", list(range(1, k + 1))), ("R2 of X", r["r2x"]), ("Cumulative R2 of X", r["cumulative_r2x"]),
+              ("R2 of Y", r["r2y"]), ("Cumulative R2 of Y", r["cumulative_r2y"])]
+    sse = float(((a[:, -1] - r["predicted"][:, 0]) ** 2).sum())
+    tables += _kv([("Intercept", float(r["intercept"][0])), ("R-Square", float(r["r2"][0])),
+                   ("Root MSE", float(np.sqrt(sse / max(len(a) - k - 1, 1)))), ("Components", k),
+                   ("Observations", len(a))], "Item", "Value")
+    text = f"PLS regression of {y.name} on {_names(xs)}, {k} components"
+    curves = [Curve(f"{y.name}_PLSFit", _spread(mask, r["predicted"][:, 0]), long_name=f"Predicted {y.name}",
+                    comment=text, plot=False),
+              Curve(f"{y.name}_PLSResid", _spread(mask, a[:, -1] - r["predicted"][:, 0]),
+                    long_name=f"Residual of {y.name}", comment=text, plot=False)]
+    curves += [Curve(f"PLS_T{j + 1}", _spread(mask, r["scores"][:, j]), long_name=f"Component {j + 1} score",
+                     comment=text, plot=False) for j in range(k)]
+    return Result(tables, curves, text)
+
+
+def _run_corr_matrix(inp, p):
+    cols = inp["cols"]
+    if len(cols) < 2:
+        raise AnalysisError("Select at least 2 columns.")
+    n = min(len(c.values) for c in cols)
+    a = np.column_stack([_numeric(c)[:n].astype(float) for c in cols])
+    names = [c.name for c in cols]
+    r = _calc(multivariate.correlation_matrix, a, p["method"])
+    pairs = multivariate.scatter_pairs(a, p["method"])
+    tables = [("Variable", names)] + [(nm, r["r"][:, j]) for j, nm in enumerate(names)]
+    tables += [("Pair X", [names[q["i"]] for q in pairs]), ("Pair Y", [names[q["j"]] for q in pairs]),
+               ("Pair N", [q["n"] for q in pairs]), ("Pair Coefficient", [q["r"] for q in pairs]),
+               ("Pair p-value", [q["p"] for q in pairs]), ("Pair Slope", [q["slope"] for q in pairs]),
+               ("Pair Intercept", [q["intercept"] for q in pairs])]
+    label = dict(_COEFFICIENTS)[p["method"]]
+    return Result(tables, note=f"{label} correlation matrix of {_names(cols)}")
+
+
 # Registry
 
 def _opt(key, label, tip="", when=None):
@@ -1215,6 +1318,38 @@ _OPS = (
        (Input("y", "Column", "num"),),
        (Field("alpha", "Significance level", "choice", 0.05, ((0.1, "0.1"), (0.05, "0.05"), (0.01, "0.01"))),),
        tables=True, tip="Dixon's Q test for an outlier, 3 to 10 values"),
+    Op("stats.pca", "Principal Component Analysis", ("Statistics", "Multivariate"), "PCA", _run_pca,
+       (Input("cols", "Variables", "nums"),),
+       (Field("standardize", "Standardize the variables", "bool", True),
+        Field("ncomp", "Components", "int", 0, lo=0, hi=1000, tip="0: all components")),
+       tables=True, curves=True, tip="Scores, loadings, explained variance, scree and biplot data"),
+    Op("stats.hcluster", "Hierarchical Clustering", ("Statistics", "Multivariate"), "HClust", _run_hcluster,
+       (Input("cols", "Variables", "nums"),),
+       (Field("method", "Linkage", "choice", "average", _LINKAGE_LABEL),
+        Field("metric", "Distance", "choice", "euclidean", _METRIC_LABEL, when=("method", ("single", "complete", "average"))),
+        Field("nclusters", "Clusters", "int", 3, lo=1, hi=100000),
+        Field("standardize", "Standardize the variables", "bool", False)),
+       tables=True, curves=True, tip="Cluster rows, with the linkage table and dendrogram coordinates"),
+    Op("stats.kmeans", "K-Means Clustering", ("Statistics", "Multivariate"), "KMeans", _run_kmeans,
+       (Input("cols", "Variables", "nums"),),
+       (Field("k", "Clusters (k)", "int", 3, lo=1, hi=100000),
+        Field("seed", "Random seed", "int", 1, lo=0, hi=2_000_000_000),
+        Field("max_iter", "Maximum iterations", "int", 100, lo=1, hi=100000)),
+       tables=True, curves=True, tip="Cluster rows around k centers"),
+    Op("stats.lda", "Discriminant Analysis", ("Statistics", "Multivariate"), "LDA", _run_lda,
+       (Input("g", "Group", "any"), Input("cols", "Variables", "nums")),
+       (Field("priors", "Prior probabilities", "choice", "proportional",
+              (("proportional", "Group sizes"), ("equal", "Equal"))),),
+       tables=True, curves=True, tip="Linear discriminant functions, classification table and accuracy"),
+    Op("stats.pls", "PLS Regression", ("Statistics", "Multivariate"), "PLS", _run_pls,
+       (Input("y", "Dependent (Y)", "num"), Input("xs", "Independent", "nums")),
+       (Field("ncomp", "Components", "int", 2, lo=1, hi=1000),
+        Field("standardize", "Standardize the variables", "bool", True)),
+       tables=True, curves=True, tip="Partial least squares regression (NIPALS)"),
+    Op("stats.corrmatrix", "Correlation Matrix", ("Statistics", "Multivariate"), "CorrMatrix", _run_corr_matrix,
+       (Input("cols", "Variables", "nums"),),
+       (Field("method", "Coefficient", "choice", "pearson", _COEFFICIENTS[:2]),),
+       tables=True, tip="Correlation of every pair of columns, with scatter matrix data"),
     Op("stats.anova1", "One-Way ANOVA", ("Statistics", "ANOVA"), "OneWayANOVA", _run_anova1,
        (Input("cols", "Groups (one column each)", "nums"),),
        (_ALPHA, Field("tukey", "Tukey comparison", "bool", True), Field("bonferroni", "Bonferroni comparison", "bool", False)),
@@ -1239,9 +1374,12 @@ _ORDER = (
     "curve.normalize",
     "stats.t1", "stats.t2", "stats.paired", "stats.normality", "stats.corr", "stats.grubbs", "stats.qtest",
     "stats.anova1", "stats.anova2",
-)
-_BY_ID = {op.id: op for op in _OPS}
+    "stats.pca", "stats.hcluster", "stats.kmeans", "stats.lda", "stats.pls", "stats.corrmatrix",
+) + DOE_ORDER + RELIABILITY_ORDER
+_BY_ID = {op.id: op for op in _OPS + DOE_OPS + RELIABILITY_OPS}
 assert sorted(_ORDER) == sorted(_BY_ID), "every operation needs a place in _ORDER"
 OPS = {op_id: _BY_ID[op_id] for op_id in _ORDER}
 SUBMENUS = {"Analyze": ("Recent", "Fitting", "Signal", "Calculus", "Peaks", "Curves", "Data Reduction"),
-            "Statistics": ("Recent", "Descriptive", "Tests", "ANOVA")}
+            "Statistics": ("Recent", "Descriptive", "Tests", "ANOVA", "Multivariate"),
+            "DOE": ("Recent", "Create Design", "Modify Design", "Analyze", "Plots", "Optimize"),
+            "Reliability": ("Recent", "Life Data", "Fatigue")}

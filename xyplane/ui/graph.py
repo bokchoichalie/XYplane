@@ -184,7 +184,7 @@ class GraphView(QWidget):
         page = QRectF(origin, QSizeF(scene.page_w * s, scene.page_h * s))
         p.setPen(QColor(theme.LINE2))
         p.drawRect(page.adjusted(-1, -1, 1, 1))
-        plot.draw_scene(scene, p, page)
+        plot.draw_scene(scene, p, page, self.editor.overlays)
         p.setRenderHints(QPainter.Antialiasing)
         p.translate(origin)
         p.scale(s, s)
@@ -394,6 +394,7 @@ class GraphEditor(QWidget):
         self.show_selection = True
         self.export_format, self.export_dpi = "png", 300
         self._scene = None
+        self.overlays = []
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -429,6 +430,12 @@ class GraphEditor(QWidget):
         self._invalidate()
         self.page_bar.load()
         self.properties.refresh()
+
+    def set_overlays(self, overlays):
+        """Show temporary curves above the series (see plot.render.draw_scene). They live only on screen: they
+        are not in Graph.settings, so undo, saving, Copy and Export never see them."""
+        self.overlays = list(overlays or [])
+        self.view.update()
 
     def _on_graph_changed(self, graph):
         if graph is not self.graph:

@@ -4,12 +4,18 @@ AnalysisPanel(window, apply, status)   `apply(window, owner, record)` runs and w
                                         `status(project, record, index)` gives its state.
 The panel puts itself into window.set_analysis_widget() while a graph or a book is the current editor and takes
 itself out for other editors. Its form edits the record directly (input column ids, parameters), so the record
-always holds the form; Apply writes the result and Revert goes back to the last applied form."""
+always holds the form; Apply writes the result and Revert goes back to the last applied form.
+
+While the record of a graph is a Preview (or Changed), the panel calculates it again on every form edit and shows
+the curves as red overlays on the graph tab (GraphEditor.set_overlays). The chosen analysis also gets its
+applied series drawn at 3 pt. Overlays are never written to the model."""
 
 import copy
 import logging
+import time
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QTimer, Qt
+from shiboken6 import isValid
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
@@ -18,11 +24,21 @@ from PySide6.QtWidgets import (
 from xyplane.model import Book
 from xyplane.plot.data import ColumnIndex
 from xyplane.ui import theme
-from xyplane.ui.analysis_core import AnalysisError, edit_records, find_record, find_sheet, next_sheet_name, records
+from xyplane.ui.analysis_core import (
+    AnalysisError, check_inputs, edit_records, find_record, find_sheet, next_sheet_name, records, resolve_inputs,
+    run_op, set_show,
+)
 from xyplane.ui.analysis_ops import OPS
 from xyplane.ui.graph import GraphEditor, hub_for
 
 log = logging.getLogger(__name__)
+
+PREVIEW_COLOR = "#E53935"
+PREVIEW_WIDTH_PT = 1.5
+CHOSEN_WIDTH_PT = 3.0
+# A calculation slower than this waits PREVIEW_DELAY_MS after the last edit, so typing stays smooth.
+PREVIEW_SLOW_S = 0.05
+PREVIEW_DELAY_MS = 150
 
 ROW_NUMBER = "(row number)"
 NO_COLUMN = "(none)"
@@ -143,6 +159,13 @@ class AnalysisPanel(QWidget):
         self._busy = False
         self.fields = {}
         self.inputs = {}
+        self.show_box = None
+        self._overlay_editor = None
+        self._preview_cost = 0.0
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(PREVIEW_DELAY_MS)
+        self._timer.timeout.connect(self.update_overlays)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(8, 8, 8, 8)
@@ -224,12 +247,87 @@ class AnalysisPanel(QWidget):
         self.list.setVisible(bool(recs))
         self._scroll.setVisible(bool(recs))
         self._build_form()
+        self._schedule_overlays()
 
     def _on_item(self, item, _previous=None):
         if self._loading or item is None:
             return
         self.current = item.data(Qt.UserRole)
         self._build_form()
+        self._schedule_overlays()
+
+    # Overlays on the graph
+
+    def _graph_editor(self):
+        editor = self._window.current_editor()
+        if isinstance(editor, GraphEditor) and self.owner is not None and editor.graph is self.owner:
+            return editor
+        return None
+
+    def _schedule_overlays(self):
+        if self._preview_cost < PREVIEW_SLOW_S:
+            self._timer.stop()
+            self.update_overlays()
+        else:
+            self._timer.start()
+
+    def update_overlays(self):
+        """Put the preview curve and the emphasis of the chosen analysis on the graph tab of the owner, and take
+        the overlays off a tab the panel left."""
+        previous, self._overlay_editor = self._overlay_editor, self._graph_editor()
+        if previous is not None and previous is not self._overlay_editor and isValid(previous):
+            previous.set_overlays([])
+        editor = self._overlay_editor
+        if editor is None:
+            return
+        overlays = []
+        rec = self.record()
+        op = OPS.get(rec.get("op")) if rec else None
+        if op is not None and rec.get("show", True):
+            overlays = self._chosen_overlays(rec) + self._preview_overlays(rec, op)
+        editor.set_overlays(overlays)
+
+    def _chosen_overlays(self, rec):
+        written = set(((rec.get("outputs") or {}).get("cols") or {}).values())
+        series = self.owner.settings.get("series", [])
+        return [{"series": i, "width": CHOSEN_WIDTH_PT} for i, s in enumerate(series)
+                if isinstance(s, dict) and s.get("y_id") in written]
+
+    def _preview_overlays(self, rec, op):
+        """The curves the analysis would write, from the record as it is now. A form that cannot be calculated
+        gives no curve and its message under the form."""
+        if not op.curves or self.status(rec) not in ("Preview", "Changed"):
+            # An op without result curves has nothing to draw, so its calculation waits for Apply.
+            return []
+        start = time.perf_counter()
+        try:
+            index = ColumnIndex(self._window.project)
+            chosen = resolve_inputs(op, rec.get("inputs", {}), index)
+            check_inputs(op, chosen)
+            result = run_op(self._window.project, op, chosen, op.resolve(rec.get("params")), index)
+        except ValueError as e:
+            if self.error is not None:
+                self.error.setText(str(e))
+            return []
+        except Exception:
+            log.exception("analysis preview %s failed", op.id)
+            return []
+        finally:
+            self._preview_cost = time.perf_counter() - start
+        x_col = chosen.get("x")
+        out = []
+        for curve in result.curves:
+            if not curve.plot:
+                continue
+            y = curve.y
+            if curve.x is not None:
+                x = curve.x
+            elif x_col is not None:
+                x = x_col.values[:len(y)]
+            else:
+                x = range(1, len(y) + 1)
+            out.append({"x": x, "y": y, "color": PREVIEW_COLOR, "width": PREVIEW_WIDTH_PT})
+        return out
 
     def _update_states(self):
         index = ColumnIndex(self._window.project)
@@ -269,7 +367,7 @@ class AnalysisPanel(QWidget):
     def _build_form(self):
         self._clear_form()
         self.fields, self.inputs = {}, {}
-        self.place = self.sheet_name = self.apply_button = self.revert_button = self.error = None
+        self.place = self.sheet_name = self.apply_button = self.revert_button = self.error = self.show_box = None
         rec = self.record()
         if rec is None:
             return
@@ -327,13 +425,20 @@ class AnalysisPanel(QWidget):
         for value, label in PLACES:
             self.place.addItem(label, value)
         self.place.setCurrentIndex(max(0, self.place.findData(rec.get("place", "columns"))))
+        self.show_box = QCheckBox()
+        self.show_box.setChecked(bool(rec.get("show", True)))
+        self.show_box.setToolTip("Add the result curves to the graph, or take them off. Applied results change at once")
         self.sheet_name = QLineEdit(rec.get("sheet_name") or "")
         self.sheet_name.setPlaceholderText(next_sheet_name(book, op.prefix) if book is not None else "")
         self.sheet_name.setToolTip("Name of the sheet that holds the result")
         if op.curves:
             form.addRow("Curves", self.place)
             self.place.currentIndexChanged.connect(self._on_edit)
-        form.addRow("Result sheet", self.sheet_name)
+            if self.owner is not None and not isinstance(self.owner, Book):
+                form.addRow("Show on graph", self.show_box)
+                self.show_box.toggled.connect(self._on_edit)
+        if op.make is None:
+            form.addRow("Result sheet", self.sheet_name)
         self.sheet_name.textChanged.connect(self._on_edit)
         # Where the result lives is fixed by the first Apply; a later Apply updates it in place.
         self.place.setEnabled(not applied)
@@ -392,7 +497,7 @@ class AnalysisPanel(QWidget):
             self.error.setText(str(e))
             return None
         self.error.setText("")
-        values = {"inputs": inputs, "params": params}
+        values = {"inputs": inputs, "params": params, "show": self.show_box.isChecked()}
         if rec.get("applied") is None:
             values["place"] = self.place.currentData() or "columns"
             values["sheet_name"] = self.sheet_name.text().strip() or None
@@ -409,9 +514,22 @@ class AnalysisPanel(QWidget):
             return False
         values = self._form_values(rec, op)
         if values is None:
+            if self._overlay_editor is not None:
+                self._overlay_editor.set_overlays([])
             return False
+        if rec.get("applied") is not None and values["show"] != rec.get("show", True) and not isinstance(self.owner, Book):
+            # An applied result follows the box at once: the series come or go in the same undo step as the form.
+            self._busy = True
+            try:
+                set_show(self._window, self.owner, rec["id"], values["show"], values)
+            finally:
+                self._busy = False
+            self._update_states()
+            self.update_overlays()
+            return True
         self._edit(rec["id"], "Edit analysis", lambda r: r.update(copy.deepcopy(values)), key=f"analysis:{rec['id']}")
         self._update_states()
+        self._schedule_overlays()
         return True
 
     def _edit(self, record_id, text, change, key=None):

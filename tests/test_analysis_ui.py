@@ -3,8 +3,11 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_QPA_FONTDIR", "C:/Windows/Fonts")
 
+import copy
+
 import numpy as np
 import pytest
+from PySide6.QtGui import QColor, QGuiApplication, QImage
 from PySide6.QtWidgets import QApplication
 
 from xyplane.calc import analysis as calc_analysis
@@ -70,13 +73,30 @@ def test_install_fills_menus(window):
     assert analyze["Data Reduction"] == ["By Group\u2026", "Evenly Spaced\u2026", "Duplicate X\u2026"]
     assert "Trace Interpolation\u2026" in analyze["Curves"] and "3D Interpolation\u2026" in analyze["Curves"]
     stat = {a.text(): [i.text() for i in a.menu().actions()] for a in window.menu("Statistics").actions()}
-    assert list(stat) == ["Recent", "Descriptive", "Tests", "ANOVA"]
+    assert list(stat) == ["Recent", "Descriptive", "Tests", "ANOVA", "Multivariate"]
+    assert stat["Multivariate"] == ["Principal Component Analysis…", "Hierarchical Clustering…",
+                                    "K-Means Clustering…", "Discriminant Analysis…", "PLS Regression…",
+                                    "Correlation Matrix…"]
     assert "2D Frequency\u2026" in stat["Descriptive"] and "Distribution\u2026" in stat["Descriptive"]
     assert "Correlation Coefficient\u2026" in stat["Tests"]
     assert "Grubbs Test\u2026" in stat["Tests"] and "Two-Way ANOVA\u2026" in stat["ANOVA"]
-    for name in ("DOE", "Reliability"):
-        assert [a.text() for a in window.menu(name).actions()] == ["Not available yet"]
-    assert not window.commands.get("doe.unavailable").is_enabled()
+    doe_menu = {a.text(): [i.text() for i in a.menu().actions()] for a in window.menu("DOE").actions()}
+    assert list(doe_menu) == ["Recent", "Create Design", "Modify Design", "Analyze", "Plots", "Optimize"]
+    assert doe_menu["Create Design"] == ["Full Factorial…", "Fractional Factorial…", "Taguchi Array…",
+                                         "Central Composite…", "Box–Behnken…"]
+    assert doe_menu["Modify Design"] == ["Add Center Points…", "Randomize Run Order"]
+    assert doe_menu["Analyze"] == ["Factorial…", "Taguchi…", "Response Surface…"]
+    assert doe_menu["Plots"] == ["Main Effects…", "Interaction…", "Effects Pareto…",
+                                 "Response Surface Grid…"]
+    assert doe_menu["Optimize"] == ["Optimum Settings…", "Desirability…"]
+    rel_menu = {a.text(): [i.text() for i in a.menu().actions()] if a.menu() else None
+                for a in window.menu("Reliability").actions()}
+    assert list(rel_menu) == ["Recent", "Life Data", "Fatigue", "Probability Plot…",
+                              "Reliability and Hazard Plots…", "Accelerated Life…",
+                              "Degradation Analysis…", "Reliability Growth…", "System Reliability…"]
+    assert rel_menu["Life Data"] == ["Weibull Analysis…", "Distribution Comparison…"]
+    assert len(rel_menu["Fatigue"]) == 3
+    assert not any("Not available" in a.text() for m in ("DOE", "Reliability") for a in window.menu(m).actions())
 
 
 def test_commands_need_a_sheet_or_graph(window):
@@ -519,6 +539,100 @@ def test_panel_follows_the_current_tab(window):
     assert panel.owner is None and window._analysis.widget is None
 
 
+# Overlays on the graph
+
+def graph_editor(window):
+    return window.current_editor()
+
+
+def preview_curves(editor):
+    return [o for o in editor.overlays if "series" not in o]
+
+
+def test_preview_overlay_follows_the_form_and_leaves_the_model_alone(window):
+    g = decay_graph(window)
+    panel, ed = window.analysis_panel, graph_editor(window)
+    settings, sheets = copy.deepcopy(g.settings), len(window.sheet.columns)
+    analysis.run_command(window, analysis.OPS["signal.smooth"])
+    curves = preview_curves(ed)
+    assert len(curves) == 1 and curves[0]["color"] == "#E53935"
+    assert list(curves[0]["y"]) == pytest.approx(calc_analysis.smooth(X, DECAY, "sg", 5, 2, "none", False, 50.0))
+    panel.fields["npts"][1].setValue(9)
+    assert list(preview_curves(ed)[0]["y"]) == pytest.approx(
+        calc_analysis.smooth(X, DECAY, "sg", 9, 2, "none", False, 50.0))
+    saved = copy.deepcopy(g.settings)
+    saved.pop("analyses")
+    settings.pop("analyses", None)
+    assert saved == settings and len(window.sheet.columns) == sheets
+    panel.fields["npts"][1].setValue(99)
+    assert preview_curves(ed) == [] and panel.error.text()
+
+
+def test_overlay_goes_away_on_apply_revert_remove_and_tab_change(window):
+    g = decay_graph(window)
+    panel, ed = window.analysis_panel, graph_editor(window)
+    analysis.run_command(window, analysis.OPS["signal.smooth"])
+    assert preview_curves(ed)
+    panel.apply()
+    assert preview_curves(ed) == [] and len(g.settings["series"]) == 2
+    panel.fields["npts"][1].setValue(7)
+    assert len(preview_curves(ed)) == 1
+    panel.revert()
+    assert preview_curves(ed) == []
+    panel.fields["npts"][1].setValue(7)
+    assert preview_curves(ed)
+    window.open_item(window.book)
+    assert ed.overlays == []
+    window.open_item(g)
+    assert preview_curves(ed)
+    panel.remove()
+    assert ed.overlays == []
+
+
+def test_chosen_analysis_curve_is_drawn_at_3_pt(window):
+    g = decay_graph(window)
+    ed = graph_editor(window)
+    rec = analysis.run_command(window, analysis.OPS["signal.smooth"])
+    window.analysis_panel.apply()
+    other = analysis.run_command(window, analysis.OPS["signal.smooth"])
+    window.analysis_panel.apply()
+    ids = [s["y_id"] for s in g.settings["series"]]
+    window.analysis_panel.select(rec["id"])
+    assert ed.overlays == [{"series": 1, "width": 3.0}]
+    window.analysis_panel.select(other["id"])
+    assert ed.overlays == [{"series": 2, "width": 3.0}] and len(ids) == 3
+
+
+def test_export_and_copy_have_no_overlay(window, tmp_path):
+    decay_graph(window)
+    ed = graph_editor(window)
+    analysis.run_command(window, analysis.OPS["signal.smooth"])
+    assert preview_curves(ed)
+
+    def red(image):
+        return sum(1 for x in range(image.width()) for y in range(image.height())
+                   if (c := QColor(image.pixel(x, y))).red() > 200 and c.green() < 90 and c.blue() < 90)
+    path = tmp_path / "g.png"
+    assert ed.export_to(str(path))
+    assert red(QImage(str(path))) == 0
+    ed.copy_image()
+    assert red(QGuiApplication.clipboard().image()) == 0
+    assert ed.overlays
+
+
+def test_show_on_graph_off_writes_columns_only(window):
+    g = decay_graph(window)
+    panel = window.analysis_panel
+    analysis.run_command(window, analysis.OPS["signal.smooth"])
+    assert panel.show_box.isChecked() and panel.record().get("show", True) is True
+    panel.show_box.setChecked(False)
+    assert panel.record()["show"] is False
+    assert preview_curves(graph_editor(window)) == []
+    panel.apply()
+    assert len(g.settings["series"]) == 1 and "D_Smooth" in [c.name for c in window.sheet.columns]
+    assert panel.status(panel.record()) == "Applied"
+
+
 def test_analysis_list_survives_the_xyp_file(window, tmp_path):
     g = decay_graph(window)
     analysis.execute(window, "fit.nl", analysis.source_from_window(window), params={"model": "ExpDec1"})
@@ -864,6 +978,78 @@ def test_correlation_coefficients_match_scipy(window):
         assert column(out.sheet, "N").values[0] == 40
 
 
+def multivariate_columns(window):
+    rng = np.random.default_rng(2)
+    a = rng.normal(size=12) * 3
+    b = 0.5 * a + rng.normal(size=12)
+    c = rng.normal(size=12)
+    window.sheet.columns += [Column("P1", a), Column("P2", b), Column("P3", c)]
+    return a, b, c
+
+
+def test_pca_writes_a_result_sheet_and_scores(window):
+    a, b, c = multivariate_columns(window)
+    out = analysis.execute(window, "stats.pca", source(window, "P1", "P2", "P3"))
+    assert out.sheet.name == "PCA1"
+    z = np.column_stack([a, b, c])
+    z = (z - z.mean(axis=0)) / z.std(axis=0, ddof=1)
+    eig = np.linalg.svd(z, compute_uv=False) ** 2 / 11
+    assert list(column(out.sheet, "Eigenvalue").values) == pytest.approx(list(eig))
+    assert column(out.sheet, "Explained Variance").values.sum() == pytest.approx(1.0)
+    assert list(column(out.sheet, "Variable").values[:3]) == ["P1", "P2", "P3"]
+    assert {"PC1", "PC2", "PC3", "Biplot Score PC1", "Biplot Arrow X"} <= {c.name for c in out.sheet.columns}
+    s1 = column(window.sheet, "PCA_PC1")
+    assert len(s1.values) == 12 and np.abs(s1.values) == pytest.approx(np.abs(z @ np.linalg.svd(z)[2][0]))
+
+
+def test_pca_leaves_gaps_for_incomplete_rows(window):
+    a, b, c = multivariate_columns(window)
+    column(window.sheet, "P2").values[4] = np.nan
+    analysis.execute(window, "stats.pca", source(window, "P1", "P2", "P3"), params={"ncomp": 2})
+    s = column(window.sheet, "PCA_PC1").values
+    assert np.isnan(s[4]) and np.isfinite(np.delete(s, 4)).all()
+    assert "PCA_PC3" not in [c.name for c in window.sheet.columns]
+
+
+def test_other_multivariate_items_write_results(window):
+    a, b, c = multivariate_columns(window)
+    cols = ("P1", "P2", "P3")
+    out = analysis.execute(window, "stats.hcluster", source(window, *cols), params={"method": "ward", "nclusters": 2})
+    assert len(column(out.sheet, "Distance").values[:11]) == 11
+    assert set(column(window.sheet, "HClust_Cluster").values) == {1.0, 2.0}
+    out = analysis.execute(window, "stats.kmeans", source(window, *cols), params={"k": 2})
+    assert list(column(out.sheet, "Size").values[:2]) == pytest.approx(
+        [(column(window.sheet, "KMeans_Cluster").values == j).sum() for j in (1.0, 2.0)])
+    out = analysis.execute(window, "stats.lda", source(window, "G", *cols),
+                           {"g": column(window.sheet, "G"), "cols": [column(window.sheet, n) for n in cols]})
+    # The group column has 10 rows, so the analysis uses the first 10 rows.
+    assert value_of(out.sheet, "Item", "Observations", "Value") == 10
+    assert len(column(window.sheet, "LDA_Predicted").values) == 10
+    out = analysis.execute(window, "stats.pls", source(window, *cols),
+                           {"y": column(window.sheet, "P1"), "xs": [column(window.sheet, "P2"), column(window.sheet, "P3")]},
+                           {"ncomp": 2, "standardize": False})
+    ols = np.linalg.lstsq(np.c_[np.ones(12), b, c], a, rcond=None)[0]
+    assert list(column(out.sheet, "Coefficient").values[:2]) == pytest.approx(list(ols[1:]))
+    assert value_of(out.sheet, "Item", "Intercept", "Value") == pytest.approx(ols[0])
+    out = analysis.execute(window, "stats.corrmatrix", source(window, *cols), params={"method": "spearman"})
+    assert column(out.sheet, "P1").values[0] == pytest.approx(1.0)
+    assert len(column(out.sheet, "Pair X").values) == 3
+
+
+def test_multivariate_errors_are_reported(window):
+    multivariate_columns(window)
+    sh = window.sheet
+    with pytest.raises(analysis.AnalysisError):
+        analysis.execute(window, "stats.pca", source(window, "P1"))
+    with pytest.raises(analysis.AnalysisError):
+        analysis.execute(window, "stats.kmeans", source(window, "P1", "P2"), params={"k": 99})
+    with pytest.raises(analysis.AnalysisError):
+        analysis.execute(window, "stats.lda", source(window, "G"), {"g": column(sh, "G"), "cols": [column(sh, "G")]})
+    with pytest.raises(analysis.AnalysisError):
+        analysis.execute(window, "stats.pls", source(window, "P1"),
+                         {"y": column(sh, "P1"), "xs": [column(sh, "P1"), column(sh, "P2")]})
+
+
 def test_fwhm_of_a_unit_gaussian(window):
     x = np.linspace(-8, 8, 1601)
     window.sheet.columns += [Column("GX", x, role="X"), Column("GY", np.exp(-x ** 2 / 2))]
@@ -886,3 +1072,273 @@ def test_freq2d_counts_match_histogram2d(window):
     assert got.shape == want.shape == (5, 2)
     assert got == pytest.approx(want)
     assert got.sum() == 300
+
+
+def test_hcluster_uses_sheet_row_numbers_with_a_missing_row(window):
+    a = np.array([1.0, 1.2, np.nan, 5.0, 5.1, 9.0, 9.3, 1.1])
+    b = np.array([2.0, 2.1, 2.0, 6.0, 6.2, 1.0, 1.2, 2.2])
+    window.sheet.columns += [Column("HA", a), Column("HB", b)]
+    out = analysis.execute(window, "stats.hcluster", source(window, "HA", "HB"))
+    rows = {1, 2, 4, 5, 6, 7, 8}
+    assert set(column(out.sheet, "Leaf Row").values) == rows
+    joined = np.concatenate([column(out.sheet, "Joined A").values, column(out.sheet, "Joined B").values])
+    assert {int(v) for v in joined if v <= len(a)} <= rows
+    assert all(v > len(a) for v in joined if v not in rows and v != 3)
+    assert 3 not in joined
+
+
+# DOE
+
+from xyplane.calc import doe, reliability as rel
+from xyplane.ui.analysis_core import find_sheet
+from xyplane.ui import doe_ops
+
+
+def make_design(window, op_id, params=None):
+    out = analysis.execute(window, op_id, source(window, "A"), params=params)
+    book, sh = find_sheet(window.project, out.sheet.id)
+    return book, sh
+
+
+def design_source(book):
+    return analysis.sheet_source(book, book.sheets[0])
+
+
+def test_full_factorial_makes_a_design_book_and_undoes(window):
+    stack = window.undo_stack
+    before = len(window.project.root.children)
+    book, sh = make_design(window, "doe.full", {"factors": 3, "names": "T, P, C", "levels": "10/20, 1/3, 0/1"})
+    assert len(window.project.root.children) == before + 1
+    assert [c.name for c in sh.columns] == ["Run order", "T", "P", "C", "Response"]
+    assert len(sh.columns[0].values) == 8 and np.isnan(column(sh, "Response").values).all()
+    assert sorted(set(column(sh, "T").values)) == [10.0, 20.0]
+    assert book.meta["doe"] == doe.to_meta(doe.full_factorial([[10, 20], [1, 3], [0, 1]], ["T", "P", "C"]))
+    assert len(window.book.meta["analyses"]) == 1
+    stack.undo()
+    assert len(window.project.root.children) == before
+    assert not window.book.meta.get("analyses")
+    stack.redo()
+    assert len(window.project.root.children) == before + 1
+    assert window.book.meta["analyses"][0]["outputs"]["book"] == book.id
+
+
+def test_other_designs_are_created(window):
+    for op_id, params, runs in (("doe.frac", {"factors": 4}, 8), ("doe.taguchi", {"array": "L9", "factors": 3}, 9),
+                                ("doe.ccd", {"factors": 2, "center_points": 2, "ranges": "0/10, 5/15"}, 10),
+                                ("doe.bbd", {"factors": 3}, 15)):
+        book, sh = make_design(window, op_id, params)
+        assert len(sh.columns[0].values) == runs, op_id
+        assert doe.from_meta(book.meta["doe"]).n_runs == runs
+    with pytest.raises(analysis.AnalysisError):
+        make_design(window, "doe.full", {"factors": 3, "names": "A, B, Response"})
+
+
+def test_factorial_analysis_effects_match_calc(window):
+    book, sh = make_design(window, "doe.full", {"factors": 3})
+    design = doe.from_meta(book.meta["doe"])
+    y = 10 + 3 * design.coded[:, 0] - 2 * design.coded[:, 1] + 1.5 * design.coded[:, 0] * design.coded[:, 2]
+    y = y + np.array([0.1, -0.2, 0.05, 0.0, -0.1, 0.15, 0.0, -0.05])
+    column(sh, "Response").values[:] = y
+    out = analysis.execute(window, "doe.factorial", design_source(book))
+    want = doe.factorial_analysis(design, y)
+    assert out.sheet in book.sheets
+    assert list(column(out.sheet, "Effect").values) == pytest.approx(list(want["effects"]))
+    assert list(column(out.sheet, "Term").values) == want["terms"]
+    assert value_of(out.sheet, "Statistic", "R-Square", "Result") == pytest.approx(want["r2"])
+    assert list(column(out.sheet, "Source").values)[0] == "Model"
+
+
+def test_analysis_asks_for_the_responses(window):
+    book, sh = make_design(window, "doe.full", {"factors": 2})
+    with pytest.raises(analysis.AnalysisError, match="empty"):
+        analysis.execute(window, "doe.factorial", design_source(book))
+    with pytest.raises(analysis.AnalysisError, match="design table"):
+        analysis.execute(window, "doe.factorial", source(window, "B"), inputs={"y": column(window.sheet, "B")})
+
+
+def test_taguchi_and_response_surface_run(window):
+    book, sh = make_design(window, "doe.taguchi", {"array": "L9", "factors": 4})
+    design = doe.from_meta(book.meta["doe"])
+    rng = np.random.default_rng(2)
+    y1 = 5 + design.actual[:, 0] + rng.normal(0, 0.1, 9)
+    y2 = y1 + rng.normal(0, 0.1, 9)
+    column(sh, "Response").values[:] = y1
+    sh.columns.append(Column("Repeat", y2))
+    out = analysis.execute(window, "doe.taguchi_an", design_source(book), params={"kind": "nominal"})
+    want = doe.taguchi_analysis(design, np.column_stack([y1, y2]), "nominal")
+    assert list(column(out.sheet, "S/N Ratio").values) == pytest.approx(list(want["sn"]))
+    assert list(column(out.sheet, "Rank").values) == list(want["rank"])
+    with pytest.raises(analysis.AnalysisError):
+        analysis.execute(window, "doe.taguchi_an", design_source(book), inputs={"ys": [column(sh, "Response")]},
+                         params={"kind": "nominal"})
+
+    book, sh = make_design(window, "doe.ccd", {"factors": 2, "center_points": 4, "ranges": "0/10, 20/40"})
+    design = doe.from_meta(book.meta["doe"])
+    x1, x2 = design.coded[:, 0], design.coded[:, 1]
+    y = 50 + 4 * x1 + 2 * x2 - 3 * x1 ** 2 - 2 * x2 ** 2 + x1 * x2 + rng.normal(0, 0.05, design.n_runs)
+    column(sh, "Response").values[:] = y
+    out = analysis.execute(window, "doe.rsm", design_source(book))
+    want = doe.rsm_fit(design, y)
+    assert list(column(out.sheet, "Coefficient").values) == pytest.approx(list(want["coef"]))
+    assert list(column(out.sheet, "Stationary Actual").values) == pytest.approx(list(want["stationary_actual"]))
+    opt = analysis.execute(window, "doe.optimum", design_source(book))
+    assert column(opt.sheet, "Actual").values[0] == pytest.approx(doe.rsm_optimize(want, "max", [(-1, 1)] * 2)["actual"][0])
+    des = analysis.execute(window, "doe.desirability", design_source(book), params={"goals": "max"})
+    assert 0 <= value_of(des.sheet, "Item", "Overall Desirability", "Value") <= 1
+
+
+def test_design_plots_write_columns_and_graphs(window):
+    book, sh = make_design(window, "doe.full", {"factors": 3})
+    design = doe.from_meta(book.meta["doe"])
+    y = 5 + 2 * design.coded[:, 0] + design.coded[:, 1] * design.coded[:, 2] + np.arange(8) * 0.01
+    column(sh, "Response").values[:] = y
+    graphs = lambda: [n for n in window.project.root.children if isinstance(n, Graph)]
+    out = analysis.execute(window, "doe.main", design_source(book))
+    want = doe.main_effects_data(design, y)
+    assert list(column(out.sheet, "A Mean").values) == pytest.approx(list(want["A"]["means"]))
+    assert len(graphs()) == 1 and len(graphs()[0].settings["series"]) == 3
+    assert graphs()[0].settings["series"][0]["kind"] == "line+symbol"
+    window.undo_stack.undo()
+    assert not graphs() and len(book.sheets) == 1
+    window.undo_stack.redo()
+    assert len(graphs()) == 1
+    out = analysis.execute(window, "doe.inter", design_source(book))
+    assert len(graphs()) == 2 and any(c.name.startswith("A*B") for c in out.sheet.columns)
+    out = analysis.execute(window, "doe.pareto", design_source(book))
+    assert len(graphs()) == 2 and column(out.sheet, "Absolute Effect").values[0] >= column(out.sheet, "Absolute Effect").values[-1]
+    ccd, csh = make_design(window, "doe.ccd", {"factors": 3})
+    runs = np.arange(len(csh.columns[0].values))
+    column(csh, "Response").values[:] = runs ** 0.5 + np.sin(runs)
+    out = analysis.execute(window, "doe.surface", design_source(ccd), params={"n": 5})
+    assert len(out.sheet.columns[0].values) == 5 and len(column(out.sheet, "Predicted").values) == 25
+
+
+def test_modify_design_adds_center_points_and_randomizes(window):
+    book, sh = make_design(window, "doe.full", {"factors": 2})
+    window.open_item(book)
+    assert window.commands.get("doe.randomize").is_enabled()
+    assert doe_ops.add_center_points(window, book, 2) == 6
+    assert len(sh.columns[0].values) == 6 and len(column(sh, "Response").values) == 6
+    assert list(column(sh, "A").values[4:]) == [0.0, 0.0] and np.isnan(column(sh, "Response").values[5])
+    assert doe.from_meta(book.meta["doe"]).meta["center_points"] == 2
+    order = doe_ops.randomize_run_order(window, book, seed=3)
+    assert sorted(order) == [1, 2, 3, 4, 5, 6] and list(column(sh, "Run order").values) == [float(v) for v in order]
+    assert book.meta["doe"]["meta"]["randomized"] is True
+    window.undo_stack.undo()
+    assert list(column(sh, "Run order").values) == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    window.undo_stack.undo()
+    assert len(sh.columns[0].values) == 4 and book.meta["doe"]["meta"]["center_points"] == 0
+    window.open_item(window.book)
+    assert not window.commands.get("doe.randomize").is_enabled()
+
+
+# Reliability
+
+LIFE = np.array([105.0, 150.0, 210.0, 240.0, 310.0, 380.0, 450.0, 500.0, 520.0, 600.0])
+CENS = np.array([0, 0, 0, 1, 0, 0, np.nan, 1, 0, 0.0])
+
+
+def test_weibull_analysis_matches_calc_and_uses_the_censor_column(window):
+    window.sheet.columns += [Column("LT", LIFE), Column("LC", CENS)]
+    t, c = column(window.sheet, "LT"), column(window.sheet, "LC")
+    out = analysis.execute(window, "rel.weibull", source(window, "LT"), inputs={"t": t, "c": c})
+    want = rel.fit_life(LIFE, np.nan_to_num(CENS) != 0)
+    assert value_of(out.sheet, "Parameter", "Shape (beta)", "Estimate") == pytest.approx(want["params"]["beta"])
+    assert value_of(out.sheet, "Parameter", "Scale (eta)", "Estimate") == pytest.approx(want["params"]["eta"])
+    assert value_of(out.sheet, "Statistic", "Censored", "Result") == 2
+    plain = analysis.execute(window, "rel.weibull", source(window, "LT"), inputs={"t": t, "c": None})
+    assert value_of(plain.sheet, "Parameter", "Shape (beta)", "Estimate") == pytest.approx(
+        rel.fit_life(LIFE)["params"]["beta"])
+    assert column(out.sheet, "B Life Time").values[0] == pytest.approx(want["bp"][0.1]["t"])
+
+
+def test_probability_plot_writes_columns_and_a_graph(window):
+    window.sheet.columns += [Column("LT", LIFE), Column("LC", CENS)]
+    inputs = {"t": column(window.sheet, "LT"), "c": column(window.sheet, "LC")}
+    out = analysis.execute(window, "rel.probplot", source(window, "LT"), inputs=inputs)
+    want = rel.probability_plot(LIFE, np.nan_to_num(CENS) != 0)
+    assert list(column(out.sheet, "Point Y").values) == pytest.approx(list(want["y"]))
+    assert list(column(out.sheet, "Upper Y").values) == pytest.approx(list(want["band"]["y_hi"]))
+    g = out.plot
+    assert g is not None and g in window.project.root.children
+    assert [s["kind"] for s in g.settings["series"]] == ["scatter", "line", "line", "line"]
+    assert g.settings["layers"][0]["x_title"] == "ln(Time)"
+    window.undo_stack.undo()
+    assert g not in window.project.root.children
+
+
+def test_other_reliability_items_run(window):
+    rng = np.random.default_rng(4)
+    stress = np.repeat([300.0, 320.0, 340.0], 6)
+    life = rng.weibull(2.0, 18) * np.exp(-12 + 6000.0 / (stress + 273.15))
+    sn_s = np.array([400.0, 400, 400, 350, 350, 350, 300, 300, 300, 250, 250])
+    sn_n = np.array([2e4, 3e4, 2.5e4, 8e4, 6e4, 9e4, 3e5, 2e5, 4e5, 1e6, 1.2e6])
+    stair_s = np.array([300.0, 310, 300, 310, 320, 310, 300, 310, 320, 310])
+    stair_f = np.array([0.0, 1, 0, 0, 1, 1, 0, 1, 1, 0])
+    unit = np.repeat([1.0, 2, 3, 4], 4)
+    tm = np.tile([0.0, 10, 20, 30], 4)
+    deg = unit * 0.5 + tm * np.repeat([0.2, 0.25, 0.3, 0.35], 4)
+    window.sheet.columns += [Column("RS", stress), Column("RT", life), Column("NS", sn_s), Column("NN", sn_n),
+                             Column("SS", stair_s), Column("SF", stair_f), Column("DU", unit), Column("DT", tm),
+                             Column("DY", deg), Column("GT", np.cumsum(rng.exponential(10, 12)))]
+    sh = window.sheet
+    c = lambda n: column(sh, n)
+    run = lambda op, inputs, params=None: analysis.execute(window, op, source(window, "RS"), inputs=inputs,
+                                                          params=params)
+    out = run("rel.compare", {"t": c("RT")})
+    assert len(column(out.sheet, "AIC").values) == 3
+    assert run("rel.rhplot", {"t": c("RT")}, {"plot": "hazard"}).plot is not None
+    out = run("rel.alt", {"s": c("RS"), "t": c("RT")}, {"use_stress": 100.0})
+    assert value_of(out.sheet, "Parameter", "Slope (b)", "Estimate") > 0
+    fit = rel.basquin_fit(sn_s, sn_n)
+    out = run("rel.basquin", {"s": c("NS"), "n": c("NN")})
+    assert value_of(out.sheet, "Parameter", "m (N = C S^-m)", "Value") == pytest.approx(fit["m"])
+    assert out.plot.settings["layers"][0]["x_scale"] == "log10"
+    out = run("rel.staircase", {"s": c("SS"), "f": c("SF")})
+    assert value_of(out.sheet, "Item", "Fatigue Limit (mean)", "Value") == pytest.approx(
+        rel.fatigue_limit_staircase(stair_s, stair_f != 0)["mean"])
+    out = run("rel.logistic", {"s": c("SS"), "f": c("SF")})
+    assert column(out.sheet, "Value").values[0] == pytest.approx(
+        rel.fatigue_limit_logistic(stair_s, stair_f != 0)["limit"])
+    out = run("rel.degrade", {"u": c("DU"), "t": c("DT"), "y": c("DY")}, {"threshold": 10.0})
+    assert len(column(out.sheet, "Pseudo Life").values) == 4
+    out = run("rel.growth", {"t": c("GT")})
+    assert value_of(out.sheet, "Parameter", "Failures", "Estimate") == 12
+    window.sheet.columns += [Column("R1", [0.9, 0.8, 0.7]), Column("R2", [0.95, 0.9, 0.8])]
+    out = run("rel.system", {"x": None, "rs": [c("R1"), c("R2")]}, {"structure": "parallel"})
+    assert list(column(window.sheet, "System_R").values) == pytest.approx([0.995, 0.98, 0.94])
+
+
+def test_show_on_graph_toggle_is_one_undo_step(window):
+    g = decay_graph(window)
+    panel, stack = window.analysis_panel, window.undo_stack
+    analysis.run_command(window, analysis.OPS["signal.smooth"])
+    panel.apply()
+    assert len(g.settings["series"]) == 2
+    count = stack.count()
+    panel.show_box.setChecked(False)
+    assert len(g.settings["series"]) == 1 and stack.count() == count + 1
+    assert "D_Smooth" in [c.name for c in window.sheet.columns]
+    assert panel.record()["show"] is False and panel.status(panel.record()) == "Applied"
+    panel.show_box.setChecked(True)
+    assert len(g.settings["series"]) == 2 and stack.count() == count + 2
+    assert g.settings["series"][1]["y"] == "D_Smooth"
+    stack.undo()
+    assert len(g.settings["series"]) == 1 and panel.record()["show"] is False
+    stack.undo()
+    assert len(g.settings["series"]) == 2 and panel.record()["show"] is True
+    stack.redo()
+    assert len(g.settings["series"]) == 1
+
+
+def test_overlay_preview_is_skipped_for_ops_without_curves(window, monkeypatch):
+    from xyplane.ui import analysis_panel
+    decay_graph(window)
+    calls = []
+    real = analysis_panel.run_op
+    monkeypatch.setattr(analysis_panel, "run_op", lambda *a, **k: calls.append(a[1].id) or real(*a, **k))
+    analysis.run_command(window, analysis.OPS["stats.describe"])
+    window.analysis_panel.refresh()
+    assert calls == []
+    analysis.run_command(window, analysis.OPS["signal.smooth"])
+    assert "signal.smooth" in calls

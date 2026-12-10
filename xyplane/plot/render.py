@@ -712,8 +712,32 @@ def _draw_annotation(p, a_scene):
         p.drawRect(r) if kind == "rect" else p.drawEllipse(r)
 
 
-def draw_scene(scene, p, rect):
-    """Paint the scene on `p`, scaled to fit `rect` and centered in it. `rect` is in device units."""
+def _draw_overlays(p, scene, overlays):
+    """Temporary curves on top of the series. Each is {"x", "y", "color", "width"} in data units, or
+    {"series": index, "width"} to draw an existing series again, thicker and without a halo."""
+    p.setBrush(Qt.NoBrush)
+    for ov in overlays:
+        if "series" in ov:
+            ss = scene.series_by_index(ov["series"])
+            if ss is None or ss.kind not in ("line", "line+symbol", "area"):
+                continue
+            px, py, color = ss.px, ss.py, ss.style["color"]
+            dash = ss.style["dash"]
+        else:
+            x, y = np.asarray(ov["x"], dtype=float), np.asarray(ov["y"], dtype=float)
+            n = min(len(x), len(y))
+            px = np.clip(scene.axes["x"].pos(x[:n]), -1e6, 1e6)
+            py = np.clip(scene.axes["y"].pos(y[:n]), -1e6, 1e6)
+            color, dash = ov.get("color", "#E53935"), "solid"
+        p.setPen(_pen(color, ov.get("width", 1.5), dash, cap=Qt.RoundCap))
+        for run in _runs(px, py):
+            if len(run) > 1:
+                p.drawPolyline(_polyline(px, py, run))
+
+
+def draw_scene(scene, p, rect, overlays=()):
+    """Paint the scene on `p`, scaled to fit `rect` and centered in it. `rect` is in device units.
+    `overlays` are temporary curves for the screen; export never passes them."""
     s, origin = scene.fit(QRectF(rect))
     p.save()
     p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing | QPainter.SmoothPixmapTransform)
@@ -724,6 +748,7 @@ def draw_scene(scene, p, rect):
     p.setClipRect(scene.frame)
     for ss in scene.series:
         _draw_series(p, ss)
+    _draw_overlays(p, scene, overlays)
     p.restore()
     _draw_axes(p, scene)
     if scene.legend:
@@ -736,6 +761,7 @@ def draw_scene(scene, p, rect):
     p.restore()
 
 
-def render(graph, project, painter, rect):
-    """Draw the graph on `painter` inside `rect` (device units). The page is scaled to fit and centered."""
-    draw_scene(build_scene(graph, project), painter, rect)
+def render(graph, project, painter, rect, overlays=()):
+    """Draw the graph on `painter` inside `rect` (device units). The page is scaled to fit and centered.
+    `overlays` are drawn above the series (see draw_scene)."""
+    draw_scene(build_scene(graph, project), painter, rect, overlays)

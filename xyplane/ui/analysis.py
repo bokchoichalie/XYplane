@@ -1,7 +1,7 @@
 """Analyze and Statistics menus.
 
-install(window)   Register one command per analysis, fill the Analyze and Statistics menus (with a Recent submenu)
-                  and give DOE and Reliability a "Not available yet" entry. It also creates the ANALYSIS panel
+install(window)   Register one command per analysis, fill the Analyze, Statistics, DOE and Reliability menus (with a
+                  Recent submenu) and the Modify Design commands. It also creates the ANALYSIS panel
                   (window.analysis_panel). Call it after sheet.install and graph.install.
 run_command(window, op)   The menu command: add the analysis of `op` in Preview state to the current graph or
                   book, open the ANALYSIS panel and show its form. Nothing is written until Apply.
@@ -23,11 +23,13 @@ import copy
 import logging
 import weakref
 
-from xyplane.model import Book, Folder, Graph
+from xyplane.model import Book, Folder, Graph, Sheet
 from xyplane.plot.data import ColumnIndex
+from xyplane.ui import doe_ops
 from xyplane.ui.analysis_core import (
-    AnalysisError, Outcome, Source, check_inputs, default_inputs, edit_records, find_record, fingerprint,
-    graph_source, name_record, new_record, record_source, records, resolve_inputs, write,
+    AnalysisError, Outcome, Source, check_inputs, commit, default_inputs, edit_records, find_record, fingerprint,
+    graph_exists, graph_source, name_record, new_record, record_source, records, resolve_inputs, run_op, set_show,
+    store, write,
 )
 from xyplane.ui.analysis_ops import OPS, SUBMENUS
 from xyplane.ui.analysis_panel import AnalysisPanel
@@ -35,7 +37,7 @@ from xyplane.ui.commands import Command
 from xyplane.ui.graph import GraphEditor
 
 __all__ = ["AnalysisError", "Outcome", "Source", "OPS", "apply_record", "execute", "install", "recalculate_book",
-           "run_command", "source_from_window", "status_of"]
+           "run_command", "set_show", "source_from_window", "status_of"]
 
 log = logging.getLogger(__name__)
 
@@ -95,10 +97,13 @@ def apply_record(window, owner, record, chosen=None, form=None, follow=True, cas
         raise AnalysisError("This analysis is not available in this version.")
     view = {**record, **copy.deepcopy(form)} if form else record
     index = ColumnIndex(window.project)
+    if op.make is not None:
+        return _apply_make(window, owner, record, op, view, form, index)
     chosen = chosen or resolve_inputs(op, view.get("inputs", {}), index)
     check_inputs(op, chosen)
-    result = op.run(chosen, op.resolve(view.get("params")))
+    result = run_op(window.project, op, chosen, op.resolve(view.get("params")), index)
     source = record_source(window.project, owner, view, chosen)
+    plot = None if graph_exists(window.project, record) else result.graph
     applied = {"fingerprint": fingerprint(op, view, index), "inputs": copy.deepcopy(view["inputs"]),
                "params": copy.deepcopy(view["params"])}
     # Only a record that wrote columns before can have readers. The macro starts after the calculation, so a
@@ -111,7 +116,8 @@ def apply_record(window, owner, record, chosen=None, form=None, follow=True, cas
         stack.beginMacro(op.title)
     try:
         outcome = write(window, op.title, source, result, view.get("place", "columns"), view.get("sheet_name"),
-                        op.prefix, chosen.get("x"), owner, record, applied, form, follow)
+                        op.prefix, chosen.get("x"), owner, record, applied, form, follow,
+                        view.get("show", True), plot)
         record.pop("error", None)
         if macro:
             recalculate_book(window, source.book, skip={record["id"]})
@@ -120,6 +126,34 @@ def apply_record(window, owner, record, chosen=None, form=None, follow=True, cas
             stack.endMacro()
     window.status_message(outcome.message(op.title))
     return outcome
+
+
+def _apply_make(window, owner, record, op, view, form, index):
+    """Run an operation that builds a new book (a DOE plan). The record and the new book go in one undo step."""
+    if not isinstance(owner, Book):
+        raise AnalysisError("Open a sheet first.")
+    made = op.make(op.resolve(view.get("params")))
+    book = Book(window.next_name(made.prefix), [Sheet(made.sheet_name, made.columns)], meta=made.meta)
+    applied = {"fingerprint": fingerprint(op, view, index), "inputs": {}, "params": copy.deepcopy(view["params"])}
+
+    def change():
+        if form:
+            record.update(copy.deepcopy(form))
+        record["outputs"] = {"book": book.id}
+        record["applied"] = applied
+        if not any(r is record for r in store(owner)):
+            store(owner).append(record)
+
+    stack = window.undo_stack
+    stack.beginMacro(op.title)
+    try:
+        commit(window, op.title, owner, None, change, follow=False)
+        window.push_add_nodes([book], f"Create {book.name}")
+    finally:
+        stack.endMacro()
+    window.open_item(book)
+    window.status_message(f"{op.title}: created {book.name}")
+    return Outcome(book.sheets[0], list(made.columns), [], None)
 
 
 # Recalculation: an applied analysis follows its input columns.
@@ -261,10 +295,10 @@ def run_command(window, op):
     return record
 
 
-def _available(window):
+def _available(window, op=None):
     editor = window.current_editor()
     if isinstance(editor, GraphEditor):
-        return bool(editor.graph.settings.get("series"))
+        return (op is None or op.make is None) and bool(editor.graph.settings.get("series"))
     return getattr(editor, "editor_kind", None) == "book"
 
 
@@ -291,13 +325,11 @@ def install(window):
     for op in OPS.values():
         command_id = f"analysis.{op.id}"
         reg(Command(command_id, f"{op.title}…", "", "", op.tip,
-                    lambda o=op: run_command(window, o), lambda: _available(window)))
-        submenus[op.menu].addAction(window.commands.action(command_id))
-
-    for command_id, menu_name in (("doe.unavailable", "DOE"), ("reliability.unavailable", "Reliability")):
-        reg(Command(command_id, "Not available yet", "", "", f"{menu_name} analysis comes in a later version",
-                    lambda n=menu_name: window.status_message(f"{n} is not available yet."), False))
-        window.add_to_menu(menu_name, command_id)
+                    lambda o=op: run_command(window, o), lambda o=op: _available(window, o)))
+        # A group of None puts the item straight into the menu, after its submenus.
+        target = submenus[op.menu] if op.menu[1] is not None else window.menu(op.menu[0])
+        target.addAction(window.commands.action(command_id))
+    doe_ops.install_modify(window, submenus["DOE", "Modify Design"])
 
     window.analysis_panel = AnalysisPanel(window, apply_record, status_of)
     window.analysis_panel.follow_editor()
