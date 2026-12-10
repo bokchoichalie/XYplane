@@ -509,6 +509,7 @@ class PropertiesPanel(QWidget):
                 out.append(("Fill", lambda s: self._series_fill(s, i)))
             if kind in ("column", "bar"):
                 out.append(("Border", lambda s: self._series_border(s, i)))
+            out.append(("Points", lambda s: self._series_points(s, i)))
             return out
         if k == "annot":
             ann = next((a for a in self.editor.graph.settings.get("annotations", []) if a.get("id") == target[1]), None)
@@ -1181,6 +1182,131 @@ class PropertiesPanel(QWidget):
 
     def _series_border(self, s, i):
         self._style_num(s, "Border width", i, "linewidth", 0, 10, 0.25, 2, " pt")
+
+    def _series_points(self, s, i):
+        ed = self.editor
+        pt_spin = QSpinBox()
+        pt_spin.setAccessibleName("Point index")
+        pt_spin.setMinimum(1)
+        pt_spin.setKeyboardTracking(False)
+
+        def cur_idx():
+            return pt_spin.value() - 1
+
+        def set_pt_val(key, value, label):
+            ed.set_value(self._series_path(i, "point_styles", str(cur_idx()), key), value, f"Change point {label}")
+
+        color_btn = ColorButton(lambda c: set_pt_val("color", c, "color"))
+        color_btn.setAccessibleName("Point color")
+
+        size_spin = QDoubleSpinBox()
+        size_spin.setAccessibleName("Point size")
+        size_spin.setRange(1.0, 30.0)
+        size_spin.setSingleStep(1.0)
+        size_spin.setDecimals(1)
+        size_spin.setSuffix(" pt")
+        size_spin.setKeyboardTracking(False)
+        size_spin.valueChanged.connect(lambda v: set_pt_val("size", float(v), "size"))
+
+        shape_cmb = QComboBox()
+        shape_cmb.setAccessibleName("Point shape")
+        for key, label in MARKER_LABELS.items():
+            shape_cmb.addItem(label, key)
+        shape_cmb.currentIndexChanged.connect(lambda _: set_pt_val("marker", shape_cmb.currentData(), "shape"))
+
+        btn_row = QWidget()
+        bl = QHBoxLayout(btn_row)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(4)
+        rst_one = QPushButton("Reset point")
+        rst_all = QPushButton("Reset all")
+        bl.addWidget(rst_one, 1)
+        bl.addWidget(rst_all, 1)
+
+        masked_row = QWidget()
+        ml = QHBoxLayout(masked_row)
+        ml.setContentsMargins(0, 0, 0, 0)
+        ml.setSpacing(6)
+        masked_lbl = QLabel("0 masked")
+        unmask_btn = QPushButton("Unmask series")
+        ml.addWidget(masked_lbl, 1)
+        ml.addWidget(unmask_btn)
+
+        def reset_point():
+            idx_key = str(cur_idx())
+
+            def fn(settings):
+                styles = settings["series"][i].get("point_styles")
+                if isinstance(styles, dict):
+                    styles.pop(idx_key, None)
+                    if not styles:
+                        settings["series"][i].pop("point_styles", None)
+
+            ed.edit("Reset point style", fn)
+
+        def reset_all():
+            def fn(settings):
+                settings["series"][i].pop("point_styles", None)
+
+            ed.edit("Reset all point styles", fn)
+
+        def unmask_series():
+            def fn(settings):
+                settings["series"][i].pop("masked", None)
+
+            if ed.edit("Unmask series points", fn):
+                ed.main_window.commands.refresh()
+
+        rst_one.clicked.connect(reset_point)
+        rst_all.clicked.connect(reset_all)
+        unmask_btn.clicked.connect(unmask_series)
+
+        def load():
+            series_list = ed.graph.settings.get("series", [])
+            if not (0 <= i < len(series_list)):
+                return
+            ser = series_list[i]
+            ss = ed.scene.series_by_index(i) if ed.scene else None
+            count = len(ss.px) if ss is not None else 1
+            pt_spin.blockSignals(True)
+            pt_spin.setMaximum(max(1, count))
+            pt_spin.blockSignals(False)
+
+            idx_key = str(cur_idx())
+            styles = ser.get("point_styles") if isinstance(ser.get("point_styles"), dict) else {}
+            override = styles.get(idx_key) if isinstance(styles.get(idx_key), dict) else {}
+            base = st.series_style(ser, i)
+
+            default_color = base["color"] if st.canon_kind(ser.get("kind")) in ("column", "bar") else base["marker_color"]
+            color_btn.set_color(override.get("color", default_color))
+
+            size_spin.blockSignals(True)
+            size_spin.setValue(float(override.get("size", base["markersize"])))
+            size_spin.blockSignals(False)
+
+            shape_cmb.blockSignals(True)
+            target_marker = override.get("marker", base["marker"])
+            pos = shape_cmb.findData(target_marker)
+            if pos >= 0:
+                shape_cmb.setCurrentIndex(pos)
+            shape_cmb.blockSignals(False)
+
+            rst_one.setEnabled(idx_key in styles)
+            rst_all.setEnabled(bool(styles))
+
+            masked_count = len(ser.get("masked") or ())
+            masked_lbl.setText(f"{masked_count} masked")
+            unmask_btn.setEnabled(masked_count > 0)
+
+        pt_spin.valueChanged.connect(lambda _: load())
+        s.form.addRow("Point #", pt_spin)
+        s.form.addRow("Color", color_btn)
+        s.form.addRow("Size", size_spin)
+        s.form.addRow("Shape", shape_cmb)
+        s.form.addRow(btn_row)
+        s.form.addRow("Masked", masked_row)
+        s.loaders.append(load)
+        load()
 
     # Annotations
 

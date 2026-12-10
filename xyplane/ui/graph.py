@@ -8,7 +8,7 @@ import math
 import time
 
 from PySide6.QtCore import QObject, QPoint, QPointF, QRect, QRectF, QSize, QSizeF, Qt, QTimer, Signal
-from PySide6.QtGui import QActionGroup, QColor, QGuiApplication, QPainter, QPen, QUndoCommand
+from PySide6.QtGui import QActionGroup, QColor, QFont, QFontMetricsF, QGuiApplication, QPainter, QPen, QUndoCommand
 from PySide6.QtWidgets import (
     QButtonGroup, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLayout,
     QLineEdit, QMenu, QPushButton, QSpinBox, QVBoxLayout, QWidget,
@@ -49,6 +49,11 @@ TOOLS = (
     ("graph.pointer", "Pointer", "Pointer", "pointer", "Select graph objects"),
     ("graph.pan_scale", "Pan and Scale", "Pan_and_Scale", "pan_scale",
      "Drag to move the data. Wheel changes Y, Shift + wheel changes X"),
+    ("graph.zoom_box", "Zoom", "Zoom", "zoom", "Drag a box on the graph to zoom into that range"),
+    ("graph.data_reader", "Data reader", "Data_Reader", "data_reader",
+     "Click a data point to read its X and Y coordinates"),
+    ("graph.mask_points", "Mask points", "Mask_Points", "mask_points",
+     "Click or drag over points to mask them from the graph"),
     ("graph.text", "Text", "Text", "text", "Click the graph to add a text label"),
     ("graph.line", "Line", "Line_Tool", "line", "Drag to draw a line"),
     ("graph.arrow", "Arrow", "Arrow", "arrow", "Drag to draw an arrow"),
@@ -146,6 +151,8 @@ class GraphView(QWidget):
         self.offset = QPointF(0, 0)
         self._drag = None
         self._edit = None
+        self._edit_kind = None
+        self._edit_id = None
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setMinimumSize(200, 150)
@@ -251,6 +258,51 @@ class GraphView(QWidget):
                 p.drawLine(a, b)
             else:
                 p.drawRect(QRectF(a, b).normalized())
+        elif self._drag and self._drag[0] in ("zoom_box", "mask_box"):
+            kind, a, b = self._drag
+            color = accent if kind == "zoom_box" else QColor("#D9383A")
+            pen = QPen(color, 1.0, Qt.DashLine)
+            pen.setCosmetic(True)
+            fill = QColor(color)
+            fill.setAlpha(30)
+            p.setPen(pen)
+            p.setBrush(fill)
+            p.drawRect(QRectF(a, b).normalized())
+        if ed.tool == "data_reader" and ed.reader_point is not None:
+            hit = ed.reader_point
+            frame = scene.frame
+            p.save()
+            cross = QPen(accent, 0.8, Qt.DashLine)
+            cross.setCosmetic(True)
+            p.setPen(cross)
+            p.drawLine(QPointF(frame.left(), hit.py), QPointF(frame.right(), hit.py))
+            p.drawLine(QPointF(hit.px, frame.top()), QPointF(hit.px, frame.bottom()))
+            ring = QPen(accent, 1.8)
+            ring.setCosmetic(True)
+            p.setPen(ring)
+            p.setBrush(Qt.NoBrush)
+            p.drawEllipse(QPointF(hit.px, hit.py), 5.0 / s, 5.0 / s)
+
+            label = f"X={hit.x:g}, Y={hit.y:g}"
+            p.resetTransform()
+            wpt = self.to_widget(QPointF(hit.px, hit.py))
+            font = QFont(self.font())
+            font.setPointSize(9)
+            p.setFont(font)
+            fm = QFontMetricsF(font)
+            bw = fm.horizontalAdvance(label) + 12
+            bh = fm.height() + 6
+            f_tl = self.to_widget(frame.topLeft())
+            f_br = self.to_widget(frame.bottomRight())
+            bx = min(max(wpt.x() + 10, f_tl.x() + 4), max(f_tl.x() + 4, f_br.x() - bw - 4))
+            by = min(max(wpt.y() - bh - 8, f_tl.y() + 4), max(f_tl.y() + 4, f_br.y() - bh - 4))
+            pill = QRectF(bx, by, bw, bh)
+            p.setPen(QPen(QColor(theme.LINE2), 1.0))
+            p.setBrush(QColor("#FFFFFF"))
+            p.drawRoundedRect(pill, 4, 4)
+            p.setPen(QColor(theme.INK))
+            p.drawText(pill, Qt.AlignCenter, label)
+            p.restore()
 
     # Mouse
 
@@ -277,6 +329,15 @@ class GraphView(QWidget):
         elif tool == "pan_scale":
             if scene.frame.contains(pt):
                 self._drag = ("pan", pt, {n: (scene.axes[n].lo, scene.axes[n].hi) for n in ("x", "y")})
+        elif tool == "zoom":
+            if scene.frame.contains(pt):
+                self._drag = ("zoom_box", pt, pt)
+        elif tool == "data_reader":
+            self._pick_reader(pt)
+            self._drag = ("reader",)
+        elif tool == "mask_points":
+            if scene.frame.adjusted(-10, -10, 10, 10).contains(pt):
+                self._drag = ("mask_box", pt, pt)
         elif tool == "text":
             ed.add_annotation("text", x_mm=pt.x() / st.PT_PER_MM, y_mm=pt.y() / st.PT_PER_MM)
             ed.set_tool("pointer")
@@ -287,7 +348,8 @@ class GraphView(QWidget):
         ed, pos = self.editor, event.position()
         if not self._drag:
             self.setCursor(Qt.SizeAllCursor if ed.tool == "pan_scale" else
-                           Qt.CrossCursor if ed.tool in SHAPE_TOOLS else Qt.ArrowCursor)
+                           Qt.CrossCursor if ed.tool in (*SHAPE_TOOLS, "zoom", "data_reader", "mask_points")
+                           else Qt.ArrowCursor)
             return
         kind = self._drag[0]
         if kind == "view":
@@ -298,6 +360,11 @@ class GraphView(QWidget):
         if kind == "shape":
             self._drag = ("shape", self._drag[1], self._drag[2], pt)
             self.update()
+        elif kind in ("zoom_box", "mask_box"):
+            self._drag = (kind, self._drag[1], pt)
+            self.update()
+        elif kind == "reader":
+            self._pick_reader(pt)
         elif kind == "pan":
             _, start, ranges = self._drag
             f = ed.scene.frame
@@ -315,12 +382,41 @@ class GraphView(QWidget):
         drag, self._drag = self._drag, None
         if drag and drag[0] == "shape":
             self.editor.finish_shape(drag[1], drag[2], drag[3])
+        elif drag and drag[0] == "zoom_box":
+            self.editor.zoom_to_rect(QRectF(drag[1], drag[2]))
+        elif drag and drag[0] == "mask_box":
+            r = QRectF(drag[1], drag[2]).normalized()
+            if r.width() < 4 and r.height() < 4:
+                hit = self.editor.scene.nearest_point(drag[1])
+                if hit is not None:
+                    self.editor.mask_points({hit.series_index: [hit.point_index]})
+            else:
+                pts = self.editor.scene.points_in_rect(r)
+                if pts:
+                    self.editor.mask_points(pts)
+        self.update()
+
+    def _pick_reader(self, pt):
+        hit = self.editor.scene.nearest_point(pt)
+        self.editor.reader_point = hit
+        if hit is not None:
+            self.editor.main_window.status_message(
+                f"{hit.series_name} [#{hit.point_index + 1}]: X = {hit.x:g}, Y = {hit.y:g}"
+            )
         self.update()
 
     def mouseDoubleClickEvent(self, event):
-        target = self.editor.scene.hit_test(self.to_page(event.position()))
+        pt = self.to_page(event.position())
+        target = self.editor.scene.hit_test(pt)
         if target and target[0] == "annot" and self.editor.annotation(target[1]).get("type") == "text":
             self.begin_text_edit(target[1])
+        elif target == ("legend",) and self.editor.scene.legend is not None:
+            rows = self.editor.scene.legend.rows
+            row = next(((ss, r) for ss, r in rows if r.top() <= pt.y() <= r.bottom()), None)
+            if row is None:
+                row = next(((ss, r) for ss, r in rows if r.contains(pt)), None)
+            if row is not None and row[0].index is not None:
+                self.begin_legend_edit(row[0].index, row[1])
 
     def wheelEvent(self, event):
         ed = self.editor
@@ -385,19 +481,43 @@ class GraphView(QWidget):
         edit.setFocus()
         edit.selectAll()
         edit.editingFinished.connect(lambda: self.end_text_edit(commit=True))
-        self._edit, self._edit_id = edit, ann_id
+        self._edit, self._edit_kind, self._edit_id = edit, "annot", ann_id
+        return edit
+
+    def begin_legend_edit(self, series_index, row_rect, host=None):
+        self.end_text_edit(commit=False)
+        ss = self.editor.scene.series_by_index(series_index)
+        if ss is None:
+            return None
+        s, _ = self.page_transform()
+        edit = _TextEdit(host or self)
+        edit.setText(ss.name)
+        top_left = self.to_widget(row_rect.topLeft())
+        edit.setGeometry(int(top_left.x()), int(top_left.y()), max(int(row_rect.width() * s) + 40, 140), 26)
+        edit.show()
+        edit.setFocus()
+        edit.selectAll()
+        edit.editingFinished.connect(lambda: self.end_text_edit(commit=True))
+        self._edit, self._edit_kind, self._edit_id = edit, "legend", series_index
         return edit
 
     def end_text_edit(self, commit):
         edit, self._edit = self._edit, None
+        kind, target_id = self._edit_kind, self._edit_id
+        self._edit_kind = self._edit_id = None
         if edit is None:
             return
         if commit and not edit.cancelled:
-            self.editor.set_value(self.editor.annotation_path(self._edit_id, "text"), edit.text(), "Change text")
+            if kind == "legend":
+                text = edit.text().strip()
+                self.editor.set_value(("series", target_id, "name"), text or st.DELETE, "Rename legend item")
+            else:
+                self.editor.set_value(self.editor.annotation_path(target_id, "text"), edit.text(), "Change text")
         edit.hide()
         edit.deleteLater()
-        if edit.parentWidget().isVisible():
-            edit.parentWidget().setFocus()
+        parent = edit.parentWidget()
+        if parent is not None and parent.isVisible():
+            parent.setFocus()
 
 
 class GraphEditor(QWidget):
@@ -415,6 +535,7 @@ class GraphEditor(QWidget):
         self.hub = hub_for(window)
         self.target = ("frame",)
         self.tool = "pointer"
+        self.reader_point = None
         self.show_selection = True
         self.export_format = prefs.default_export_format()
         self.export_dpi = prefs.default_export_dpi()
@@ -528,6 +649,8 @@ class GraphEditor(QWidget):
 
     def set_tool(self, tool):
         self.tool = tool
+        if tool != "data_reader":
+            self.reader_point = None
         self.tool_changed.emit(tool)
         self.view.update()
 
@@ -563,6 +686,51 @@ class GraphEditor(QWidget):
                 for k in ("range", "step"):
                     st.set_path(s, ("layers", 0, f"{a}_{k}"), st.DELETE)
         return self.edit("Rescale", fn)
+
+    def zoom_to_rect(self, rect):
+        """Zoom X and Y axes to fit the normalized page-space `rect` clamped to the plot frame."""
+        scene = self.scene
+        r = rect.normalized().intersected(scene.frame)
+        if r.width() < 4 or r.height() < 4:
+            return False
+        ax, ay = scene.axes["x"], scene.axes["y"]
+        x1, x2 = ax.value(r.left()), ax.value(r.right())
+        y1, y2 = ay.value(r.bottom()), ay.value(r.top())
+        xr = [min(x1, x2), max(x1, x2)]
+        yr = [min(y1, y2), max(y1, y2)]
+        if not (axis_scale.valid_range(xr, ax.scale) and axis_scale.valid_range(yr, ay.scale)):
+            return False
+        return self.set_ranges({"x": xr, "y": yr})
+
+    def has_masked_points(self):
+        return any(bool(s.get("masked")) for s in self.graph.settings.get("series", []) if isinstance(s, dict))
+
+    def mask_points(self, by_series):
+        """Hide selected point indices per series (`{series_index: [point_index, ...]}`) as one undo step."""
+        def fn(s):
+            series = s.get("series", [])
+            for idx, pts in by_series.items():
+                if 0 <= idx < len(series) and pts:
+                    cur = {int(k) for k in (series[idx].get("masked") or ()) if isinstance(k, int)}
+                    cur.update(int(k) for k in pts)
+                    series[idx]["masked"] = sorted(cur)
+
+        done = self.edit("Mask points", fn)
+        if done:
+            self.main_window.commands.refresh()
+        return done
+
+    def unmask_all_points(self):
+        """Restore all masked points across every series in this graph."""
+        def fn(s):
+            for entry in s.get("series", []):
+                if isinstance(entry, dict):
+                    entry.pop("masked", None)
+
+        done = self.edit("Unmask points", fn)
+        if done:
+            self.main_window.commands.refresh()
+        return done
 
     def wheel_axis(self, axis, steps, pt):
         """Zoom one axis around the data value under the pointer. The span stays within 1/1000 to 100 of the auto span."""
@@ -997,6 +1165,10 @@ def install(window):
         action = window.commands.action(cid)
         action.setCheckable(True)
         group.addAction(action)
+    reg(Command("graph.unmask_points", "Unmask points", "Unmask_Points", "",
+                "Restore all masked points in this graph",
+                call(lambda ed: ed.unmask_all_points()),
+                lambda: in_graph() and _graph_editor(window).has_masked_points()))
     for cid, text, icon, which, tip in (
             ("graph.rescale", "Rescale", "Rescale", "both", "Fit both axes to the data"),
             ("graph.rescale_x", "Rescale X", "Rescale_X", "x", "Fit the X axis to the data"),
@@ -1039,7 +1211,8 @@ def install(window):
     window.commands.action("plot.picker").changed.connect(lambda: plot_button.setText("Plot"))
     window.add_toolbar_separator("book")
 
-    for cid in ("graph.pointer", "graph.pan_scale", "graph.rescale", "graph.rescale_x", "graph.rescale_y"):
+    for cid in ("graph.pointer", "graph.pan_scale", "graph.zoom_box", "graph.data_reader",
+                "graph.mask_points", "graph.unmask_points", "graph.rescale", "graph.rescale_x", "graph.rescale_y"):
         _tool_button(window, cid)
     window.add_toolbar_separator("graph")
     for cid in ("graph.text", "graph.line", "graph.arrow", "graph.rect", "graph.ellipse", "graph.fit_page"):

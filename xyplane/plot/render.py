@@ -112,6 +112,18 @@ class AxisScene:
 
 
 @dataclass
+class PointHit:
+    series_index: int
+    point_index: int
+    px: float
+    py: float
+    x: float
+    y: float
+    series_name: str
+    dist: float
+
+
+@dataclass
 class SeriesScene:
     index: int
     kind: str
@@ -125,6 +137,8 @@ class SeriesScene:
     err_b: object = None
     base: float = 0.0
     half: float = 3.0
+    masked: tuple = ()
+    point_styles: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -201,6 +215,42 @@ class Scene:
     def series_by_index(self, index):
         return next((s for s in self.series if s.index == index), None)
 
+    def nearest_point(self, pt, max_dist_pt=14.0):
+        """Return PointHit for the closest visible point within `max_dist_pt`, or None."""
+        best = None
+        best_dist = float(max_dist_pt)
+        px0, py0 = pt.x(), pt.y()
+        for ss in self.series:
+            if ss.index is None:
+                continue
+            for j in range(len(ss.px)):
+                x_pt, y_pt = float(ss.px[j]), float(ss.py[j])
+                if not (math.isfinite(x_pt) and math.isfinite(y_pt)):
+                    continue
+                dist = math.hypot(x_pt - px0, y_pt - py0)
+                if dist <= best_dist:
+                    best_dist = dist
+                    xv = float(ss.data.x[j]) if ss.data is not None and j < len(ss.data.x) else x_pt
+                    yv = float(ss.data.y[j]) if ss.data is not None and j < len(ss.data.y) else y_pt
+                    best = PointHit(ss.index, j, x_pt, y_pt, xv, yv, ss.name, dist)
+        return best
+
+    def points_in_rect(self, rect):
+        """Return `{series_index: [point_index, ...]}` for visible points inside `rect`."""
+        box = rect.normalized()
+        out = {}
+        for ss in self.series:
+            if ss.index is None:
+                continue
+            hits = []
+            for j in range(len(ss.px)):
+                x_pt, y_pt = float(ss.px[j]), float(ss.py[j])
+                if math.isfinite(x_pt) and math.isfinite(y_pt) and box.contains(QPointF(x_pt, y_pt)):
+                    hits.append(j)
+            if hits:
+                out[ss.index] = hits
+        return out
+
 
 def _qcolor(color, alpha=1.0):
     c = QColor(color)
@@ -266,8 +316,14 @@ def build_scene(graph, project):
         x_extent, y_extent = statistical.extents
         xs.append(x_extent)
         ys.append(y_extent)
-    for _, _, kind, d in items:
+    for _, s_raw, kind, d in items:
         h, v = (d.y, d.x) if kind == "bar" else (d.x, d.y)
+        masked_idx = [k for k in (s_raw.get("masked") or ()) if isinstance(k, int) and 0 <= k < len(h)]
+        if masked_idx:
+            h = np.array(h, dtype=float, copy=True)
+            v = np.array(v, dtype=float, copy=True)
+            h[masked_idx] = np.nan
+            v[masked_idx] = np.nan
         xs.append(h)
         ys.append(v)
         if d.err is not None:
@@ -440,8 +496,20 @@ def _series_scene(i, s, kind, st, d, axes, frame, yscale, xscale):
     h, v = (d.y, d.x) if swapped else (d.x, d.y)
     px = np.clip(axes["x"].pos(h), -1e6, 1e6)
     py = np.clip(axes["y"].pos(v), -1e6, 1e6)
+    masked = tuple(sorted({int(k) for k in (s.get("masked") or ()) if isinstance(k, int) and 0 <= k < len(px)}))
+    if masked:
+        px = np.array(px, dtype=float, copy=True)
+        py = np.array(py, dtype=float, copy=True)
+        px[list(masked)] = np.nan
+        py[list(masked)] = np.nan
+    raw_pt_styles = s.get("point_styles")
+    point_styles = {}
+    if isinstance(raw_pt_styles, dict):
+        for k, v_style in raw_pt_styles.items():
+            if str(k).isdigit() and isinstance(v_style, dict):
+                point_styles[int(k)] = dict(v_style)
     name = s.get("name") or (d.ycol.comments or d.ycol.name)
-    ss = SeriesScene(i, kind, st, name, d, swapped, px, py)
+    ss = SeriesScene(i, kind, st, name, d, swapped, px, py, masked=masked, point_styles=point_styles)
     if d.err is not None:
         if swapped:
             lo = np.where(h - d.err > 0, h - d.err, 1e-300) if xscale == "log10" else h - d.err
@@ -449,6 +517,11 @@ def _series_scene(i, s, kind, st, d, axes, frame, yscale, xscale):
         else:
             lo = np.where(v - d.err > 0, v - d.err, 1e-300) if yscale == "log10" else v - d.err
             ss.err_a, ss.err_b = np.clip(axes["y"].pos(lo), -1e6, 1e6), np.clip(axes["y"].pos(v + d.err), -1e6, 1e6)
+        if masked:
+            ss.err_a = np.array(ss.err_a, dtype=float, copy=True)
+            ss.err_b = np.array(ss.err_b, dtype=float, copy=True)
+            ss.err_a[list(masked)] = np.nan
+            ss.err_b[list(masked)] = np.nan
     if kind in ("column", "area"):
         ss.base = frame.bottom() if yscale == "log10" else float(np.clip(axes["y"].pos(0.0), frame.top(), frame.bottom()))
     elif kind == "bar":
@@ -641,9 +714,12 @@ def _draw_series(p, ss):
             p.drawPolygon(poly)
     if kind in ("column", "bar"):
         p.setPen(_pen("#000000", lw, "solid"))
-        p.setBrush(_qcolor(color, st["opacity"]))
+        default_brush = _qcolor(color, st["opacity"])
         for run in runs:
             for j in run:
+                override = ss.point_styles.get(int(j))
+                pt_color = override.get("color") if override else None
+                p.setBrush(_qcolor(pt_color, st["opacity"]) if pt_color else default_brush)
                 if ss.swapped:
                     p.drawRect(QRectF(min(px[j], ss.base), py[j] - ss.half, abs(px[j] - ss.base), 2 * ss.half))
                 else:
@@ -657,8 +733,24 @@ def _draw_series(p, ss):
     if ss.err_a is not None:
         _draw_error_bars(p, ss)
     if kind in ("scatter", "line+symbol"):
-        idx = np.concatenate(runs) if runs else []
-        _draw_markers(p, px[idx], py[idx], st["marker"], st["markersize"], st["marker_color"])
+        idx = np.concatenate(runs) if runs else np.empty(0, dtype=int)
+        if not ss.point_styles:
+            _draw_markers(p, px[idx], py[idx], st["marker"], st["markersize"], st["marker_color"])
+        else:
+            normal = [int(j) for j in idx if int(j) not in ss.point_styles]
+            if normal:
+                _draw_markers(p, px[normal], py[normal], st["marker"], st["markersize"], st["marker_color"])
+            for j in idx:
+                override = ss.point_styles.get(int(j))
+                if override:
+                    _draw_markers(
+                        p,
+                        [px[j]],
+                        [py[j]],
+                        override.get("marker", st["marker"]),
+                        float(override.get("size", st["markersize"])),
+                        override.get("color", st["marker_color"]),
+                    )
 
 
 def _draw_error_bars(p, ss):

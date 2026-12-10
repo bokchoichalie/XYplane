@@ -165,7 +165,7 @@ def test_properties_widgets_write_settings_and_reload(window):
     window.undo_stack.clear()
     ed.select(("series", 1))
     props = ed.properties
-    assert props.section_names() == ["Plot type", "Data", "Line", "Symbol"]
+    assert props.section_names() == ["Plot type", "Data", "Line", "Symbol", "Points"]
     assert ed.properties.selection.currentIndex() == [t for _, t in ed.targets()].index(("series", 1))
     props.show_section("Line")
     sec = props.section("Line")
@@ -173,9 +173,9 @@ def test_properties_widgets_write_settings_and_reload(window):
     width.setValue(2.5)
     assert graph.settings["series"][1]["style"]["linewidth"] == 2.5
     ed.set_value(("series", 1, "kind"), "scatter", "Change plot type")
-    assert props.section_names() == ["Plot type", "Data", "Symbol"]
+    assert props.section_names() == ["Plot type", "Data", "Symbol", "Points"]
     window.undo_stack.undo()
-    assert props.section_names() == ["Plot type", "Data", "Line", "Symbol"]
+    assert props.section_names() == ["Plot type", "Data", "Line", "Symbol", "Points"]
     ed.select(("axis", "y"))
     props.show_section("Title")
     ed.select(("axis", "x"))
