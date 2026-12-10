@@ -1221,3 +1221,114 @@ def test_build_window_opens_starter_project_tree_and_book(qapp):
     finally:
         w.setWindowModified(False)
         w.close()
+
+
+def test_tree_context_menu_actions_by_target(kinds_window):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QMenu
+
+    window = kinds_window
+    folder = Folder("Run 1")
+    book = Book("Data")
+    folder.children.append(book)
+    window.add_nodes(None, [folder])
+
+    def menu_labels(pos):
+        before = set(window.findChildren(QMenu))
+        window._tree_menu(pos)
+        created = [m for m in window.findChildren(QMenu) if m not in before and m.parent() is window]
+        assert created
+        m = created[-1]
+        labels = [a.text() for a in m.actions() if not a.isSeparator()]
+        m.close()
+        return labels
+
+    f_pos = window._tree.visualItemRect(window._tree_items[folder.id]).center()
+    assert menu_labels(f_pos) == ["New", "Rename", "Duplicate", "Delete"]
+
+    b_pos = window._tree.visualItemRect(window._tree_items[book.id]).center()
+    assert menu_labels(b_pos) == ["Open", "Rename", "Duplicate", "Delete"]
+
+    empty_pos = QPoint(4, window._tree.viewport().height() - 4)
+    if window._tree.itemAt(empty_pos) is None:
+        assert menu_labels(empty_pos) == ["New Folder", "New Book", "New Graph", "New Board", "New Note"]
+
+
+def test_rename_and_duplicate_items_with_undo_and_redo(kinds_window):
+    from PySide6.QtGui import QKeyEvent
+    import numpy as np
+    from xyplane.model import Column, Sheet
+
+    window = kinds_window
+    book = Book("Data", [Sheet("S1", [Column("A", np.array([1.0, 2.0]), role="X"),
+                                     Column("B", np.array([3.0, 4.0]), role="Y")])])
+    window.add_nodes(None, [book])
+    ed = window.open_item(book)
+    assert window.rename_item(book, "Tensile")
+    assert book.name == "Tensile"
+    assert window._tree_items[book.id].text(0) == "Tensile"
+    assert window._tabs.tabText(window._tabs.indexOf(ed)) == "Tensile"
+
+    window.undo_stack.undo()
+    assert book.name == "Data" and window._tree_items[book.id].text(0) == "Data"
+    assert window._tabs.tabText(window._tabs.indexOf(ed)) == "Data"
+    window.undo_stack.redo()
+    assert book.name == "Tensile"
+
+    # Duplicate Book: fresh IDs and independent column arrays, single Undo step.
+    clones = window.duplicate_items([book])
+    assert len(clones) == 1
+    dup = clones[0]
+    assert isinstance(dup, Book) and dup.id != book.id
+    assert dup.sheets[0].columns[0].id != book.sheets[0].columns[0].id
+    dup.sheets[0].columns[1].values[0] = 99.0
+    assert book.sheets[0].columns[1].values[0] == 3.0
+    window.undo_stack.undo()
+    assert dup not in window.project.root.children
+    window.undo_stack.redo()
+    assert dup in window.project.root.children
+
+    # F2 on a single selected item triggers rename.
+    called = []
+    window.rename_selected_item = lambda: called.append(True) or True
+    window._tree.setCurrentItem(window._tree_items[book.id])
+    QApplication.sendEvent(window._tree, QKeyEvent(QEvent.KeyPress, Qt.Key_F2, Qt.NoModifier))
+    assert len(called) == 1
+
+
+def test_tree_highlights_book_graph_relationships(qapp):
+    from PySide6.QtGui import QColor
+    from xyplane.model import Graph
+
+    w, book = data_window()
+    try:
+        other = Book("Other")
+        g1 = Graph("G1", {"series": [{"book": book.name, "sheet": "S", "x": "A", "y": "D",
+                                      "x_id": book.sheets[0].columns[0].id,
+                                      "y_id": book.sheets[0].columns[1].id, "kind": "line", "style": {}}]})
+        g2 = Graph("G2", {"series": []})
+        w.add_nodes(None, [other, g1, g2])
+
+        w._tree.setCurrentItem(w._tree_items[book.id])
+        assert w._tree_items[g1.id].background(0).color() == QColor(theme.ACCENT_BG)
+        assert w._tree_items[g2.id].background(0).style() == Qt.NoBrush
+        assert w._tree_items[other.id].background(0).style() == Qt.NoBrush
+
+        w._tree.setCurrentItem(w._tree_items[g1.id])
+        assert w._tree_items[book.id].background(0).color() == QColor(theme.ACCENT_BG)
+        assert w._tree_items[other.id].background(0).style() == Qt.NoBrush
+    finally:
+        w.setWindowModified(False)
+        w.close()
+
+
+def test_help_menu_contains_expected_entries(window):
+    texts = [a.text() for a in window.menu("Help").actions() if not a.isSeparator()]
+    assert texts == [
+        "Documentation",
+        "Keyboard Shortcuts",
+        "Check for Updates",
+        "Report a Problem",
+        "Search commands",
+        "About XYplane",
+    ]

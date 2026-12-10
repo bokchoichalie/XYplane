@@ -1,16 +1,18 @@
+import copy
 import logging
 import re
 import sys
 from contextlib import contextmanager
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QMimeData, QPoint, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QRect, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
-    QColor, QCursor, QDrag, QFont, QGuiApplication, QIcon, QMouseEvent, QPainter, QPen, QPixmap, QUndoCommand, QUndoStack,
+    QBrush, QColor, QCursor, QDesktopServices, QDrag, QFont, QGuiApplication, QIcon, QMouseEvent, QPainter, QPen,
+    QPixmap, QUndoCommand, QUndoStack,
 )
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMenu, QMenuBar, QMessageBox,
-    QPushButton, QSplitter, QStackedWidget, QTabBar, QTabWidget, QToolBar, QToolButton, QTreeWidget,
+    QAbstractItemView, QApplication, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QMainWindow, QMenu, QMenuBar,
+    QMessageBox, QPushButton, QSplitter, QStackedWidget, QTabBar, QTabWidget, QToolBar, QToolButton, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -114,6 +116,30 @@ def _make_node(kind, name):
     return _KINDS[kind][0](name)
 
 
+def _clone_node(node, name=None):
+    """Deep-copy a project node with fresh IDs and copied column arrays."""
+    label = node.name if name is None else name
+    if isinstance(node, Folder):
+        return Folder(label, [_clone_node(child) for child in node.children])
+    if isinstance(node, Book):
+        sheets = []
+        for s in node.sheets:
+            cols = [
+                Column(c.name, c.values.copy(), long_name=c.long_name, unit=c.unit, role=c.role,
+                       comments=c.comments, formula=c.formula, decimals=c.decimals)
+                for c in s.columns
+            ]
+            sheets.append(Sheet(s.name, cols))
+        return Book(label, sheets, meta=copy.deepcopy(node.meta))
+    if isinstance(node, Graph):
+        return Graph(label, copy.deepcopy(node.settings))
+    if isinstance(node, Board):
+        return Board(label, copy.deepcopy(node.settings))
+    if isinstance(node, Note):
+        return Note(label, node.text)
+    raise TypeError(f"not a project item: {type(node).__name__}")
+
+
 class _Panel(QWidget):
     """A titled side panel: a 32 px header row over a body."""
 
@@ -144,6 +170,7 @@ class _ProjectTree(QTreeWidget):
     """The project tree. Items can be dragged out; the mime data lists the ids of the dragged nodes."""
 
     delete_requested = Signal()
+    rename_requested = Signal()
 
     def __init__(self):
         super().__init__()
@@ -153,6 +180,10 @@ class _ProjectTree(QTreeWidget):
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Delete and self.selectedItems():
             self.delete_requested.emit()
+            event.accept()
+            return
+        if event.key() == Qt.Key_F2 and len(self.selectedItems()) == 1:
+            self.rename_requested.emit()
             event.accept()
             return
         super().keyPressEvent(event)
@@ -549,6 +580,11 @@ def graphs_using_book(project, book, ignore=()):
     return out
 
 
+def books_used_by_graph(project, graph):
+    """The books of `project` that at least one series or stat_plot in `graph` reads, in tree order."""
+    return [b for b in iter_nodes(project.root) if isinstance(b, Book) and any(g is graph for g in graphs_using_book(project, b))]
+
+
 class _ProjectUndoStack(QUndoStack):
     _group_title = None
     _group_started = False
@@ -619,6 +655,37 @@ class AddNodesCommand(QUndoCommand):
 
     def undo(self):
         self._window.remove_nodes(self._nodes)
+
+
+class RenameNodeCommand(QUndoCommand):
+    """Renames a project node and keeps its tree row and open tab title in sync."""
+
+    def __init__(self, window, node, new_name):
+        super().__init__(f"Rename {node.name}")
+        self._window = window
+        self._node = node
+        self._old_name = node.name
+        self._new_name = new_name
+
+    def redo(self):
+        self._apply(self._new_name)
+
+    def undo(self):
+        self._apply(self._old_name)
+
+    def _apply(self, name):
+        self._node.name = name
+        item = self._window._tree_items.get(self._node.id)
+        if item is not None:
+            item.setText(0, name)
+        editor = self._window._open.get(self._node.id)
+        if editor is not None:
+            origin = getattr(editor, "_origin", None)
+            if isinstance(self._node, Book) and origin is not None and origin[1] is not None:
+                editor._update_source()
+            else:
+                self._window.set_editor_tab_label(editor, name, name)
+        self._window.project_changed.emit(self._window.project)
 
 
 class MainWindow(QMainWindow):
@@ -1419,8 +1486,59 @@ class MainWindow(QMainWindow):
         return bool(self.push_remove_nodes(nodes))
 
     def delete_selected_items(self):
-        return self.delete_items([i.data(0, Qt.UserRole) for i in self._tree.selectedItems()
-                                  if i is not self._overview_tree_item])
+        return self.delete_items(self._selected_tree_nodes())
+
+    def open_selected_item(self):
+        nodes = self._selected_tree_nodes()
+        if len(nodes) == 1 and not isinstance(nodes[0], Folder):
+            return self.open_item(nodes[0])
+        return None
+
+    def rename_item(self, node, new_name=None):
+        """Rename a project tree node as one undo step. Prompts when `new_name` is None."""
+        if node is None:
+            return False
+        if new_name is None:
+            text, ok = QInputDialog.getText(self, "Rename", "Name:", text=node.name)
+            if not ok:
+                return False
+            new_name = text
+        new_name = str(new_name).strip()
+        if not new_name or new_name == node.name:
+            return False
+        self.undo_stack.push(RenameNodeCommand(self, node, new_name))
+        self.mark_modified()
+        return True
+
+    def rename_selected_item(self):
+        nodes = self._selected_tree_nodes()
+        return self.rename_item(nodes[0]) if len(nodes) == 1 else False
+
+    def duplicate_items(self, nodes):
+        """Duplicate `nodes` into their parent folders as one undo step. Returns the created copies."""
+        nodes = [n for n in self.top_level_nodes(nodes) if n is not None]
+        if not nodes:
+            return []
+        label = f"Duplicate {nodes[0].name}" if len(nodes) == 1 else f"Duplicate {len(nodes)} items"
+        by_folder = {}
+        clones = []
+        used = {n.name for n in iter_nodes(self._project.root)}
+        for node in nodes:
+            parent = self.parent_folder(node) or self._project.root
+            name = self._unique_name(_KINDS[kind_of(node)][2], used)
+            used.add(name)
+            clone = _clone_node(node, name)
+            by_folder.setdefault(parent.id, (parent, []))[1].append(clone)
+            clones.append(clone)
+        with self.undo_stack.group_changes(label):
+            for folder, group in by_folder.values():
+                self.push_add_nodes(group, label, folder=folder)
+        if len(clones) == 1 and not isinstance(clones[0], Folder):
+            self.open_item(clones[0])
+        return clones
+
+    def duplicate_selected_items(self):
+        return self.duplicate_items(self._selected_tree_nodes())
 
     def _confirm_delete(self, used):
         """Ask before deleting Books that graphs use. `used` maps a Book name to the names of those graphs."""
@@ -1440,11 +1558,29 @@ class MainWindow(QMainWindow):
 
     def _tree_menu(self, pos):
         item = self._tree.itemAt(pos)
-        if item is None or item is self._overview_tree_item:
+        menu = QMenu(self)
+        if item is None:
+            for cid in ("file.new_folder", "file.new_book", "file.new_graph", "file.new_board", "file.new_note"):
+                menu.addAction(self.commands.action(cid))
+            menu.popup(self._tree.viewport().mapToGlobal(pos))
+            return
+        if item is self._overview_tree_item:
+            menu.addAction("Open", lambda: self.set_overview(True))
+            menu.popup(self._tree.viewport().mapToGlobal(pos))
             return
         if not item.isSelected():
             self._tree.setCurrentItem(item)
-        menu = QMenu(self)
+        node = item.data(0, Qt.UserRole)
+        if isinstance(node, Folder):
+            new_menu = menu.addMenu("New")
+            for cid in ("file.new_folder", "file.new_book", "file.new_graph", "file.new_board", "file.new_note"):
+                new_menu.addAction(self.commands.action(cid))
+        else:
+            menu.addAction(self.commands.action("tree.open"))
+        menu.addSeparator()
+        menu.addAction(self.commands.action("tree.rename"))
+        menu.addAction(self.commands.action("tree.duplicate"))
+        menu.addSeparator()
         menu.addAction(self.commands.action("tree.delete"))
         menu.popup(self._tree.viewport().mapToGlobal(pos))
 
@@ -1495,6 +1631,12 @@ class MainWindow(QMainWindow):
                   lambda: self.new_item("note")))
         r(Command("view.overview", "Overview", "Board", "", "See all graphs of the project on one screen",
                   self.toggle_overview, lambda: self._overview_factory is not None))
+        r(Command("tree.open", "Open", "", "", "Open the selected item in a tab",
+                  self.open_selected_item, self._can_open_tree_item))
+        r(Command("tree.rename", "Rename", "", "", "Rename the selected item (F2)",
+                  self.rename_selected_item, self._can_rename_tree_item))
+        r(Command("tree.duplicate", "Duplicate", "", "", "Duplicate the selected items in the Project tree",
+                  self.duplicate_selected_items, self._has_tree_selection))
         r(Command("tree.delete", "Delete", "Delete", "", "Delete the selected items of the Project tree",
                   self.delete_selected_items, self._has_tree_selection))
         r(Command("window.detach", "Move to new window", "Detach_Tab", "", "Show the current tab in a window of its own",
@@ -1511,13 +1653,34 @@ class MainWindow(QMainWindow):
                   lambda: self.active_undo_stack.redo(), lambda: self.active_undo_stack.canRedo()))
         r(Command("app.palette", "Search commands", "Command_Search", "Ctrl+K",
                   "Find and run any command", self.show_palette))
+        r(Command("help.docs", "Documentation", "Help", "", "Open XYplane documentation",
+                  lambda: QDesktopServices.openUrl(QUrl("https://bokchoichalie.github.io/XYplane/"))))
+        r(Command("help.shortcuts", "Keyboard Shortcuts", "", "", "Show keyboard shortcuts",
+                  self._show_shortcuts))
+        r(Command("help.updates", "Check for Updates", "", "", "Open releases page to check for updates",
+                  lambda: QDesktopServices.openUrl(QUrl("https://github.com/bokchoichalie/XYplane/releases"))))
+        r(Command("help.report", "Report a Problem", "", "", "Open GitHub issues to report a problem",
+                  lambda: QDesktopServices.openUrl(QUrl("https://github.com/bokchoichalie/XYplane/issues"))))
         r(Command("help.about", "About XYplane", "Help", "", "Show the version",
                   self._show_about))
 
     # The commands are registered before the body exists, so these read state that may not be there yet.
-    def _has_tree_selection(self):
+    def _selected_tree_nodes(self):
         tree = getattr(self, "_tree", None)
-        return tree is not None and any(i is not self._overview_tree_item for i in tree.selectedItems())
+        if tree is None:
+            return []
+        return [i.data(0, Qt.UserRole) for i in tree.selectedItems()
+                if i is not self._overview_tree_item and i.data(0, Qt.UserRole) is not None]
+
+    def _has_tree_selection(self):
+        return bool(self._selected_tree_nodes())
+
+    def _can_rename_tree_item(self):
+        return len(self._selected_tree_nodes()) == 1
+
+    def _can_open_tree_item(self):
+        nodes = self._selected_tree_nodes()
+        return len(nodes) == 1 and not isinstance(nodes[0], Folder)
 
     def _can_detach_current(self):
         return (self._active_tabs is not None and self._active_detached is None and not self._overview_on
@@ -1525,6 +1688,20 @@ class MainWindow(QMainWindow):
 
     def show_palette(self):
         self._palette.popup()
+
+    def _show_shortcuts(self):
+        QMessageBox.information(
+            self,
+            "Keyboard Shortcuts",
+            "Ctrl+N — New project\n"
+            "Ctrl+O — Open project\n"
+            "Ctrl+S — Save project\n"
+            "Ctrl+Z / Ctrl+Y — Undo / Redo\n"
+            "Ctrl+K — Search commands\n"
+            "Ctrl+= / Ctrl+- / Ctrl+0 / Ctrl+1 — Zoom in / out / Fit / 100%\n"
+            "F2 — Rename selected Project tree item\n"
+            "Delete — Delete selected Project tree items",
+        )
 
     def _show_about(self):
         QMessageBox.about(self, f"About {theme.APP_NAME}", about_text())
@@ -1570,8 +1747,8 @@ class MainWindow(QMainWindow):
         file_menu.addSeparator()
         self.add_to_menu("File", "file.settings")
         self.add_to_menu("File", "file.exit")
-        self.add_to_menu("Help", "help.about")
-        self.add_to_menu("Help", "app.palette")
+        for command_id in ("help.docs", "help.shortcuts", "help.updates", "help.report", "app.palette", "help.about"):
+            self.add_to_menu("Help", command_id)
 
     def _build_toolbar(self):
         self._toolbar = QToolBar("Tools")
@@ -1605,7 +1782,10 @@ class MainWindow(QMainWindow):
         self._tree.itemDoubleClicked.connect(self._open_tree_item)
         self._tree.itemClicked.connect(lambda item, _: self.set_overview(True) if item is self._overview_tree_item else None)
         self._tree.delete_requested.connect(self.delete_selected_items)
+        self._tree.rename_requested.connect(self.rename_selected_item)
         self._tree.itemSelectionChanged.connect(self.commands.refresh)
+        self._tree.itemSelectionChanged.connect(self._update_tree_relation_highlights)
+        self.project_changed.connect(self._update_tree_relation_highlights)
         self._tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self._tree.customContextMenuRequested.connect(self._tree_menu)
         self._assistant = AssistantPanel()
@@ -1810,10 +1990,34 @@ class MainWindow(QMainWindow):
             return item
         return item.parent()
 
+    def _update_tree_relation_highlights(self, *_):
+        if not hasattr(self, "_tree"):
+            return
+        for item in self._tree_items.values():
+            item.setBackground(0, QBrush())
+        selected = self._selected_tree_nodes()
+        if not selected:
+            return
+        selected_ids = {n.id for n in selected}
+        related_ids = set()
+        for node in selected:
+            if isinstance(node, Book):
+                related_ids.update(g.id for g in graphs_using_book(self._project, node))
+            elif isinstance(node, Graph):
+                related_ids.update(b.id for b in books_used_by_graph(self._project, node))
+        highlight = QBrush(QColor(theme.ACCENT_BG))
+        for nid in related_ids - selected_ids:
+            item = self._tree_items.get(nid)
+            if item is not None:
+                item.setBackground(0, highlight)
+
     def next_name(self, label):
+        return self._unique_name(label, {n.name for n in iter_nodes(self._project.root)})
+
+    def _unique_name(self, label, used):
         pattern = re.compile(rf"^{re.escape(label)} (\d+)$")
-        used = [int(m.group(1)) for n in iter_nodes(self._project.root) if (m := pattern.match(n.name))]
-        return f"{label} {max(used, default=0) + 1}"
+        nums = [int(m.group(1)) for name in used if (m := pattern.match(name))]
+        return f"{label} {max(nums, default=0) + 1}"
 
     def _create_editor(self, node):
         kind = kind_of(node)

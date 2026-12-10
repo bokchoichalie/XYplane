@@ -835,3 +835,35 @@ def test_book_toolbar_has_plot_and_kind_buttons(window):
     assert window.plot_picker.isVisible()
     open_graph(window, graph_with_series(window, "B"))
     assert not shown(window, plot_button)
+
+
+def test_clicking_book_source_in_properties_opens_book_and_sheet(qapp):
+    from PySide6.QtWidgets import QPushButton
+    from xyplane.ui import sheet as sheet_mod
+
+    x = np.linspace(0, 5, 6)
+    s1 = Sheet("First", [Column("A", x, role="X"), Column("B", x, role="Y")])
+    s2 = Sheet("Second", [Column("A", x, role="X"), Column("B", x * 2, role="Y")])
+    book = Book("DataBook", [s1, s2])
+    g = Graph("PlotG", {"series": [{"book": book.name, "sheet": s2.name, "x": "A", "y": "B",
+                                    "x_id": s2.columns[0].id, "y_id": s2.columns[1].id,
+                                    "kind": "line", "style": {}}]})
+    w = MainWindow(Project(Folder("Project", [book, g])))
+    try:
+        sheet_mod.install(w)
+        install(w)
+        install_kind_buttons(w)
+        w.show()
+        ed = w.open_item(g)
+        ed.select(("series", 0))
+        QApplication.processEvents()
+        btn = next(b for b in ed.properties.findChildren(QPushButton) if b.accessibleName() == "Open source book")
+        assert btn.text() == "DataBook / Second" and btn.isEnabled()
+        btn.click()
+        QApplication.processEvents()
+        cur = w.current_editor()
+        assert isinstance(cur, sheet_mod.SheetEditor) and cur.book is book
+        assert cur.sheet is s2
+    finally:
+        w.setWindowModified(False)
+        w.close()

@@ -738,13 +738,35 @@ class PropertiesPanel(QWidget):
                 return col.name
             return f"{saved} (not found)" if saved else fallback
 
-        def book_text():
+        btn = QPushButton()
+        btn.setFlat(True)
+        btn.setCursor(Qt.PointingHandCursor)
+        btn.setAccessibleName("Open source book")
+        btn.setStyleSheet(
+            f"QPushButton {{ border: 0; padding: 0; text-align: left; color: {theme.ACCENT}; background: transparent; }}"
+            f"QPushButton:hover {{ text-decoration: underline; }}"
+            f"QPushButton:disabled {{ color: {theme.TEXT2}; text-decoration: none; }}"
+        )
+
+        def load_book():
             book, sheet, _, _, _ = found()
             if book is None:
-                return f"{ser().get('book', '')} / {ser().get('sheet', '')} (not found)"
-            return f"{book.name} / {sheet.name}"
+                btn.setText(f"{ser().get('book', '')} / {ser().get('sheet', '')} (not found)")
+                btn.setEnabled(False)
+            else:
+                btn.setText(f"{book.name} / {sheet.name}")
+                btn.setEnabled(True)
 
-        s.info("Book", book_text)
+        def open_book():
+            book, sheet, _, _, _ = found()
+            if book is None:
+                return
+            editor = ed.main_window.open_item(book)
+            if sheet in book.sheets and hasattr(editor, "tabs"):
+                editor.tabs.setCurrentIndex(book.sheets.index(sheet))
+
+        btn.clicked.connect(open_book)
+        s._add("Book", btn, load_book)
         s.info("X", lambda: column_name(ser().get("x"), found()[2], "Row number"))
         s.info("Y", lambda: column_name(ser().get("y"), found()[3]))
         s.text("Name", lambda: self._get(self._series_path(i, "name"), self._auto_name(i)),
