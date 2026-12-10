@@ -175,6 +175,7 @@
   - Grouped Columns는 Y 열이 2개 이상이어야 한다. 고르면 그 Y 열들의 계열을 모두 Grouped Columns로 바꾸고 나란히 놓는다.
   - Line Series는 Label 역할 열이 있어야 한다. 그 열로 곡선을 나눈다.
   - 2D 밖의 종류도 Book에 필요한 열이 있으면 바꿀 수 있다. 예: 3D와 등고선은 Z 열, Grouped Box와 Pareto는 Label 열, Multiple Y Axes는 Y 열 3개 이상, Scatter Matrix와 Parallel Plot은 숫자 열 3개 이상, Vector와 3D Vector는 각도와 길이 열, Ternary Contour는 성분 열 3개와 값 열이 필요하다. 2D 밖으로 바꾸면 레이어의 축이 바뀐다고 타일 밑에 적는다. Z 열은 Data 섹션에 보여 준다.
+  - 통계 그래프로 전환할 때 선택한 계열의 원본 시트에서 열을 고른다. 그래프와 탭을 유지하고 계열 전체와 축을 새 종류로 바꾼다. Undo 한 번으로 원래 계열과 축을 되돌린다. Overview에서 전환한 직후에는 프로젝트 Undo가 동작하고, 배치를 고치면 Overview Undo로 돌아간다.
   - 종류마다 섹션이 바뀐다. Symbol(점이 있는 종류), Line(선이 있는 종류), Drop lines(Drop Lines), Fill(면과 막대), Columns와 Border(막대 종류). Bar(가로)와 Stacked는 Columns 섹션의 옵션이다.
 - 오차 막대: 그릴 때 고른 열에 YErr 열이 있으면 처음부터 오차 막대를 그린다(위 "오차" 항목). Properties의 Error bars 섹션은 나중에 더하거나 숨기는 곳이다. Y error 칸에서 같은 Book의 YErr 열을 고르거나 None으로 뺀다. Show를 끄면 열 연결은 두고 그리지만 않는다. Data 섹션에 Y error 열(숨김이면 hidden)을 보여 준다. 모양은 Bars(막대와 끝선)와 Band(띠) 중에서 고른다. 방향(위아래, 위, 아래), 끝선 폭, 선 굵기, 색을 정한다. 막대 그래프는 막대 끝에 그린다. Fill Between과 Floating Column에는 이 섹션이 없다.
 - 점 하나만 꾸미기: 점이나 막대가 점마다 하나씩 그려지는 종류(Scatter, Line + Symbol, Drop Lines, Column, Grouped Columns, Floating Column)에서 쓴다.

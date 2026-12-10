@@ -793,6 +793,8 @@ class OverviewEditor(BoardEditor):
         # The Overview is not saved, so its edits must not mark the project as modified or be undone by a later
         # Ctrl+Z in a tab. MainWindow.active_undo_stack picks this stack while the Overview is on.
         self.undo_stack = QUndoStack(self)
+        self.project_undo = False
+        self.undo_stack.indexChanged.connect(self._use_layout_undo)
         self.undo_stack.canUndoChanged.connect(lambda _: window.commands.refresh())
         self.undo_stack.canRedoChanged.connect(lambda _: window.commands.refresh())
         self._graph_editors = {}
@@ -800,6 +802,14 @@ class OverviewEditor(BoardEditor):
 
     def edit_stack(self):
         return self.undo_stack
+
+    def use_project_undo(self):
+        self.project_undo = True
+        self.main_window.commands.refresh()
+
+    def _use_layout_undo(self, *_):
+        self.project_undo = False
+        self.main_window.commands.refresh()
 
     def graph_target(self):
         """The GraphEditor that the graph buttons and Properties act on: it belongs to the selected graph (the one

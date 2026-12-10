@@ -1,3 +1,4 @@
+import copy
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -9,6 +10,7 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtWidgets import QApplication, QFormLayout, QWidget
 
 from xyplane.model import Book, Column, Folder, Graph, Project, Sheet
+from xyplane import xypfile
 from xyplane.plot import settings as st
 from xyplane.ui import theme
 from xyplane.ui import picker as picker_mod
@@ -178,6 +180,48 @@ def test_properties_widgets_write_settings_and_reload(window):
     props.show_section("Title")
     ed.select(("axis", "x"))
     assert props._last_section["axis"] == "Title"
+
+
+@pytest.mark.parametrize("location", ["tab", "detached", "overview"])
+def test_properties_converts_all_series_in_place_with_one_undo(window, tmp_path, location):
+    from xyplane.ui import board
+
+    graph = graph_with_series(window, "B", "C")
+    graph.settings["series"][1]["style"] = {"linewidth": 2.5}
+    graph.settings["layers"] = [{"x_range": [2, 8], "y_title": "Original axis"}]
+    editor = open_graph(window, graph)
+    if location == "detached":
+        window.detach_tab(editor)
+    elif location == "overview":
+        board.install(window)
+        window.set_overview(True)
+        window.current_editor().select([graph.id])
+        editor = window.current_editor().graph_target()
+    active = window.current_editor()
+    open_nodes = tuple(window.open_items())
+    before = copy.deepcopy(graph.settings)
+    editor.select(("series", 1))
+    editor.properties.show_section("Plot type")
+    section = editor.properties.section("Plot type")
+    tiles = {tile.ptype.id: tile for tile in section.findChildren(picker_mod.PlotTile)}
+    assert not tiles["Pareto"].tile.isEnabled()
+    assert tiles["Scatter_Matrix"].tile.isEnabled()
+    assert tiles["Scatter_Matrix"].note.text() == "Changes all series and axes"
+    window.undo_stack.clear()
+    tiles["Scatter_Matrix"].tile.click()
+    assert window.current_editor() is active and tuple(window.open_items()) == open_nodes
+    assert editor.graph is graph and graph.settings["series"] == [] and graph.settings["layers"] == [{}]
+    assert editor.scene.statistical.geometry[0] == "scatter-matrix"
+    assert window.undo_stack.count() == 1
+    window.commands.run("edit.undo")
+    assert graph.settings == before and len(editor.scene.series) == 2
+    window.commands.run("edit.redo")
+    assert editor.scene.statistical.geometry[0] == "scatter-matrix"
+    path = tmp_path / "converted.xyp"
+    assert window.save_project(path)
+    saved = xypfile.load(path)
+    saved_graph = next(node for node in saved.root.children if node.id == graph.id)
+    assert saved_graph.settings == graph.settings
 
 
 def test_all_targets_build_sections(window):

@@ -757,10 +757,8 @@ class MainWindow(QMainWindow):
 
     @property
     def active_undo_stack(self):
-        """The stack that Undo and Redo use. The Overview has its own stack for edits that are not saved with the
-        project; it is the active one only while the Overview is on and no detached window is active, because a
-        detached window shows a project item, not the Overview."""
-        on = self._overview_on and self._active_detached is None
+        """Use the Overview layout stack for layout edits, and the project stack for project edits."""
+        on = self._overview_on and self._active_detached is None and not getattr(self._overview, "project_undo", False)
         stack = getattr(self._overview, "undo_stack", None) if on else None
         return stack if stack is not None else self.undo_stack
 

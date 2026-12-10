@@ -17,7 +17,9 @@ from PySide6.QtWidgets import (
 from xyplane.plot import scale as axis_scale
 from xyplane.plot import settings as st
 from xyplane.plot.data import ColumnIndex, resolve
+from xyplane.plot.statistical import PLOT_KINDS
 from xyplane.ui import theme
+from xyplane.ui.picker import CATEGORIES, PLOT_TYPES, PlotTile, PlotType, plot_settings, unavailable_reason
 
 DASH_LABELS = {"solid": "Solid", "dash": "Dash", "dot": "Dot", "dashdot": "Dash-dot", "dashdotdot": "Dash-dot-dot",
                "shortdash": "Short dash", "shortdot": "Short dot", "shortdashdot": "Short dash-dot"}
@@ -646,8 +648,84 @@ class PropertiesPanel(QWidget):
         s.color(label, lambda: self._get(path, self._series_style_default(i, key)), self._put(path, f"Change {label.lower()}"))
 
     def _series_type(self, s, i):
-        items = [(k, st.KIND_LABELS[k]) for k in st.KINDS]
-        self._cmb(s, "Plot type", items, self._series_path(i, "kind"), "line+symbol", "Change plot type")
+        host = QWidget()
+        rows = QVBoxLayout(host)
+        rows.setContentsMargins(0, 0, 0, 0)
+        s.form.addRow(host)
+        types = PLOT_TYPES + (PlotType("Bar", "Bar", "Column", "2D", "bar"),)
+        previous = None
+
+        def change(ptype):
+            if ptype.kind in PLOT_KINDS:
+                self._convert_series_plot(i, ptype)
+            else:
+                self.editor.set_value(self._series_path(i, "kind"), ptype.kind, "Change plot type")
+
+        def load():
+            nonlocal previous
+            if s.isHidden():
+                return
+            _, _, columns = self._plot_source(i)
+            reasons = tuple("" if t.kind in st.KINDS else unavailable_reason(t, columns) for t in types)
+            if reasons == previous:
+                return
+            previous = reasons
+            while rows.count():
+                item = rows.takeAt(0).widget()
+                item.hide()
+                item.deleteLater()
+            current = st.canon_kind(self.editor.graph.settings["series"][i].get("kind"))
+            for category in CATEGORIES:
+                heading = QLabel(category)
+                heading.setObjectName("PanelTitle")
+                rows.addWidget(heading)
+                widget = QWidget()
+                grid = QGridLayout(widget)
+                grid.setContentsMargins(0, 0, 0, 0)
+                grid.setSpacing(4)
+                choices = [(t, reason) for t, reason in zip(types, reasons) if t.category == category]
+                for n, (ptype, reason) in enumerate(choices):
+                    caption = "Changes all series and axes" if ptype.kind in PLOT_KINDS else ""
+                    tile = PlotTile(ptype, reason, change, width=64, caption=caption)
+                    if ptype.kind == current:
+                        tile.tile.setStyleSheet(tile.tile.styleSheet() +
+                                                f"QToolButton {{border-color: {theme.ACCENT}; background: {theme.ACCENT_BG};}}")
+                    grid.addWidget(tile, n // 3, n % 3, Qt.AlignTop | Qt.AlignHCenter)
+                rows.addWidget(widget)
+
+        s.loaders.append(load)
+
+    def _plot_source(self, i):
+        ed = self.editor
+        series = ed.graph.settings["series"][i]
+        book, sheet, x, y, _ = resolve(series, ed.project)
+        if sheet is None:
+            return None, None, []
+        sheet_ids = {c.id for c in sheet.columns}
+        preferred = [c for c in (x, y) if c is not None and c.id in sheet_ids]
+        ids = {c.id for c in preferred}
+        return book, sheet, preferred + [c for c in sheet.columns if c.id not in ids]
+
+    def _convert_series_plot(self, i, ptype):
+        ed = self.editor
+        book, sheet, columns = self._plot_source(i)
+        try:
+            replacement = plot_settings(book, sheet, columns, ptype.kind)
+        except ValueError as error:
+            ed.main_window.status_message(str(error))
+            return False
+
+        def apply(settings):
+            settings["stat_plot"] = replacement["stat_plot"]
+            settings["series"] = []
+            settings["layers"] = [{}]
+            settings.setdefault("legend", {})["show"] = replacement.get("legend", {}).get("show", True)
+
+        changed = ed.edit(f"Change plot type to {ptype.label}", apply)
+        overview_undo = getattr(ed.parentWidget(), "use_project_undo", None)
+        if changed and callable(overview_undo):
+            overview_undo()
+        return changed
 
     def _series_data(self, s, i):
         ed = self.editor

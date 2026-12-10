@@ -159,15 +159,15 @@ def plot_settings(book, sheet, columns, kind):
     return {"series": st.make_series(book, sheet, columns, kind), "layers": [{}]}
 
 
-class _Cell(QWidget):
-    def __init__(self, ptype, reason, on_click, on_hover):
+class PlotTile(QWidget):
+    def __init__(self, ptype, reason, on_click, on_hover=None, *, width=88, caption=""):
         super().__init__()
         self.ptype, self.reason = ptype, reason
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
         self.tile = QToolButton()
-        self.tile.setFixedSize(88, 76)
+        self.tile.setFixedSize(width, 88 if width < 88 else 76)
         self.tile.setEnabled(not reason)
         self.tile.setAccessibleName(ptype.label)
         self.tile.setFocusPolicy(Qt.StrongFocus)
@@ -192,19 +192,19 @@ class _Cell(QWidget):
         self.tile.installEventFilter(self)
         self._on_hover = on_hover
         layout.addWidget(self.tile, 0, Qt.AlignHCenter)
-        self.note = QLabel(reason)
+        self.note = QLabel(reason or caption)
         self.note.setObjectName("EmptyHint")
         self.note.setWordWrap(True)
         self.note.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
         self.note.setStyleSheet("font-size: 10px;")
         self.note.setFixedWidth(self.tile.width())
-        self.note.setVisible(bool(reason))
+        self.note.setVisible(bool(reason or caption))
         layout.addWidget(self.note, 0, Qt.AlignHCenter)
         if reason:
             self.tile.setToolTip(reason)
 
     def eventFilter(self, obj, event):
-        if obj is self.tile and event.type() in (event.Type.Enter, event.Type.FocusIn):
+        if self._on_hover is not None and obj is self.tile and event.type() in (event.Type.Enter, event.Type.FocusIn):
             self._on_hover(self.ptype)
         return super().eventFilter(obj, event)
 
@@ -342,7 +342,7 @@ class PlotPicker(QDialog):
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setSpacing(6)
         for n, t in enumerate(types):
-            cell = _Cell(t, unavailable_reason(t, self._columns()), self._clicked, self._hovered)
+            cell = PlotTile(t, unavailable_reason(t, self._columns()), self._clicked, self._hovered)
             grid.addWidget(cell, n // COLUMNS, n % COLUMNS, Qt.AlignTop | Qt.AlignLeft)
             self.cells.setdefault((title, t.id), cell)
         grid.setColumnStretch(COLUMNS, 1)

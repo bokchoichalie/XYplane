@@ -25,6 +25,7 @@ window.undo_stack                       The project QUndoStack. The window shows
                                          state. window.mark_modified() is only for changes that are not on the stack.
 window.active_undo_stack                The stack that Undo and Redo use: the Overview's own stack while the Overview is
                                          on (an editor with an `undo_stack` attribute), otherwise window.undo_stack.
+                                         A plot type conversion in Overview uses the project stack until the layout changes.
 window.data_edit_hooks                  List of callables hook(book). A sheet edit of `book` opens an undo macro, pushes
                                          the edit, then calls window.data_edited(book), which runs the hooks. Whatever
                                          a hook pushes on the undo stack is part of that edit's single undo step.
