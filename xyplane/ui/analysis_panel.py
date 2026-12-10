@@ -342,6 +342,8 @@ class AnalysisPanel(QWidget):
         self.error = QLabel()
         self.error.setWordWrap(True)
         self.error.setStyleSheet(f"color: {theme.ERROR};")
+        if rec.get("error") and self._status(project, rec, index) == "Error":
+            self.error.setText(rec["error"].get("message", ""))
         self._form.addWidget(self.error)
         row = QHBoxLayout()
         self.apply_button = QPushButton("Apply")
@@ -381,6 +383,21 @@ class AnalysisPanel(QWidget):
         params = {key: read_widget(f, w) for key, (f, w) in self.fields.items()}
         return inputs, params
 
+    def _form_values(self, rec, op):
+        """The form as record fields, or None when it has an error (shown under the form)."""
+        self._update_visibility()
+        try:
+            inputs, params = self._collect(op)
+        except AnalysisError as e:
+            self.error.setText(str(e))
+            return None
+        self.error.setText("")
+        values = {"inputs": inputs, "params": params}
+        if rec.get("applied") is None:
+            values["place"] = self.place.currentData() or "columns"
+            values["sheet_name"] = self.sheet_name.text().strip() or None
+        return values
+
     def _on_edit(self, *_):
         """Copy the form into the record as one undo step. Returns False when the form has an error; the record
         then keeps its last good values and the error shows under the form."""
@@ -390,17 +407,9 @@ class AnalysisPanel(QWidget):
         op = OPS.get(rec.get("op")) if rec else None
         if op is None:
             return False
-        self._update_visibility()
-        try:
-            inputs, params = self._collect(op)
-        except AnalysisError as e:
-            self.error.setText(str(e))
+        values = self._form_values(rec, op)
+        if values is None:
             return False
-        self.error.setText("")
-        values = {"inputs": inputs, "params": params}
-        if rec.get("applied") is None:
-            values["place"] = self.place.currentData() or "columns"
-            values["sheet_name"] = self.sheet_name.text().strip() or None
         self._edit(rec["id"], "Edit analysis", lambda r: r.update(copy.deepcopy(values)), key=f"analysis:{rec['id']}")
         self._update_states()
         return True
@@ -423,17 +432,21 @@ class AnalysisPanel(QWidget):
     def apply(self, *_):
         """Calculate with the form values and write the result. Returns the Outcome, or None after an error."""
         rec = self.record()
-        if rec is None:
+        op = OPS.get(rec.get("op")) if rec else None
+        if op is None:
             return None
-        if not self._on_edit():
+        values = self._form_values(rec, op)
+        if values is None:
             return None
         record_id = rec["id"]
+        # The form is saved by the same undo step as the result, so one Ctrl+Z undoes the whole Apply.
         try:
-            outcome = self._apply(self._window, self.owner, find_record(self.owner, record_id))
+            outcome = self._apply(self._window, self.owner, find_record(self.owner, record_id), form=values)
         except Exception as e:
             if not isinstance(e, ValueError):
                 log.exception("analysis %s failed", rec.get("op"))
             message = str(e) or type(e).__name__
+            self._on_edit()
             self.refresh()
             if self.error is not None:
                 self.error.setText(message)

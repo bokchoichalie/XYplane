@@ -61,8 +61,11 @@ def _node_to_dict(node, arrays):
         return {"type": "folder", "id": node.id, "name": node.name,
                 "children": [_node_to_dict(c, arrays) for c in node.children]}
     if isinstance(node, Book):
-        return {"type": "book", "id": node.id, "name": node.name,
-                "sheets": [_sheet_to_dict(s, arrays) for s in node.sheets]}
+        d = {"type": "book", "id": node.id, "name": node.name,
+             "sheets": [_sheet_to_dict(s, arrays) for s in node.sheets]}
+        if node.meta:
+            d["meta"] = node.meta
+        return d
     if isinstance(node, Graph):
         return {"type": "graph", "id": node.id, "name": node.name, "settings": node.settings}
     if isinstance(node, Board):
@@ -96,7 +99,8 @@ def _node_from_dict(d, zf):
     if kind == "folder":
         return Folder(d["name"], [_node_from_dict(c, zf) for c in d["children"]], id=d["id"])
     if kind == "book":
-        return Book(d["name"], [_sheet_from_dict(s, zf) for s in d["sheets"]], id=d["id"])
+        return Book(d["name"], [_sheet_from_dict(s, zf) for s in d["sheets"]], id=d["id"],
+                    meta=d["meta"] if isinstance(d.get("meta"), dict) else {})
     if kind == "graph":
         return Graph(d["name"], d["settings"], id=d["id"])
     if kind == "board":

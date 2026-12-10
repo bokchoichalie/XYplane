@@ -78,6 +78,29 @@ def test_decimals_round_trip_and_old_files_default(tmp_path):
     assert xypfile.load(path).root.children[0].sheets[0].columns[0].decimals is None
 
 
+def test_book_meta_round_trip_and_old_files_default(tmp_path):
+    meta = {"analyses": [{"id": "a1", "op": "signal.smooth", "params": {"npts": 5}, "applied": None}]}
+    project = Project(Folder("P", [Book("B", [Sheet("S", [Column("A", [1.0])])], meta=meta),
+                                   Book("Plain", [Sheet("S", [Column("A", [1.0])])])]))
+    path = tmp_path / "m.xyp"
+    xypfile.save(project, path)
+    books = xypfile.load(path).root.children
+    assert books[0].meta == meta and books[1].meta == {}
+    with zipfile.ZipFile(path) as zf:
+        doc = json.loads(zf.read(xypfile.PROJECT_JSON))
+    assert "meta" not in doc["root"]["children"][1]
+
+
+@pytest.mark.parametrize("bad", [None, [], [1], "x", 3])
+def test_book_meta_that_is_not_a_dict_loads_as_empty(tmp_path, bad):
+    doc = {"format": "xyplane-project", "version": 1, "root": {
+        "type": "folder", "id": "r", "name": "P", "children": [{
+            "type": "book", "id": "b", "name": "B", "meta": bad, "sheets": []}]}}
+    path = tmp_path / "bad.xyp"
+    write_zip(path, doc)
+    assert xypfile.load(path).root.children[0].meta == {}
+
+
 def test_integer_input_becomes_float():
     col = Column("N", [1, 2, 3])
     assert col.is_numeric and col.values.dtype == np.float64

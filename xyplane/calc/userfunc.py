@@ -4,7 +4,7 @@ import re
 import numpy as np
 
 FUNCS = {
-    "exp": np.exp, "ln": np.log, "log": np.log10, "log10": np.log10, "sqrt": np.sqrt, "abs": np.abs,
+    "exp": np.exp, "ln": np.log, "log": np.log, "log10": np.log10, "sqrt": np.sqrt, "abs": np.abs,
     "sin": np.sin, "cos": np.cos, "tan": np.tan, "asin": np.arcsin, "acos": np.arccos, "atan": np.arctan,
     "sinh": np.sinh, "cosh": np.cosh, "tanh": np.tanh, "erf": None,
 }

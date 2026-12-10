@@ -2,9 +2,9 @@
 undo step that writes a result into a book (and into a graph).
 
 An analysis is a record (a JSON-safe dict) kept in the list of its owner: Graph.settings["analyses"] for an
-analysis started in a graph, an `analyses` list on the Book for one started in a sheet. The record keeps the
+analysis started in a graph, Book.meta["analyses"] for one started in a sheet. The record keeps the
 form values (input column ids, parameters), what was applied last, and the ids of the columns it wrote.
-Book.analyses is not saved in the .xyp file yet because the model has no metadata field for it.
+Both places are saved in the .xyp file.
 
 Every analysis writes through commit(): it snapshots the book and the graph settings before and after, and
 pushes one QUndoCommand on window.undo_stack. Other changes of the records (add, edit, revert, remove) go through
@@ -181,11 +181,11 @@ def store(owner):
     """The list of analysis records of a Graph or a Book. It is created on first use."""
     if isinstance(owner, Graph):
         return owner.settings.setdefault("analyses", [])
-    return owner.__dict__.setdefault("analyses", [])
+    return owner.meta.setdefault("analyses", [])
 
 
 def records(owner):
-    return list(owner.settings.get("analyses", [])) if isinstance(owner, Graph) else list(owner.__dict__.get("analyses", []))
+    return list((owner.settings if isinstance(owner, Graph) else owner.meta).get("analyses", []))
 
 
 def find_record(owner, record_id):
@@ -305,7 +305,7 @@ def to_array(values):
 def _snapshot(book, graph):
     # Columns change in place on a recalculation, so the book snapshot keeps their values and labels.
     return (snapshot_book(book), copy.deepcopy(graph.settings) if graph is not None else None,
-            copy.deepcopy(book.__dict__.get("analyses")))
+            copy.deepcopy(book.meta.get("analyses")))
 
 
 def _restore(book, graph, snap):
@@ -315,9 +315,9 @@ def _restore(book, graph, snap):
         graph.settings.clear()
         graph.settings.update(copy.deepcopy(settings))
     if analyses is None:
-        book.__dict__.pop("analyses", None)
+        book.meta.pop("analyses", None)
     else:
-        book.analyses = copy.deepcopy(analyses)
+        book.meta["analyses"] = copy.deepcopy(analyses)
 
 
 def _show(window, book, graph, show=None):
@@ -353,8 +353,9 @@ class _Step(QUndoCommand):
             _show(self._window, self._book, self._graph)
 
 
-def commit(window, text, book, graph, change):
-    """Run change() and push the book and graph differences as one undo step. A failure restores both."""
+def commit(window, text, book, graph, change, follow=True):
+    """Run change() and push the book and graph differences as one undo step. A failure restores both.
+    With `follow` the open sheet tab switches to the sheet of a new result; a recalculation leaves the tab alone."""
     before = _snapshot(book, graph)
     try:
         out = change()
@@ -364,12 +365,12 @@ def commit(window, text, book, graph, change):
     after = _snapshot(book, graph)
     window.undo_stack.push(_Step(window, book, graph, text, before, after))
     window.mark_modified()
-    _show(window, book, graph, show=out.sheet if isinstance(out, Outcome) else None)
+    _show(window, book, graph, show=out.sheet if follow and isinstance(out, Outcome) else None)
     return out
 
 
 class _RecordStep(QUndoCommand):
-    """Replace Book.analyses. Quick edits of the same record merge into one undo step."""
+    """Replace the analysis records of a book. Quick edits of the same record merge into one undo step."""
 
     def __init__(self, window, book, before, after, text, key):
         super().__init__(text)
@@ -389,7 +390,7 @@ class _RecordStep(QUndoCommand):
         return True
 
     def _apply(self, records_):
-        self._book.analyses = copy.deepcopy(records_)
+        self._book.meta["analyses"] = copy.deepcopy(records_)
         if isValid(self._window):
             self._window.mark_modified()
 
@@ -432,13 +433,14 @@ def _report_columns(result, origin):
 
 
 def write(window, title, source, result, place="columns", sheet_name=None, prefix="Result", x_col=None,
-          owner=None, record=None, applied=None):
+          owner=None, record=None, applied=None, form=None, follow=True):
     """Add the result to the source book: the tables as a new sheet, the curves as new columns of the source
     sheet (place 'columns') or in a new sheet (place 'sheet'). A graph source also gets the curves as series.
 
     With a `record` that was applied before, the columns it wrote are updated in place, so graph series that
     show them keep their style. The record then gets the ids of the columns and `applied`, and it joins the
-    list of `owner` when it is not there yet."""
+    list of `owner` when it is not there yet. `form` (input ids, parameters, place) is stored into the record
+    inside the same undo step, so saving the form and applying it undo together."""
     if not result.tables and not result.curves:
         raise AnalysisError("The analysis gave no result.")
     if place not in ("columns", "sheet"):
@@ -448,6 +450,8 @@ def write(window, title, source, result, place="columns", sheet_name=None, prefi
               f"({', '.join(c.name for c in source.columns)})")
 
     def change():
+        if form and record is not None:
+            record.update(copy.deepcopy(form))
         old = (record or {}).get("outputs") or {}
         old_cols = dict(old.get("cols", {}))
         sheets = {s.id: s for s in book.sheets}
@@ -534,4 +538,4 @@ def write(window, title, source, result, place="columns", sheet_name=None, prefi
                 store(owner).append(record)
         return Outcome(new_sheet, added, series, graph)
 
-    return commit(window, title, book, graph, change)
+    return commit(window, title, book, graph, change, follow)

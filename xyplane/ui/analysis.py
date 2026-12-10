@@ -10,28 +10,34 @@ execute(window, op_id, source, inputs=None, params=None, place='columns', sheet_
                   curves to new columns (a graph source also gets them as series). One undo step.
 apply_record(window, owner, record) -> Outcome    Calculate a record again and write the result. A record that
                   was applied before is updated in place.
-status_of(project, record, index=None) -> 'Preview' | 'Applied' | 'Changed' | 'Input missing'
+status_of(project, record, index=None) -> 'Preview' | 'Applied' | 'Changed' | 'Error' | 'Input missing'
+recalculate_book(window, book) -> int    Update the applied analyses that read `book` and whose input values changed.
+                  install() registers it as a window.data_edit_hooks entry, so a sheet edit and the recalculation are
+                  one undo step. Apply also recalculates the analyses that read its result, in the same step.
 source_from_window(window) -> Source or None    The sheet selection or the graph in the current tab.
 
-The records are kept in Graph.settings["analyses"] or Book.analyses (see analysis_core). The operations are
+The records are kept in Graph.settings["analyses"] or Book.meta["analyses"] (see analysis_core). The operations are
 listed in xyplane.ui.analysis_ops.OPS; the panel is in xyplane.ui.analysis_panel."""
 
 import copy
+import logging
 import weakref
 
-from xyplane.model import Book
+from xyplane.model import Book, Folder, Graph
 from xyplane.plot.data import ColumnIndex
 from xyplane.ui.analysis_core import (
-    AnalysisError, Outcome, Source, check_inputs, default_inputs, edit_records, fingerprint, graph_source, name_record,
-    new_record, record_source, resolve_inputs, write,
+    AnalysisError, Outcome, Source, check_inputs, default_inputs, edit_records, find_record, fingerprint,
+    graph_source, name_record, new_record, record_source, records, resolve_inputs, write,
 )
 from xyplane.ui.analysis_ops import OPS, SUBMENUS
 from xyplane.ui.analysis_panel import AnalysisPanel
 from xyplane.ui.commands import Command
 from xyplane.ui.graph import GraphEditor
 
-__all__ = ["AnalysisError", "Outcome", "Source", "OPS", "apply_record", "execute", "install", "run_command",
-           "source_from_window", "status_of"]
+__all__ = ["AnalysisError", "Outcome", "Source", "OPS", "apply_record", "execute", "install", "recalculate_book",
+           "run_command", "source_from_window", "status_of"]
+
+log = logging.getLogger(__name__)
 
 RECENT_LIMIT = 8
 # The menu history of each window. It lives here, not on the window, so the window class stays free of it.
@@ -72,26 +78,138 @@ def status_of(project, record, index=None):
         resolve_inputs(op, record.get("inputs", {}), index)
     except AnalysisError:
         return "Input missing"
-    return "Applied" if fingerprint(op, record, index) == applied["fingerprint"] else "Changed"
+    current = fingerprint(op, record, index)
+    if current == applied["fingerprint"]:
+        return "Applied"
+    error = record.get("error")
+    return "Error" if error and error.get("fingerprint") == current else "Changed"
 
 
-def apply_record(window, owner, record, chosen=None):
-    """Run the analysis of `record` with its form values and write the result. Raises AnalysisError (or the calc
-    module's ValueError) and changes nothing on failure."""
+def apply_record(window, owner, record, chosen=None, form=None, follow=True, cascade=True):
+    """Run the analysis of `record` and write the result. `form` (inputs, params, place, sheet_name) replaces
+    those fields of the record in the same undo step. With `cascade`, applied analyses that read the columns of
+    the result are recalculated inside the same undo step. `follow` False keeps the open sheet tab where it is.
+    Raises AnalysisError (or the calc module's ValueError) and changes nothing on failure."""
     op = OPS.get(record.get("op"))
     if op is None:
         raise AnalysisError("This analysis is not available in this version.")
+    view = {**record, **copy.deepcopy(form)} if form else record
     index = ColumnIndex(window.project)
-    chosen = chosen or resolve_inputs(op, record.get("inputs", {}), index)
+    chosen = chosen or resolve_inputs(op, view.get("inputs", {}), index)
     check_inputs(op, chosen)
-    result = op.run(chosen, op.resolve(record.get("params")))
-    source = record_source(window.project, owner, record, chosen)
-    applied = {"fingerprint": fingerprint(op, record, index), "inputs": copy.deepcopy(record["inputs"]),
-               "params": copy.deepcopy(record["params"])}
-    outcome = write(window, op.title, source, result, record.get("place", "columns"), record.get("sheet_name"),
-                    op.prefix, chosen.get("x"), owner, record, applied)
+    result = op.run(chosen, op.resolve(view.get("params")))
+    source = record_source(window.project, owner, view, chosen)
+    applied = {"fingerprint": fingerprint(op, view, index), "inputs": copy.deepcopy(view["inputs"]),
+               "params": copy.deepcopy(view["params"])}
+    # Only a record that wrote columns before can have readers. The macro starts after the calculation, so a
+    # failed Apply leaves no empty step on the stack.
+    written = set((record.get("outputs") or {}).get("cols", {}).values())
+    macro = cascade and bool(written) and any(
+        r.get("id") != record.get("id") and written & _input_ids(r) for o in _owners(window.project) for r in records(o))
+    stack = window.undo_stack
+    if macro:
+        stack.beginMacro(op.title)
+    try:
+        outcome = write(window, op.title, source, result, view.get("place", "columns"), view.get("sheet_name"),
+                        op.prefix, chosen.get("x"), owner, record, applied, form, follow)
+        record.pop("error", None)
+        if macro:
+            recalculate_book(window, source.book, skip={record["id"]})
+    finally:
+        if macro:
+            stack.endMacro()
     window.status_message(outcome.message(op.title))
     return outcome
+
+
+# Recalculation: an applied analysis follows its input columns.
+
+def _input_ids(record):
+    out = set()
+    for value in (record.get("inputs") or {}).values():
+        out.update(value if isinstance(value, list) else [value])
+    out.discard(None)
+    return out
+
+
+def _owners(project):
+    out, stack = [], [project.root]
+    while stack:
+        for node in stack.pop().children:
+            if isinstance(node, Folder):
+                stack.append(node)
+            elif isinstance(node, (Graph, Book)):
+                out.append(node)
+    return out
+
+
+def _is_stale(op, record, index):
+    """True when the input values changed since the last Apply and the user has no pending form edit. A form
+    edit waits for Apply, which reads the fresh values anyway. A failed recalculation is not tried again for
+    the same input values."""
+    applied = record.get("applied")
+    if op is None or applied is None:
+        return False
+    if record.get("inputs") != applied.get("inputs") or record.get("params") != applied.get("params"):
+        return False
+    try:
+        resolve_inputs(op, record.get("inputs", {}), index)
+    except AnalysisError:
+        return False
+    current = fingerprint(op, record, index)
+    error = record.get("error")
+    return current != applied["fingerprint"] and not (error and error.get("fingerprint") == current)
+
+
+def _mark_error(window, owner, record_id, message):
+    live = find_record(owner, record_id)
+    op = OPS.get(live.get("op")) if live is not None else None
+    if op is not None:
+        live["error"] = {"fingerprint": fingerprint(op, live, ColumnIndex(window.project)), "message": message}
+
+
+def recalculate_book(window, book, skip=()):
+    """Recalculate the applied analyses that read a column of `book` and whose input values changed. The calls
+    push their steps on the undo stack, so call it inside the macro of the command that changed the data.
+    Each record runs at most once, in repeated passes so a result that feeds another analysis is followed. A
+    record that is stale again after its own run belongs to a cycle and gets the Error state, so nothing
+    runs again until its inputs change. A failure marks the record Error and keeps its result columns.
+    `skip` holds record ids that were just applied. Returns the number of records recalculated."""
+    project = window.project
+    ids = {c.id for s in book.sheets for c in s.columns}
+    candidates = [(owner, rec["id"]) for owner in _owners(project) for rec in records(owner)
+                  if _input_ids(rec) & ids]
+    if not candidates:
+        return 0
+    ran, done, progress = [], set(skip), True
+    while progress:
+        progress = False
+        index = ColumnIndex(project)
+        for owner, record_id in candidates:
+            rec = find_record(owner, record_id)
+            if record_id in done or rec is None or not _is_stale(OPS.get(rec.get("op")), rec, index):
+                continue
+            done.add(record_id)
+            progress = True
+            op = OPS[rec["op"]]
+            try:
+                apply_record(window, owner, rec, follow=False, cascade=False)
+                ran.append((owner, record_id))
+            except Exception as e:
+                if not isinstance(e, ValueError):
+                    log.exception("analysis %s failed", op.id)
+                _mark_error(window, owner, record_id, str(e) or type(e).__name__)
+                window.status_message(f"{op.title}: {e}")
+            index = ColumnIndex(project)
+    index = ColumnIndex(project)
+    for owner, record_id in ran:
+        rec = find_record(owner, record_id)
+        if rec is not None and _is_stale(OPS.get(rec.get("op")), rec, index):
+            _mark_error(window, owner, record_id, "The analysis depends on its own result.")
+    panel = getattr(window, "analysis_panel", None)
+    if panel is not None:
+        panel.refresh()
+    return len(ran)
 
 
 def execute(window, op_id, source, inputs=None, params=None, place="columns", sheet_name=None):
@@ -183,4 +301,5 @@ def install(window):
 
     window.analysis_panel = AnalysisPanel(window, apply_record, status_of)
     window.analysis_panel.follow_editor()
+    window.data_edit_hooks.append(lambda book: recalculate_book(window, book))
     window.commands.refresh()

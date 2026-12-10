@@ -55,6 +55,14 @@ def shown(window, button):
     return button.isVisible()
 
 
+def test_panel_ignores_signals_after_the_view_is_deleted(editor):
+    import shiboken6
+    panel = editor.panel
+    shiboken6.delete(editor.view)
+    panel.sheet_name.editingFinished.emit()
+    panel.name.editingFinished.emit()
+
+
 def data_row(i):
     return HEADER_ROWS + i
 

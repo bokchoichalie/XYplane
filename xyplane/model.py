@@ -53,6 +53,7 @@ class Book:
     name: str
     sheets: list = field(default_factory=list)
     id: str = field(default_factory=new_id)
+    meta: dict = field(default_factory=dict)  # JSON-safe data of features that belong to the book, e.g. "analyses"
 
 
 @dataclass

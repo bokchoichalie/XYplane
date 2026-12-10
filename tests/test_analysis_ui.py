@@ -9,10 +9,11 @@ from PySide6.QtWidgets import QApplication
 
 from xyplane.calc import analysis as calc_analysis
 from xyplane.calc import hypotest, regress, signals
-from xyplane.model import Book, Column, Folder, Graph, Project, Sheet
+from xyplane.model import Book, Column, Folder, Graph, Note, Project, Sheet
 from xyplane.plot.data import ColumnIndex, resolve_series
 from xyplane import xypfile
 from xyplane.ui import analysis, graph, sheet, theme
+from xyplane.ui import board as board_ui
 from xyplane.ui.mainwindow import MainWindow
 
 X = np.arange(1.0, 11.0)
@@ -298,31 +299,208 @@ def test_apply_error_stays_in_the_panel(window):
     assert panel.status(panel.record()) == "Preview"
 
 
-def test_changed_input_is_marked_and_applied_again(window):
+def smooth_of(sh, name):
+    return calc_analysis.smooth(X, column(sh, name).values, "sg", 5, 2, "none", False, 50.0)
+
+
+def test_input_edit_recalculates_the_result_in_one_undo_step(window):
+    g = decay_graph(window)
+    sh = window.sheet
+    stack = window.undo_stack
+    analysis.execute(window, "signal.smooth", analysis.source_from_window(window))
+    rec = g.settings["analyses"][0]
+    assert analysis.status_of(window.project, rec) == "Applied" and rec["outputs"]["target"] == sh.id
+    old = column(sh, "D_Smooth").values.copy()
+    smooth_id = column(sh, "D_Smooth").id
+    editor = window.open_item(window.book)
+    count = stack.count()
+    editor.edit_cells([(sheet.HEADER_ROWS + 2, 3, "9.5")])
+    rec = g.settings["analyses"][0]
+    assert stack.count() == count + 1 and analysis.status_of(window.project, rec) == "Applied"
+    new = column(sh, "D_Smooth").values.copy()
+    assert column(sh, "D_Smooth").id == smooth_id and not np.allclose(new, old)
+    assert list(new) == pytest.approx(smooth_of(sh, "D"))
+    assert len(g.settings["series"]) == 2
+    stack.undo()
+    assert stack.index() == count
+    assert column(sh, "D").values[2] == pytest.approx(DECAY[2])
+    assert list(column(sh, "D_Smooth").values) == pytest.approx(old)
+    assert analysis.status_of(window.project, g.settings["analyses"][0]) == "Applied" and stack.count() == count + 1
+    stack.redo()
+    assert column(sh, "D").values[2] == pytest.approx(9.5)
+    assert list(column(sh, "D_Smooth").values) == pytest.approx(new)
+    assert analysis.status_of(window.project, g.settings["analyses"][0]) == "Applied" and stack.count() == count + 1
+
+
+def test_unapplied_form_edit_does_not_recalculate(window):
     g = decay_graph(window)
     sh = window.sheet
     analysis.execute(window, "signal.smooth", analysis.source_from_window(window))
     panel = window.analysis_panel
-    rec = g.settings["analyses"][0]
-    assert panel.status(rec) == "Applied" and rec["outputs"]["target"] == sh.id
     old = column(sh, "D_Smooth").values.copy()
+    panel.fields["npts"][1].setValue(9)
+    assert panel.status(panel.record()) == "Changed"
     editor = window.open_item(window.book)
     editor.edit_cells([(sheet.HEADER_ROWS + 2, 3, "9.5")])
+    assert list(column(sh, "D_Smooth").values) == pytest.approx(old)
     window.open_item(g)
-    assert panel.owner is g
-    assert panel.list.item(0).text() == "Smooth 1  \u00b7  Changed"
+    assert panel.status(panel.record()) == "Changed"
+
+
+def test_failed_recalculation_marks_error_and_keeps_the_result(window):
+    g = decay_graph(window)
+    sh = window.sheet
+    stack = window.undo_stack
+    analysis.execute(window, "signal.smooth", analysis.source_from_window(window))
+    old = column(sh, "D_Smooth").values.copy()
+    editor = window.open_item(window.book)
+    count = stack.count()
+    editor.edit_cells([(sheet.HEADER_ROWS + 1, 3, "abc")])
+    assert stack.count() == count + 1
+    rec = g.settings["analyses"][0]
+    assert not column(sh, "D").is_numeric
+    assert analysis.status_of(window.project, rec) == "Error" and "numeric" in rec["error"]["message"]
     assert list(column(sh, "D_Smooth").values) == pytest.approx(old)
+    window.open_item(g)
+    assert "numeric" in window.analysis_panel.error.text()
+    stack.undo()
+    assert column(sh, "D").is_numeric and analysis.status_of(window.project, g.settings["analyses"][0]) == "Applied"
+    stack.redo()
+    assert analysis.status_of(window.project, g.settings["analyses"][0]) == "Error"
+
+
+def test_chained_analyses_follow_once_and_a_cycle_stops(window):
+    sh = window.sheet
+    stack = window.undo_stack
+    first = analysis.execute(window, "signal.smooth", source(window, "A", "D"))
+    a_col = first.columns[0]
+    second = analysis.execute(window, "signal.smooth", analysis.sheet_source(window.book, sh, [column(sh, "A"), a_col]))
+    b_col = second.columns[0]
+    first_rec, second_rec = window.book.meta["analyses"]
+    assert a_col.name == "D_Smooth" and second_rec["inputs"]["y"] == a_col.id
+    editor = window.open_item(window.book)
+    count = stack.count()
+    editor.edit_cells([(sheet.HEADER_ROWS + 2, 3, "9.5")])
+    assert stack.count() == count + 1
+    assert list(a_col.values) == pytest.approx(smooth_of(sh, "D"))
+    assert list(b_col.values) == pytest.approx(calc_analysis.smooth(X, a_col.values, "sg", 5, 2, "none", False, 50.0))
+    assert [analysis.status_of(window.project, r) for r in window.book.meta["analyses"]] == ["Applied", "Applied"]
+    # Close the loop: the first analysis now reads the result of the second.
+    first_rec, second_rec = window.book.meta["analyses"]
+    for r in (first_rec, first_rec["applied"]):
+        r["inputs"]["y"] = b_col.id
+    editor.edit_cells([(sheet.HEADER_ROWS + 3, 3, "7.5")])
+    first_rec, second_rec = window.book.meta["analyses"]
+    assert analysis.status_of(window.project, first_rec) == "Error" and "own result" in first_rec["error"]["message"]
+    count = stack.count()
+    editor.edit_cells([(sheet.HEADER_ROWS + 4, 3, "6.5")])
+    assert stack.count() == count + 1
+    # The undo step is one macro, and no later command runs the loop again.
+    stack.undo()
+    assert stack.index() == count
+    assert column(sh, "D").values[4] == pytest.approx(DECAY[4])
+
+
+def test_stale_record_does_not_touch_other_commands(window):
+    sh = window.sheet
+    stack = window.undo_stack
+    analysis.execute(window, "signal.smooth", source(window, "A", "D"))
+    column(sh, "D").values = DECAY * 2.0
+    rec = window.book.meta["analyses"][0]
+    assert analysis.status_of(window.project, rec) == "Changed"
+    other = Book("Other", [Sheet("S", [Column("P", np.arange(4.0))])])
+    window.add_nodes(None, [other])
+    board_ui.install(window)
+    board = window.new_item("board")
+    ed = window.open_item(board)
+    steps = [
+        lambda: graph.create_graph(window, window.book, sh, [column(sh, "A"), column(sh, "D")], "line"),
+        lambda: window.push_add_nodes([Note("N")], "Add note"),
+        lambda: ed.edit("Board edit", lambda s: s.__setitem__("zz", 1)),
+        lambda: window.open_item(other).edit_cells([(sheet.HEADER_ROWS + 1, 0, "9")]),
+    ]
+    for step in steps:
+        count, nodes = stack.count(), len(window.project.root.children)
+        step()
+        assert stack.count() == count + 1
+        added = len(window.project.root.children)
+        stack.undo()
+        assert len(window.project.root.children) == nodes
+        stack.redo()
+        assert len(window.project.root.children) == added
+        assert analysis.status_of(window.project, rec) == "Changed"
+    assert list(column(other.sheets[0], "P").values)[1] == 9.0
+
+
+def test_apply_recalculates_the_analyses_that_read_its_result(window):
+    sh = window.sheet
+    stack = window.undo_stack
+    first = analysis.execute(window, "signal.smooth", source(window, "A", "D"))
+    a_col = first.columns[0]
+    second = analysis.execute(window, "signal.smooth", analysis.sheet_source(window.book, sh, [column(sh, "A"), a_col]))
+    b_col = second.columns[0]
+    panel = window.analysis_panel
+    window.open_item(window.book)
+    panel.select(window.book.meta["analyses"][0]["id"])
+    panel.fields["npts"][1].setValue(9)
+    count = stack.count()
+    assert panel.apply() is not None
+    assert stack.count() == count + 1
+    assert list(a_col.values) == pytest.approx(calc_analysis.smooth(X, column(sh, "D").values, "sg", 9, 2, "none", False, 50.0))
+    assert list(b_col.values) == pytest.approx(calc_analysis.smooth(X, a_col.values, "sg", 5, 2, "none", False, 50.0))
+    assert [analysis.status_of(window.project, r) for r in window.book.meta["analyses"]] == ["Applied", "Applied"]
+    stack.undo()
+    # The edit of the form is an earlier step, so the first record shows its pending form.
+    assert [analysis.status_of(window.project, r) for r in window.book.meta["analyses"]] == ["Changed", "Applied"]
+    assert list(a_col.values) == pytest.approx(smooth_of(sh, "D"))
+    assert list(b_col.values) == pytest.approx(calc_analysis.smooth(X, a_col.values, "sg", 5, 2, "none", False, 50.0))
+
+
+def test_recalculation_keeps_the_sheet_tab(window):
+    sh = window.sheet
+    out = analysis.execute(window, "signal.smooth", source(window, "A", "D"), place="sheet")
+    editor = window.open_item(window.book)
+    editor.sheet_index = 0
+    editor.edit_cells([(sheet.HEADER_ROWS + 2, 3, "9.5")])
+    assert editor.sheet_index == 0
+    assert list(column(out.sheet, "D_Smooth").values) == pytest.approx(smooth_of(sh, "D"))
+
+
+def test_apply_with_an_unsaved_form_is_one_undo_step(window):
+    g = decay_graph(window)
+    sh = window.sheet
+    stack = window.undo_stack
+    panel = window.analysis_panel
+    analysis.run_command(window, analysis.OPS["signal.smooth"])
+    box = panel.fields["npts"][1]
+    box.blockSignals(True)
+    box.setValue(9)
+    box.blockSignals(False)
+    assert panel.record()["params"]["npts"] == 5
+    count = stack.count()
+    assert panel.apply() is not None
+    assert stack.count() == count + 1
+    assert panel.record()["applied"]["params"]["npts"] == 9 and len(sh.columns) == 6
+    stack.undo()
+    rec = panel.record()
+    assert stack.index() == count and rec["applied"] is None and rec["params"]["npts"] == 5
+    assert len(sh.columns) == 5 and len(g.settings["series"]) == 1 and panel.status(rec) == "Preview"
+    stack.redo()
+    assert panel.status(panel.record()) == "Applied" and len(sh.columns) == 6
+
+
+def test_apply_after_a_saved_form_edit_undoes_back_to_that_edit(window):
+    g = decay_graph(window)
+    stack = window.undo_stack
+    panel = window.analysis_panel
+    analysis.run_command(window, analysis.OPS["signal.smooth"])
+    panel.fields["npts"][1].setValue(9)
+    count = stack.count()
     panel.apply()
-    assert panel.status(panel.record()) == "Applied"
-    new = column(sh, "D_Smooth").values
-    assert not np.allclose(new, old)
-    assert list(new) == pytest.approx(calc_analysis.smooth(X, column(sh, "D").values, "sg", 5, 2, "none", False, 50.0))
-    assert len(g.settings["series"]) == 2
-    window.undo_stack.undo()
-    assert list(column(sh, "D_Smooth").values) == pytest.approx(old)
-    assert panel.list.item(0).text() == "Smooth 1  \u00b7  Changed"
-    window.undo_stack.redo()
-    assert panel.list.item(0).text() == "Smooth 1  \u00b7  Applied"
+    assert stack.count() == count + 1
+    stack.undo()
+    assert panel.record()["params"]["npts"] == 9 and panel.status(panel.record()) == "Preview"
+    assert len(g.settings["series"]) == 1
 
 
 def test_panel_follows_the_current_tab(window):
@@ -369,6 +547,30 @@ def test_analysis_list_survives_the_xyp_file(window, tmp_path):
         fit = next(c for c in sh2.columns if c.name == "D_Fit")
         assert fit.values.max() == pytest.approx(DECAY.max() * 1.5, rel=0.05)
         assert panel.status(panel.records()[0]) == "Applied"
+    finally:
+        w2.setWindowModified(False)
+        w2.close()
+
+
+def test_book_analysis_survives_the_xyp_file(window, tmp_path):
+    analysis.execute(window, "signal.smooth", source(window, "A", "B"))
+    path = tmp_path / "book.xyp"
+    xypfile.save(window.project, path)
+    project = xypfile.load(path)
+    book2 = next(n for n in project.root.children if isinstance(n, Book))
+    assert [r["name"] for r in book2.meta["analyses"]] == ["Smooth 1"]
+    w2 = MainWindow(project)
+    try:
+        sheet.install(w2)
+        graph.install(w2)
+        analysis.install(w2)
+        w2.open_item(book2)
+        panel = w2.analysis_panel
+        assert panel.owner is book2 and [panel.status(r) for r in panel.records()] == ["Applied"]
+        next(c for c in book2.sheets[0].columns if c.name == "B").values = Y * 2
+        panel.refresh()
+        assert panel.list.item(0).text() == "Smooth 1  ·  Changed"
+        assert panel.apply() is not None and panel.status(panel.record()) == "Applied"
     finally:
         w2.setWindowModified(False)
         w2.close()
@@ -577,26 +779,26 @@ def test_book_analysis_records_undo(window):
     count = stack.count()
     panel.fields["npts"][1].setValue(7)
     panel.fields["npts"][1].setValue(9)
-    assert stack.count() == count + 1 and window.book.analyses[0]["params"]["npts"] == 9
+    assert stack.count() == count + 1 and window.book.meta["analyses"][0]["params"]["npts"] == 9
     panel.remove()
-    assert window.book.analyses == [] and panel.list.count() == 0
+    assert window.book.meta["analyses"] == [] and panel.list.count() == 0
     stack.undo()
-    assert window.book.analyses[0]["params"]["npts"] == 9 and panel.list.count() == 1
+    assert window.book.meta["analyses"][0]["params"]["npts"] == 9 and panel.list.count() == 1
     stack.undo()
-    assert window.book.analyses[0]["params"]["npts"] == 5
+    assert window.book.meta["analyses"][0]["params"]["npts"] == 5
     stack.undo()
-    assert window.book.analyses == []
+    assert window.book.meta["analyses"] == []
     stack.redo()
     stack.redo()
     stack.redo()
-    assert window.book.analyses == []
+    assert window.book.meta["analyses"] == []
 
 
 def test_apply_stops_on_a_form_error(window):
     window.open_item(window.book)
     panel = window.analysis_panel
     analysis.run_command(window, analysis.OPS["curve.average"])
-    count = panel.owner.analyses[0]
+    count = panel.owner.meta["analyses"][0]
     box = panel.fields["npts"][1]
     box.setText("abc")
     assert "number" in panel.error.text().lower()
@@ -604,7 +806,7 @@ def test_apply_stops_on_a_form_error(window):
     assert panel.apply() is None
     assert "number" in panel.error.text().lower()
     assert (window.undo_stack.count(), len(window.sheet.columns), len(window.book.sheets)) == before
-    assert window.book.analyses[0]["applied"] is None and count["applied"] is None
+    assert window.book.meta["analyses"][0]["applied"] is None and count["applied"] is None
     box.setText("20")
     assert panel.error.text() == "" and panel.apply() is not None
 
@@ -616,7 +818,7 @@ def test_undo_gives_back_the_unit_of_a_result_column(window):
     shared = column(out.sheet, "A")
     assert shared.unit == "s"
     column(sh, "A").unit = "ms"
-    rec = window.book.analyses[0]
+    rec = window.book.meta["analyses"][0]
     analysis.apply_record(window, window.book, rec)
     assert shared.unit == "ms"
     window.undo_stack.undo()
@@ -636,12 +838,14 @@ def test_envelope_of_a_sine_is_its_amplitude(window):
     t = np.linspace(0, 20 * np.pi, 2000)
     sh = window.sheet
     sh.columns += [Column("T", t, role="X"), Column("S", 2.0 * np.sin(t))]
-    # The peak spline includes the end points, which are not peaks, so it ripples more than the Hilbert envelope.
-    for method, tol in (("hilbert", 0.05), ("peaks", 0.1)):
+    for method in ("hilbert", "peaks"):
         analysis.execute(window, "signal.envelope", source(window, "T", "S"), params={"method": method})
         up, low = column(sh, "S_EnvUp").values, column(sh, "S_EnvLow").values
-        assert up[700:1300] == pytest.approx(2.0, abs=tol), method
-        assert low[700:1300] == pytest.approx(-2.0, abs=tol), method
+        assert up[700:1300] == pytest.approx(2.0, abs=0.05), method
+        assert low[700:1300] == pytest.approx(-2.0, abs=0.05), method
+        if method == "peaks":
+            assert up == pytest.approx(2.0, abs=0.05)
+            assert low == pytest.approx(-2.0, abs=0.05)
         window.undo_stack.undo()
 
 

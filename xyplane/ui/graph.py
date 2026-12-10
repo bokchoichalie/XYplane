@@ -25,7 +25,7 @@ from xyplane.ui.commands import Command
 from xyplane.ui.mainwindow import iter_nodes
 from xyplane.ui.picker import BY_ID, CATEGORIES, PLOT_TYPES, PlotPicker, icon_for, recent, remember
 from xyplane.ui.properties import (
-    PropertiesPanel, annotation_path, clipboard, copy_series_style, paste_series_style,
+    FlowLayout, PropertiesPanel, annotation_path, clipboard, copy_series_style, paste_series_style,
 )
 
 QWIDGETSIZE_MAX = 16777215
@@ -601,63 +601,6 @@ class GraphEditor(QWidget):
         return self.export_to(path) if path else False
 
 
-class _FlowLayout(QLayout):
-    """Lays widgets out left to right and starts a new line when the next one does not fit, so a narrow
-    window shows every field on more lines instead of cutting them."""
-
-    def __init__(self, parent=None, margins=(0, 0, 0, 0), spacing=6):
-        super().__init__(parent)
-        self._items = []
-        self.setContentsMargins(*margins)
-        self._gap = spacing
-
-    def addItem(self, item):
-        self._items.append(item)
-
-    def count(self):
-        return len(self._items)
-
-    def itemAt(self, index):
-        return self._items[index] if 0 <= index < len(self._items) else None
-
-    def takeAt(self, index):
-        return self._items.pop(index) if 0 <= index < len(self._items) else None
-
-    def hasHeightForWidth(self):
-        return True
-
-    def heightForWidth(self, width):
-        return self._place(QRect(0, 0, width, 0), dry=True)
-
-    def setGeometry(self, rect):
-        super().setGeometry(rect)
-        self._place(rect, dry=False)
-
-    def sizeHint(self):
-        return self.minimumSize()
-
-    def minimumSize(self):
-        size = QSize()
-        for item in self._items:
-            size = size.expandedTo(item.minimumSize())
-        m = self.contentsMargins()
-        return size + QSize(m.left() + m.right(), m.top() + m.bottom())
-
-    def _place(self, rect, dry):
-        m = self.contentsMargins()
-        area = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
-        x, y, line_h = area.x(), area.y(), 0
-        for item in self._items:
-            hint = item.sizeHint()
-            if x > area.x() and x + hint.width() > area.right() + 1:
-                x, y, line_h = area.x(), y + line_h + self._gap, 0
-            if not dry:
-                item.setGeometry(QRect(QPoint(x, y), hint))
-            x += hint.width() + self._gap
-            line_h = max(line_h, hint.height())
-        return y + line_h - rect.y() + m.bottom()
-
-
 class _PageBar(QWidget):
     """Page size, export format and resolution, output size, Copy and Export. The fields wrap to more lines
     when the bar is narrow."""
@@ -668,7 +611,7 @@ class _PageBar(QWidget):
         self.setObjectName("PageBar")
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setStyleSheet(f"QWidget#PageBar {{ background: {theme.WORK}; border-bottom: 1px solid {theme.LINE}; }}")
-        row = _FlowLayout(self, (10, 4, 10, 4), 6)
+        row = FlowLayout(self, (10, 4, 10, 4), 6)
         self.width_mm = self._spin("W", "page", "width_mm", row)
         self.height_mm = self._spin("H", "page", "height_mm", row)
         self.format = QComboBox()
@@ -924,8 +867,6 @@ def install(window):
     # whenever the action changes, so the text is set again then.
     window.commands.action("plot.picker").changed.connect(lambda: plot_button.setText("Plot"))
     window.add_toolbar_separator("book")
-    for cid in ("plot.line", "plot.scatter", "plot.line_symbol"):
-        window.add_to_toolbar(cid, "book")
 
     for cid in ("graph.pointer", "graph.pan_scale", "graph.rescale", "graph.rescale_x", "graph.rescale_y"):
         _tool_button(window, cid)
@@ -949,6 +890,14 @@ def install(window):
 
     window.current_editor_changed.connect(on_current)
     sync()
+
+
+def install_kind_buttons(window):
+    """Add the Line, Scatter and Line + Symbol buttons to the Book toolbar. The app calls this after the sheet
+    module has added its column buttons, because these buttons come last."""
+    window.add_toolbar_separator("book")
+    for cid in ("plot.line", "plot.scatter", "plot.line_symbol"):
+        window.add_to_toolbar(cid, "book")
 
 
 def _fill_recent_menu(window, menu):

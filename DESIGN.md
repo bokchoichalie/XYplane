@@ -21,7 +21,7 @@
   - 축 눈금은 그래프 안쪽을 향한다. 안쪽에 자리가 없으면 눈금을 뺀다. 예: 막대가 X축에 서는 그래프는 X 눈금이 없다.
 - 아이콘은 두 벌이다.
   - 24 px: 도구 막대, 메뉴, 트리. 도구 막대 단추는 32 px이다.
-    - 목록은 XYplane 명령에서 뽑는다. 이전 프로그램의 도구 막대 목록(`icons/svg/` 336개)은 쓰지 않는다.
+    - 목록은 XYplane 명령에서 뽑는다. 이전 프로그램의 도구 막대 목록은 쓰지 않는다(지웠다).
     - `tools/ui_icons.py`로 만든다. 고칠 때는 이 스크립트를 고치고 다시 실행한다. 분류는 Project Tree, File, Edit, Data, Plot, Graph Tools, Analyze, Format, Layout & View, App이다.
     - 새 명령을 만들면 아이콘도 이 스크립트에 더한다.
   - 48 px: 그래프 선택판 타일. `icons/plot48/`의 SVG 44개. `tools/plot_icons.py`로 만든다. 고칠 때는 이 스크립트를 고치고 다시 실행한다.

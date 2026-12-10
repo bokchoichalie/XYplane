@@ -17,6 +17,14 @@ def test_constants_and_derived_values():
     assert userfunc.derived_values(cfg, [2.0]) == [{"name": "d", "value": 7.0}]
 
 
+def test_log_is_natural_log_and_log10_is_base_ten():
+    x = np.array([1.0, 10.0, 100.0])
+    m = userfunc.user_model({"user": {"expr": "a*log(x)", "params": ["a"]}})
+    assert np.allclose(m["f"](x, 2.0), 2.0 * np.log(x))
+    m = userfunc.user_model({"user": {"expr": "a*log10(x)+ln(x)", "params": ["a"]}})
+    assert np.allclose(m["f"](x, 2.0), 2.0 * np.log10(x) + np.log(x))
+
+
 @pytest.mark.parametrize("expr", ["__import__('os')", "a*y", "a", "a*x**2.0.0", "sin(x, 2)", "x.real"])
 def test_rejects_unsafe_or_invalid(expr):
     with pytest.raises(userfunc.UserFuncError):

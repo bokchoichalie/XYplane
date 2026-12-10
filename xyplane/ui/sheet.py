@@ -399,8 +399,12 @@ class ColumnPanel(QWidget):
             lambda i: editor.set_column_type(i, self.format.currentText().lower())))
         self.decimals.valueChanged.connect(lambda v: self._run(lambda i: editor.set_decimals(i, v)))
 
+    def _alive(self):
+        # The panel can outlive its tab: a field that loses focus while the window closes still emits.
+        return isValid(self.editor) and isValid(self.editor.view)
+
     def _run(self, action, needs_column=True):
-        if self._busy:
+        if self._busy or not self._alive():
             return
         index = self.editor.current_column()
         if index >= 0 or not needs_column:
@@ -408,7 +412,7 @@ class ColumnPanel(QWidget):
         self.update_from_editor()
 
     def _set(self, attr, value):
-        if self._busy:
+        if self._busy or not self._alive():
             return
         index = self.editor.current_column()
         if index >= 0:
@@ -609,8 +613,15 @@ class SheetEditor(QWidget):
         after = snapshot_book(self.book)
         changed = not _same(before, after)
         if changed:
-            self.window.undo_stack.push(_EditCommand(self, text, before, after))
-            self.window.mark_modified()
+            # Hooks (analysis recalculation) push their own steps; the macro makes one Ctrl+Z revert all of them.
+            stack = self.window.undo_stack
+            stack.beginMacro(text)
+            try:
+                stack.push(_EditCommand(self, text, before, after))
+                self.window.mark_modified()
+                self.window.data_edited(self.book)
+            finally:
+                stack.endMacro()
         self._after_change()
         if changed:
             refresh_book_editors(self.window, self.book, skip=self)

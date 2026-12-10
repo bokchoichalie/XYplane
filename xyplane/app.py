@@ -39,8 +39,12 @@ def main():
 
         step("Preparing the project…", 60)
         window = MainWindow()
-        # The order sets the order of menu entries and toolbar groups.
-        for module in (sheet, graph, board, importer, analysis):
+        # The order sets the order of toolbar groups. The Book toolbar reads Plot | column buttons | kind
+        # buttons, so graph adds its last group after sheet. Menus have a fixed order.
+        for module in (graph, sheet):
+            module.install(window)
+        graph.install_kind_buttons(window)
+        for module in (board, importer, analysis):
             module.install(window)
         step("Opening the window…", 90)
         window.show()

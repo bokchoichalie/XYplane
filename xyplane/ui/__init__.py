@@ -21,6 +21,10 @@ window.commands                         CommandRegistry. Register a Command once
                                          yourself only when other state that a command's `enabled` reads changes.
 window.undo_stack                       The single QUndoStack. The window shows `*` while the stack is not at its saved
                                          state. window.mark_modified() is only for changes that are not on the stack.
+window.data_edit_hooks                  List of callables hook(book). A sheet edit of `book` opens an undo macro, pushes
+                                         the edit, then calls window.data_edited(book), which runs the hooks. Whatever
+                                         a hook pushes on the undo stack is part of that edit's single undo step.
+                                         Undo and redo do not call hooks. Hooks must not raise.
 Project tree                            window.add_nodes(folder_or_None, nodes), window.remove_nodes(nodes),
                                          window.refresh_tree(): change project and tree, no undo.
                                          window.push_add_nodes(nodes, text, folder=None): add as one undo step

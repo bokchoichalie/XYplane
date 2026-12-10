@@ -640,13 +640,19 @@ def _run_deconv(inp, p):
 
 
 def _peak_envelope(xs, ys, sign):
-    """Spline through the local maxima (sign 1) or minima (sign -1), with the end points included."""
+    """Spline through the local maxima (sign 1) or minima (sign -1). Before the first and after the last peak the
+    envelope keeps the value of the nearest peak: an end point is not a peak, and a spline extrapolated there
+    swings away from the data."""
     z = sign * ys
     keep = np.flatnonzero((z[1:-1] > z[:-2]) & (z[1:-1] >= z[2:])) + 1
-    idx = np.unique(np.r_[0, keep, len(ys) - 1])
-    if idx.size < 3:
-        return np.interp(xs, xs[idx], ys[idx])
-    return CubicSpline(xs[idx], ys[idx])(xs)
+    if keep.size == 0:
+        keep = np.array([0, len(ys) - 1])
+    if keep.size < 3:
+        return np.interp(xs, xs[keep], ys[keep])
+    inside = (xs >= xs[keep[0]]) & (xs <= xs[keep[-1]])
+    out = np.interp(xs, xs[keep], ys[keep])
+    out[inside] = CubicSpline(xs[keep], ys[keep])(xs[inside])
+    return out
 
 
 def _run_envelope(inp, p):

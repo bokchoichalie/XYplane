@@ -13,7 +13,7 @@ from xyplane.plot import settings as st
 from xyplane.ui import theme
 from xyplane.ui import picker as picker_mod
 from xyplane.ui import properties as props_mod
-from xyplane.ui.graph import GraphEditor, create_graph, install, plot_selected
+from xyplane.ui.graph import GraphEditor, create_graph, install, install_kind_buttons, plot_selected
 from xyplane.ui.commands import CommandButton
 from xyplane.ui.mainwindow import MainWindow
 
@@ -53,6 +53,7 @@ def window(qapp):
     w = MainWindow(Project(Folder("Project", [book])))
     w.register_editor("book", lambda item, win: FakeSheetEditor(item))
     install(w)
+    install_kind_buttons(w)
     props_mod.clipboard.clear()
     picker_mod.recent.clear()
     w.show()
@@ -696,6 +697,40 @@ def test_plot_menu_has_recent_and_category_submenus(window):
     assert len(window.project.root.children) == before + 1
     subs["Statistics & Quality"].actions()[0].trigger()
     assert window.plot_picker.isVisible()
+
+
+@pytest.mark.parametrize("width", [240, 270, 400])
+def test_properties_section_buttons_do_not_overlap(window, width):
+    ed = open_graph(window, graph_with_series(window, "B"))
+    ed.select(("series", 0))
+    props = ed.properties
+    props.setFixedWidth(width)
+    props.resize(width, 600)
+    props.show()
+    QApplication.processEvents()
+    buttons = props._group.buttons()
+    assert len(buttons) == len(props.section_names()) >= 4
+    rects = [b.geometry() for b in buttons]
+    for i, a in enumerate(rects):
+        assert props._buttons_host.rect().contains(a), (width, i)
+        for b in rects[i + 1:]:
+            assert not a.intersects(b), (width, a, b)
+
+
+def test_book_toolbar_order_is_plot_columns_kinds(window):
+    from xyplane.ui import sheet as sheet_mod
+    other = MainWindow(Project(Folder("Project", [])))
+    install(other)
+    sheet_mod.install(other)
+    install_kind_buttons(other)
+    ids = []
+    for action in other._toolbar.actions():
+        button = other._toolbar.widgetForAction(action)
+        if isinstance(button, CommandButton) and action in other._kind_toolbar_actions["book"]:
+            ids.append(button.command.id)
+    other.close()
+    assert ids == ["plot.picker", "data.add_column", "data.set_x", "data.set_y", "data.set_z", "data.set_yerr",
+                   "data.set_values", "plot.line", "plot.scatter", "plot.line_symbol"]
 
 
 def test_book_toolbar_has_plot_and_kind_buttons(window):

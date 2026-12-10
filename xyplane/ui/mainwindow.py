@@ -441,6 +441,7 @@ class MainWindow(QMainWindow):
         self.undo_stack.cleanChanged.connect(self._on_clean_changed)
         self.undo_stack.canUndoChanged.connect(lambda _: self.commands.refresh())
         self.undo_stack.canRedoChanged.connect(lambda _: self.commands.refresh())
+        self.data_edit_hooks = []
 
         self._register_commands()
         self._build_menus()
@@ -670,6 +671,12 @@ class MainWindow(QMainWindow):
         # The stack also fires while the window is being destroyed.
         if isValid(self):
             self.setWindowModified(not clean)
+
+    def data_edited(self, book):
+        """Call the data edit hooks. A sheet calls this after it pushed an edit of `book`, inside the macro of
+        that edit, so what the hooks push joins the same undo step."""
+        for hook in list(self.data_edit_hooks):
+            hook(book)
 
     def mark_modified(self, modified=True):
         """Mark a change that is not on the undo stack. Changes on the stack mark the window by themselves."""
