@@ -147,16 +147,12 @@ def _apply_make(window, owner, record, op, view, form, index):
     made = op.make(op.resolve(view.get("params")))
     applied = {"fingerprint": fingerprint(op, view, index), "inputs": {}, "params": copy.deepcopy(view["params"])}
     existing = _find_book(window.project, (record.get("outputs") or {}).get("book"))
-    stack = window.undo_stack
-    stack.beginMacro(op.title)
-    try:
+    with window.undo_stack.group_changes(op.title):
         if existing is not None:
             book, note = _update_design(window, owner, record, op, existing, made, form, applied)
         else:
             book = _create_design(window, owner, record, op, made, form, applied)
             note = f"created {book.name}"
-    finally:
-        stack.endMacro()
     window.open_item(book)
     window.status_message(f"{op.title}: {note}")
     return Outcome(book.sheets[0], list(made.columns), [], None)
@@ -181,8 +177,13 @@ def _update_design(window, owner, record, op, book, made, form, applied):
     sheet = book.sheets[0]
     old = doe.from_meta(book.meta["doe"])
     old_names = [doe_ops.RUN_ORDER, *old.names]
-    by_name = {c.name: c for c in sheet.columns}
+    by_name = {c.name: c for c in reversed(sheet.columns)}
     old_cols = [by_name.get(n) for n in old_names]
+    others = [c for c in sheet.columns if not any(c is o for o in old_cols)]
+    occupied = {c.name for c in others}
+    for factor in made.columns[1:-1]:
+        if factor.name in occupied:
+            raise AnalysisError(f"A column named {factor.name!r} already exists. Use a different factor name.")
     n_new = len(made.columns[0].values)
     same = old.n_runs == n_new
 
@@ -202,7 +203,6 @@ def _update_design(window, owner, record, op, book, made, form, applied):
                 continue
             keep.name, keep.values, keep.role = col.name, col.values, col.role
             designed.append(keep)
-        others = [c for c in sheet.columns if not any(c is o for o in old_cols)]
         if not same:
             for c in others:
                 c.values = np.full(n_new, np.nan) if c.is_numeric else np.full(n_new, "", dtype=str)
@@ -393,6 +393,10 @@ def create_preview(window, op):
         # A design needs no input. The preview waits in any book until Apply moves its record to the new book.
         book = next((o for o in _owners(window.project) if isinstance(o, Book) and o.sheets), None)
         source = sheet_source(book, book.sheets[0]) if book is not None else None
+        if source is None:
+            record = new_record(op, None, {}, {})
+            record["name"] = f"{op.title} 1"
+            return None, record
     if source is None:
         window.status_message("Open a sheet or a graph first.")
         return None
@@ -415,9 +419,10 @@ def run_command(window, op):
     recent.insert(0, op.id)
     del recent[RECENT_LIMIT:]
     panel = window.analysis_panel
-    panel.set_owner(owner)
-    panel.select(record["id"])
-    window.expand_analysis(True)
+    if owner is None:
+        panel.show_draft(record)
+    else:
+        panel.show_record(owner, record["id"])
     return record
 
 

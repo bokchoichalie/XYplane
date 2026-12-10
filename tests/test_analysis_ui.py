@@ -1525,6 +1525,50 @@ def test_run_command_for_a_design_moves_its_record_to_the_new_book(window):
     assert [r["id"] for r in window.book.meta["analyses"]] == [record["id"]]
 
 
+def test_create_design_from_an_empty_project(window, tmp_path):
+    assert window.new_project()
+    stack = window.undo_stack
+    window.commands.action("analysis.doe.full").trigger()
+    panel = window.analysis_panel
+    assert panel.record()["op"] == "doe.full" and window.analysis_expanded
+    panel.fields["factors"][1].setValue(2)
+    panel.fields["names"][1].setText("Temperature, Pressure")
+    assert not window.project.root.children and stack.count() == 0 and not window.isWindowModified()
+
+    panel.apply_button.click()
+    book, = window.project.root.children
+    assert window.current_editor().book is book
+    assert [c.name for c in book.sheets[0].columns] == ["Run order", "Temperature", "Pressure", "Response"]
+    assert stack.index() == 1
+    stack.undo()
+    assert not window.project.root.children
+    stack.redo()
+    assert window.project.root.children[0] is book
+    path = tmp_path / "design.xyp"
+    assert window.save_project(path) and window.open_project(path)
+    saved, = window.project.root.children
+    assert saved.meta["doe"] == book.meta["doe"]
+
+
+def test_reapplying_a_design_rejects_a_user_column_name_collision(window):
+    book, sh = make_design(window, "doe.full", {"factors": 2})
+    editor = window.current_editor()
+    supplied = Column("Temperature", [3.0, 4.0, 5.0, 6.0])
+    editor._commit("Add measured column", lambda: sh.columns.append(supplied))
+    editor._commit("Edit input", lambda: supplied.values.fill(0))
+    stack = window.undo_stack
+    stack.undo()
+    names = [c.name for c in sh.columns]
+    index = stack.index()
+    saved_plan = copy.deepcopy(book.meta["doe"])
+    with pytest.raises(analysis.AnalysisError, match="column named 'Temperature' already exists"):
+        analysis.apply_record(window, book, book.meta["analyses"][0],
+                              form={"params": {"factors": 2, "names": "Temperature, Pressure"}})
+    assert stack.index() == index and stack.canRedo()
+    assert [c.name for c in sh.columns] == names and book.meta["doe"] == saved_plan
+    assert list(column(sh, "Temperature").values) == [3.0, 4.0, 5.0, 6.0]
+
+
 def test_applying_a_design_record_again_updates_the_book_in_place(window):
     book, sh = make_design(window, "doe.full", {"factors": 2})
     count = len(window.project.root.children)

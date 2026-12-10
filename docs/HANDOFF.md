@@ -21,14 +21,15 @@
 - Project 트리의 Overview 항목으로도 작업판을 열 수 있다. 항목은 프로젝트를 다시 열 때 생성한다.
 - Overview에서 선택한 그래프에 포인터, 축 이동·확대, 글자와 도형 도구를 쓴다. Fit page는 Free에서 해당 카드를 화면에 맞추고 Grid에서는 카드가 보이도록 스크롤한다. 그래프 편집은 프로젝트 Undo에 기록한다.
 - PCA 분석은 점수·적재·바이플롯·스크리 중 하나를 그린다. 선택판에서도 네 종류를 고를 수 있다.
+- 빈 프로젝트에서 DOE 계획의 미리보기를 열 수 있다. 계획 Book은 Apply에서만 생성한다. 기존 계획을 다시 적용할 때 새 인자 이름이 사용자 열과 겹치면 오류를 표시하고 기존 데이터와 Undo/Redo 기록을 보존한다.
 - Properties의 Plot type에서 통계 그래프를 고르면 원본 시트의 열로 현재 탭을 변환한다. 여러 계열과 축 설정을 Undo 한 번으로 되돌릴 수 있다.
-- 끝난 웨이브: 1, 1b, 2, 3, 4, 5. 최종 offscreen 전체 테스트 695개 통과.
+- 끝난 웨이브: 1, 1b, 2, 3, 4, 5. 최종 offscreen 전체 테스트 697개 통과.
 
 ### 이어서 할 일
 
-1. **배포**. `xyplane/__init__.py`의 버전을 릴리스 태그와 맞춘다. Windows exe를 빌드하고 실행 시험을 한 뒤 릴리스를 요청받으면 GitHub Release를 만든다.
+1. **배포 전 확인**. Anthropic·Google 직접 연결 시험을 한다. 릴리스 버전이 정해지면 `xyplane/__init__.py`를 태그와 맞춘다. Windows exe 빌드와 실행 시험을 하고, 릴리스를 요청받으면 GitHub Release를 만든다.
 2. **Windows 수동 검증**. 실제 화면의 125%·150% DPI와 모니터 이동, 탭 드래그와 Esc 취소, 독립 창의 최소화와 앞뒤 순서를 확인한다.
-3. **Assistant 후속**. 외부 AI 모델의 MCP 호출과 내장 Assistant의 클라우드·로컬 도구 호출 및 사용량 표시를 검증했다. Anthropic·Google 직접 연결은 모의 테스트까지 확인했다. Windows 자격 증명 관리자 연동이 남았다.
+3. **Windows 자격 증명 관리자**. 내장 Assistant의 키 저장 연동을 검토한다.
 
 ## 1. 먼저 읽을 것
 
@@ -104,14 +105,14 @@
 | B2 | 상태 줄: 화면 배율, 고른 셀 통계(개수, 평균, 표준편차) | `ui/statusbar.py`, `ui/sheet.py`, `ui/graph.py`, `ui/board.py` | 완료 |
 | B3 | 탭 떼어 내기(별도 창) | `ui/mainwindow.py` `_DetachedWindow` | 독립 창 후속 수정 완료 |
 | B4 | 트리에서 항목 삭제를 undo로 되돌리기, Delete 키, Book 삭제 시 그래프 목록 | `ui/mainwindow.py` `RemoveNodesCommand` | 완료 |
-| C1 | DOE 메뉴: 계획, 다구치, 반응표면, 최적화 | `calc/doe.py`, `ui/doe_ops.py` | 완료 |
+| C1 | DOE 메뉴: 계획, 다구치, 반응표면, 최적화 | `calc/doe.py`, `ui/doe_ops.py`, `ui/analysis.py`, `ui/analysis_panel.py` | 완료. 빈 프로젝트의 계획 미리보기, Apply Undo/Redo, .xyp 재열기 및 기존 열과의 인자 이름 충돌 검증 |
 | C2 | Reliability 메뉴: Weibull, 확률지, 가속 수명, 피로 S–N, 열화, 신뢰성 성장, 시스템 | `calc/reliability.py`, `ui/reliability_ops.py` | 완료 |
 | C3 | Statistics ▸ Multivariate: PCA, 계층 군집, K-means, LDA, PLS, 상관 행렬 | `calc/multivariate.py`, `ui/analysis_ops.py` | 완료 |
 | C4 | Weibull 확률지, 등고선·반응표면, 파레토 2종, PCA 점수·적재·바이플롯·스크리, 덴드로그램, 산점도 행렬, 주효과·교호작용 | `plot/statistical.py`, `plot/render.py`, `ui/picker.py`, `ui/properties.py`, 분석 모듈 | 완료. Properties에서 현재 그래프 전환과 한 단계 Undo/Redo 검증 |
 | D1 | 좁은 창과 배율(100/125/150%) 글자 잘림 테스트와 수정 | `ui/graph.py`, `ui/mainwindow.py`, `tests/test_window_scaling.py` | 페이지 막대·패널 축약과 24개 조합 검증 완료. 실제 Windows 모니터 간 전환 검증 대기 |
 | F1 | 시트 머리 행 고정(스크롤해도 Long name, Unit, Comments, F(x)= 행이 위에 남음) | `ui/sheet.py` | 완료. 목업 검토에서 찾은 머리글 잘림 수정 |
 | F2 | 시트 단위 선택, 값 환산, 단위가 다른 수식 열 | `ui/sheet.py`, `units.py` | 완료. 독립 창, Undo/Redo와 .xyp 검증 |
-| E1 | Assistant 패널(Anthropic, Google, OpenAI 호환, 로컬), 세션 키, 승인 카드, 데이터 값 전송 선택 | `ui/assistant.py`, `assistant_provider.py`, `ui/mainwindow.py` | 패널을 목업에 맞춤. 실제 OpenAI 호환 클라우드와 로컬 모델에서 축 변경, 토큰·비용 표시, Undo/Redo 및 .xyp 재열기를 검증했다. Anthropic·Google은 모의 테스트 완료 |
+| E1 | Assistant 패널(Anthropic, Google, OpenAI 호환, 로컬), 세션 키, 승인 카드, 데이터 값 전송 선택 | `ui/assistant.py`, `assistant_provider.py`, `ui/mainwindow.py` | 패널을 목업에 맞춤. 실제 OpenAI 호환 클라우드와 로컬 모델을 검증했다. Anthropic·Google은 모의 테스트 완료, 직접 연결은 배포 전 대기 |
 | E1 후속 | 외부 MCP 서버, 등록 명령과 승인 카드 공유, 요청 단위 Undo | `ui/assistant_mcp.py`, `ui/assistant.py`, `ui/mainwindow.py`, `tests/test_assistant.py` | 완료. Inspector에서 저장 승인·취소, 독립 창과 Overview의 Undo/Redo를 검증했다. Codex CLI 실제 모델에서 축 일괄 변경, 삭제 승인, 완료 상태 조회, Undo/Redo 및 .xyp 재열기를 확인했다. |
 
 각 작업의 상세 요구는 `DESIGN.md`의 해당 절에 있다.
@@ -123,8 +124,6 @@
 ## 8. 알려진 작은 문제
 
 - Taguchi L8, L16, L27에서 다섯째 이후 인자의 열 순서는 선형 그래프 관례로 정했고 표 출처로 확인하지 않았다(`calc/doe.py` `_TAGUCHI_ORDER`).
-- 프로젝트에 Book이 하나도 없으면 메뉴에서 DOE ▸ Create Design 미리보기를 만들 수 없다("Open a sheet or a graph first.").
-- 계획표를 다시 Apply할 때 사용자 열 이름이 새 인자 이름과 같으면 충돌한다.
 - Reliability 메뉴에서 하위 메뉴 없는 항목이 하위 메뉴 뒤에 나온다.
 - 분석이 만든 그래프는 트리에만 더하고 탭을 열지 않는다.
 - Overview에서 여러 그래프를 고르면 마지막으로 고른 그래프가 Properties 대상이다.

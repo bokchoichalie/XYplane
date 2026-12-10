@@ -26,7 +26,7 @@ from xyplane.plot.data import ColumnIndex
 from xyplane.ui import theme
 from xyplane.ui.analysis_core import (
     AnalysisError, check_inputs, edit_records, find_record, find_sheet, next_sheet_name, records, resolve_inputs,
-    run_op, set_show,
+    run_op, set_show, store,
 )
 from xyplane.ui.analysis_ops import OPS
 from xyplane.ui.graph import GraphEditor, hub_for
@@ -154,6 +154,7 @@ class AnalysisPanel(QWidget):
         super().__init__()
         self._window, self._apply, self._status = window, apply, status
         self.owner = None
+        self._draft = None
         self.current = None
         self._loading = False
         self._busy = False
@@ -201,6 +202,8 @@ class AnalysisPanel(QWidget):
 
     def set_owner(self, owner):
         if owner is not self.owner:
+            if owner is not self._draft:
+                self._draft = None
             self.owner = owner
             self.current = None
         self._window.set_analysis_widget(self if owner is not None else None)
@@ -228,6 +231,12 @@ class AnalysisPanel(QWidget):
         self.set_owner(owner)
         self.select(record_id)
         self._window.expand_analysis(True)
+
+    def show_draft(self, record):
+        """Keep a source-free design in the panel until Apply creates its book."""
+        self._draft = Book("Design")
+        store(self._draft).append(record)
+        self.show_record(self._draft, record["id"])
 
     def refresh(self, *_):
         """Show the analyses of the owner again, with their current states, and rebuild the form."""
@@ -553,9 +562,15 @@ class AnalysisPanel(QWidget):
 
         self._busy = True
         try:
-            return edit_records(self._window, self.owner, text, on_records, key)
+            return self._change_records(text, on_records, key)
         finally:
             self._busy = False
+
+    def _change_records(self, text, change, key=None):
+        if self._draft is not None:
+            change(store(self._draft))
+        else:
+            return edit_records(self._window, self.owner, text, change, key)
 
     # Buttons
 
@@ -571,7 +586,8 @@ class AnalysisPanel(QWidget):
         record_id = rec["id"]
         # The form is saved by the same undo step as the result, so one Ctrl+Z undoes the whole Apply.
         try:
-            outcome = self._apply(self._window, self.owner, find_record(self.owner, record_id), form=values)
+            owner = self.owner if self._draft is None else None
+            outcome = self._apply(self._window, owner, find_record(self.owner, record_id), form=values)
         except Exception as e:
             if not isinstance(e, ValueError):
                 log.exception("analysis %s failed", rec.get("op"))
@@ -607,7 +623,7 @@ class AnalysisPanel(QWidget):
         if rec is None:
             return
         record_id = rec["id"]
-        edit_records(self._window, self.owner, "Remove analysis",
-                     lambda recs: recs.__setitem__(slice(None), [r for r in recs if r.get("id") != record_id]))
+        self._change_records("Remove analysis",
+                             lambda recs: recs.__setitem__(slice(None), [r for r in recs if r.get("id") != record_id]))
         self.current = None
         self.refresh()
