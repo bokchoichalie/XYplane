@@ -334,7 +334,7 @@ class _ColumnHeader(QHeaderView):
 
 class _SheetView(QTableView):
     def __init__(self, editor, frozen=False):
-        super().__init__()
+        super().__init__(editor)
         self.editor = editor
         self.frozen = frozen
         self.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
@@ -983,7 +983,11 @@ class SheetEditor(QWidget):
         for row in range(HEADER_ROWS):
             self.view.hideRow(row)
         header = self.frozen.verticalHeader()
-        width = max(header.sizeHint().width(), self.view.verticalHeader().sizeHint().width())
+        data_header = self.view.verticalHeader()
+        # The header size hint includes the sheet stylesheet's padding once Qt polishes the header.
+        header.ensurePolished()
+        data_header.ensurePolished()
+        width = max(header.sizeHint().width(), data_header.sizeHint().width())
         for view in (self.view, self.frozen):
             view.verticalHeader().setFixedWidth(width)
         height = sum(self.frozen.rowHeight(row) for row in range(HEADER_ROWS))

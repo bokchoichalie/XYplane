@@ -7,7 +7,7 @@ import pytest
 
 
 @pytest.mark.parametrize("scale", ["1", "1.25", "1.5"])
-def test_graph_window_layout_at_scale(scale):
+def test_window_layout_at_scale(scale):
     # Qt selects the screen scale when QApplication starts.
     root = Path(__file__).resolve().parents[1]
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_SCALE_FACTOR=scale)
@@ -19,7 +19,7 @@ def test_graph_window_layout_at_scale(scale):
 
 def check_layout(scale):
     from PySide6.QtGui import QFont, QFontDatabase, QFontInfo, QRegion
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionHeader
     from xyplane.ui import analysis, assistant, board, graph, importer, sheet, statusbar, theme
     from xyplane.ui.mainwindow import MainWindow
 
@@ -38,6 +38,7 @@ def check_layout(scale):
         graph.install_kind_buttons(window)
         for module in (board, importer, analysis, statusbar, assistant):
             module.install(window)
+        book = window.new_item("book")
         editor = window.open_item(window.new_item("graph"))
         bar, props = editor.page_bar, editor.properties
         window.show()
@@ -55,6 +56,24 @@ def check_layout(scale):
                 longest = spin.textFromValue(spin.maximum()) + spin.suffix()
                 assert spin.lineEdit().contentsRect().width() >= spin.fontMetrics().horizontalAdvance(longest)
             assert editor.view.width() > 0 and editor.view.height() > 0
+            book_editor = window.open_item(book)
+            app.processEvents()
+            for zoom in (1.0, 1.5):
+                book_editor.set_zoom(zoom)
+                header = book_editor.frozen.verticalHeader()
+                assert header.width() == book_editor.view.verticalHeader().width()
+                for row, label in enumerate(sheet.META_LABELS):
+                    option = QStyleOptionHeader()
+                    option.initFrom(header)
+                    option.orientation = header.orientation()
+                    option.section = row
+                    option.text = label
+                    option.rect = header.rect()
+                    content = header.style().subElementRect(QStyle.SE_HeaderLabel, option, header)
+                    needed = header.fontMetrics().horizontalAdvance(label)
+                    assert content.width() >= needed, (width, scale, family, label, content.width(), needed)
+            book_editor.zoom_fit()
+            window.open_item(editor.graph)
         window.setWindowModified(False)
         window.close()
 
