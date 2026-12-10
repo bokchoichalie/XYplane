@@ -7,11 +7,11 @@ import copy
 import math
 import time
 
-from PySide6.QtCore import QObject, QPoint, QPointF, QRect, QRectF, QSize, QSizeF, Qt, Signal
+from PySide6.QtCore import QObject, QPoint, QPointF, QRect, QRectF, QSize, QSizeF, Qt, QTimer, Signal
 from PySide6.QtGui import QActionGroup, QColor, QGuiApplication, QPainter, QPen, QUndoCommand
 from PySide6.QtWidgets import (
-    QComboBox, QDoubleSpinBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLayout, QLineEdit, QMenu, QPushButton,
-    QSpinBox, QVBoxLayout, QWidget,
+    QButtonGroup, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLayout,
+    QLineEdit, QMenu, QPushButton, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from xyplane import plot
@@ -648,8 +648,7 @@ class GraphEditor(QWidget):
 
 
 class _PageBar(QWidget):
-    """Page size, export format and resolution, output size, Copy and Export. The fields wrap to more lines
-    when the bar is narrow."""
+    """Page and export controls with compact formats and a page settings popup."""
 
     def __init__(self, editor):
         super().__init__()
@@ -657,30 +656,109 @@ class _PageBar(QWidget):
         self.setObjectName("PageBar")
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setStyleSheet(f"QWidget#PageBar {{ background: {theme.WORK}; border-bottom: 1px solid {theme.LINE}; }}")
-        row = FlowLayout(self, (10, 4, 10, 4), 6)
-        self.width_mm = self._spin("W", "page", "width_mm", row)
-        self.height_mm = self._spin("H", "page", "height_mm", row)
-        self.format = QComboBox()
-        for value, label in EXPORT_FORMATS:
-            self.format.addItem(label, value)
-        self.format.currentIndexChanged.connect(self._format_changed)
-        row.addWidget(self.format)
+        self.gap = 6
+        self.row = FlowLayout(self, (10, 4, 10, 4), self.gap)
+        self.dimensions_host = QWidget()
+        inline = QHBoxLayout(self.dimensions_host)
+        inline.setContentsMargins(0, 0, 0, 0)
+        self.dimensions = QWidget()
+        fields = QHBoxLayout(self.dimensions)
+        fields.setContentsMargins(0, 0, 0, 0)
+        fields.setSpacing(self.gap)
+        self.width_mm = self._spin("W", "page", "width_mm", fields)
+        self.height_mm = self._spin("H", "page", "height_mm", fields)
         self.dpi = QSpinBox()
+        self.dpi.setAccessibleName("Resolution")
         self.dpi.setRange(1, 2400)
         self.dpi.setValue(editor.export_dpi)
         self.dpi.setSuffix(" dpi")
         self.dpi.setKeyboardTracking(False)
         self.dpi.setFixedWidth(self.dpi.fontMetrics().horizontalAdvance("2400 dpi") + 36)
         self.dpi.valueChanged.connect(self._dpi_changed)
-        row.addWidget(self.dpi)
+        fields.addWidget(self.dpi)
+        inline.addWidget(self.dimensions)
+        self.page_button = self._button("Page…", theme.LINE2, self._open_settings)
+        self.page_dialog = QDialog(self, Qt.Popup)
+        self.page_dialog.setWindowTitle("Page settings")
+        QVBoxLayout(self.page_dialog)
+
+        self.format = QComboBox()
+        self.format.setAccessibleName("Export format")
+        self.format_options = QWidget()
+        self.format_options.setAccessibleName("Export format")
+        options = QHBoxLayout(self.format_options)
+        options.setContentsMargins(0, 0, 0, 0)
+        options.setSpacing(0)
+        group = QButtonGroup(self)
+        self.format_buttons = {}
+        for i, (value, label) in enumerate(EXPORT_FORMATS):
+            self.format.addItem(label, value)
+            button = QPushButton(label)
+            button.setCheckable(True)
+            button.setStyleSheet(f"QPushButton {{ background: {theme.WORK}; border: 1px solid {theme.LINE2};"
+                                 f" padding: 3px 6px; }} QPushButton:checked {{ background: {theme.ACCENT_BG}; }}")
+            group.addButton(button, i)
+            options.addWidget(button)
+            self.format_buttons[value] = button
+        group.idClicked.connect(self.format.setCurrentIndex)
+        self.format.currentIndexChanged.connect(self._format_changed)
+
         self.pixels = QLabel()
         self.pixels.setObjectName("EmptyHint")
-        row.addWidget(self.pixels)
-        self.copy = self._button("Copy", theme.ACCENT, editor.copy_image)
-        self.export = self._button("Export", theme.ORANGE, editor.export_dialog)
-        row.addWidget(self.copy)
-        row.addWidget(self.export)
+        self.action_space = QWidget()
+        self.copy = self._button("Copied", theme.ACCENT, self._copy)
+        self.copy.setFixedWidth(self.copy.sizeHint().width())
+        self.copy.setText("Copy")
+        self.export = self._button("Export…", theme.ORANGE, editor.export_dialog)
+        self.copy_timer = QTimer(self, singleShot=True, interval=1000)
+        self.copy_timer.timeout.connect(lambda: self.copy.setText("Copy"))
+        for widget in (self.dimensions_host, self.page_button, self.format_options, self.format, self.pixels,
+                       self.action_space, self.copy, self.export):
+            self.row.addWidget(widget)
         self.load()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_controls()
+
+    def _fit_controls(self):
+        margins = self.row.contentsMargins()
+        width = self.width() - margins.left() - margins.right()
+        metrics = self.pixels.fontMetrics()
+        ellipsis = metrics.horizontalAdvance("…")
+        actions = self.copy.width() + self.export.sizeHint().width() + 4 * self.gap
+        dimensions = self.dimensions.sizeHint().width()
+        compact_format = dimensions + self.format_options.sizeHint().width() + actions + ellipsis > width
+        format_widget = self.format if compact_format else self.format_options
+        narrow_page = dimensions + format_widget.sizeHint().width() + actions + ellipsis > width
+        self.format.setVisible(compact_format)
+        self.format_options.setVisible(not compact_format)
+        self.dimensions_host.setVisible(not narrow_page)
+        self.page_button.setVisible(narrow_page)
+        target = self.page_dialog if narrow_page else self.dimensions_host
+        if self.dimensions.parentWidget() is not target:
+            self.page_dialog.hide()
+            target.layout().addWidget(self.dimensions)
+            self.dimensions.show()
+        page_width = self.page_button.sizeHint().width() if narrow_page else dimensions
+        remaining = width - page_width - format_widget.sizeHint().width() - actions
+        pixels = self.pixels.toolTip()
+        label_width = min(metrics.horizontalAdvance(pixels), max(0, remaining))
+        self.pixels.setFixedWidth(label_width)
+        self.pixels.setVisible(label_width >= ellipsis)
+        self.pixels.setText(metrics.elidedText(pixels, Qt.ElideRight, label_width))
+        space = max(0, remaining - label_width - self.gap)
+        self.action_space.setFixedWidth(space)
+        self.action_space.setVisible(space > 0)
+
+    def _open_settings(self):
+        popup = self.page_dialog
+        popup.adjustSize()
+        box = self.screen().availableGeometry()
+        pos = self.page_button.mapToGlobal(self.page_button.rect().bottomLeft())
+        popup.move(max(box.left(), min(pos.x(), box.right() - popup.width() + 1)),
+                   max(box.top(), min(pos.y() + 1, box.bottom() - popup.height() + 1)))
+        popup.show()
 
     def _spin(self, label, group, key, row):
         pair = QWidget()
@@ -692,6 +770,7 @@ class _PageBar(QWidget):
         w.setRange(20, 2000)
         w.setDecimals(2)
         w.setSuffix(" mm")
+        w.setAccessibleName("Page width" if key == "width_mm" else "Page height")
         w.setKeyboardTracking(False)
         w.setFixedWidth(w.fontMetrics().horizontalAdvance("2000.00 mm") + 36)
         w.valueChanged.connect(lambda v: self.editor.set_value((group, key), float(v), "Change page size"))
@@ -714,6 +793,11 @@ class _PageBar(QWidget):
         self.editor.export_dpi = v
         self.load()
 
+    def _copy(self):
+        self.editor.copy_image()
+        self.copy.setText("Copied")
+        self.copy_timer.start()
+
     def load(self):
         ed = self.editor
         eff = st.effective(ed.graph.settings)["page"]
@@ -723,8 +807,10 @@ class _PageBar(QWidget):
             w.blockSignals(False)
         w_px, h_px = pixel_size(ed.scene, ed.export_dpi)
         vector = ed.export_format in ("pdf", "svg")
-        self.pixels.setText("Vector" if vector else f"{w_px} × {h_px} px")
+        self.format_buttons[ed.export_format].setChecked(True)
+        self.pixels.setToolTip("Vector" if vector else f"{w_px} × {h_px} px")
         self.dpi.setEnabled(not vector)
+        self._fit_controls()
 
 
 # Plot commands

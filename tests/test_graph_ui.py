@@ -403,11 +403,11 @@ def test_page_bar_writes_page_size_and_shows_pixels(window):
     g = graph_with_series(window, "B")
     ed = open_graph(window, g)
     bar = ed.page_bar
-    assert "3216" in bar.pixels.text() and "2462" in bar.pixels.text()
+    assert bar.pixels.toolTip() == "3216 × 2462 px"
     window.undo_stack.clear()
     bar.width_mm.setValue(200.0)
     assert g.settings["page"]["width_mm"] == 200.0
-    bar.format.setCurrentIndex(bar.format.findData("pdf"))
+    bar.format_buttons["pdf"].click()
     assert bar.pixels.text() == "Vector"
 
 
@@ -614,7 +614,7 @@ def copy_of(value):
     return copy.deepcopy(value)
 
 
-@pytest.mark.parametrize("width", [600, 330])
+@pytest.mark.parametrize("width", [820, 600, 330, 200])
 def test_page_bar_fields_are_not_cut_when_narrow(window, width):
     ed = open_graph(window, graph_with_series(window, "B"))
     bar = ed.page_bar
@@ -624,11 +624,31 @@ def test_page_bar_fields_are_not_cut_when_narrow(window, width):
     bar.layout().activate()
     QApplication.processEvents()
     assert bar.height() >= bar.layout().heightForWidth(width) - 1
-    for w in (bar.width_mm, bar.height_mm, bar.format, bar.dpi, bar.copy, bar.export):
+    fields = (bar.width_mm, bar.height_mm, bar.dpi)
+    assert bar.page_button.isVisible() == (width <= 330)
+    assert bar.format.isVisible() == (width < 820)
+    visible = [bar.copy, bar.export, bar.format if width < 820 else bar.format_options]
+    visible.extend([bar.page_button] if width <= 330 else fields)
+    for w in visible:
         top_left = w.mapTo(bar, QPoint(0, 0))
         assert top_left.x() >= 0 and top_left.x() + w.width() <= width, w
         assert w.width() >= w.sizeHint().width() - 1
         assert top_left.y() + w.height() <= bar.height()
+    if width == 330:
+        assert "…" in bar.pixels.text() and bar.pixels.text() != bar.pixels.toolTip()
+        bar.page_button.click()
+        assert bar.page_dialog.isVisible()
+        assert all(field.isVisible() for field in fields)
+        before = bar.width_mm.value()
+        bar.width_mm.setValue(before + 10)
+        window.undo_stack.undo()
+        assert bar.width_mm.value() == before
+        window.undo_stack.redo()
+        assert bar.width_mm.value() == before + 10
+        bar.setFixedWidth(820)
+        QApplication.processEvents()
+        assert not bar.page_dialog.isVisible()
+        assert bar.width_mm.isVisible() and bar.width_mm.value() == before + 10
 
 
 def test_add_data_to_graph_undoes(window):

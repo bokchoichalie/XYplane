@@ -48,13 +48,20 @@ def check_layout(scale):
             window.resize(width, 640)
             app.processEvents()
             assert window.width() == width
-            for widget in (bar.width_mm, bar.height_mm, bar.dpi, bar.format, bar.pixels, bar.copy,
-                           bar.export, props.copy_style, props.copy_all, props.paste):
+            for widget in (bar.copy, bar.export, props.copy_style, props.copy_all, props.paste):
                 assert QRegion(widget.rect()).subtracted(widget.visibleRegion()).isEmpty(), (width, family, widget)
                 assert widget.width() >= widget.sizeHint().width() - 1, (width, family, widget)
+            format_widget = bar.format if bar.format.isVisible() else bar.format_options
+            assert QRegion(format_widget.rect()).subtracted(format_widget.visibleRegion()).isEmpty()
+            if bar.page_button.isVisible():
+                assert QRegion(bar.page_button.rect()).subtracted(bar.page_button.visibleRegion()).isEmpty()
+                bar.page_button.click()
+                app.processEvents()
             for spin in (bar.width_mm, bar.height_mm, bar.dpi):
+                assert QRegion(spin.rect()).subtracted(spin.visibleRegion()).isEmpty()
                 longest = spin.textFromValue(spin.maximum()) + spin.suffix()
                 assert spin.lineEdit().contentsRect().width() >= spin.fontMetrics().horizontalAdvance(longest)
+            bar.page_dialog.hide()
             assert editor.view.width() > 0 and editor.view.height() > 0
             book_editor = window.open_item(book)
             app.processEvents()
