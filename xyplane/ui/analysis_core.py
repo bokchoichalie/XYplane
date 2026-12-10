@@ -762,7 +762,9 @@ def write(window, title, source, result, place="columns", sheet_name=None, prefi
     finally:
         if want_plot:
             stack.endMacro()
-    if follow and graph is not None and out.sheet is not None and out.sheet.id != previous_sheet_id:
+    if follow and out.plot is not None:
+        window.open_item(out.plot)
+    elif follow and graph is not None and out.sheet is not None and out.sheet.id != previous_sheet_id:
         editor = window.open_item(book, after=graph)
         if isinstance(editor, SheetEditor):
             editor.sheet_index = book.sheets.index(out.sheet)

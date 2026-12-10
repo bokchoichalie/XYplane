@@ -1019,11 +1019,18 @@ def test_pca_plot_options_use_the_same_analysis_and_reapply_in_place(window):
     multivariate_columns(window)
     out = analysis.execute(window, "stats.pca", source(window, "P1", "P2", "P3"), params={"plot": "pca-loadings"})
     graph = out.plot
+    assert window.current_editor().graph is graph
     scene = build_scene(graph, window.project)
     assert [name for _, _, name in scene.statistical.labels] == ["P1", "P2", "P3"]
     assert [x for x, _, _ in scene.statistical.labels] == pytest.approx(column(out.sheet, "PC1").values)
+    window.close_item(graph)
+    book_editor = window.open_item(window.book)
     record = window.book.meta["analyses"][-1]
-    analysis.apply_record(window, window.book, record, form={"params": {**record["params"], "plot": "pca-scree"}})
+    updated = analysis.apply_record(window, window.book, record,
+                                    form={"params": {**record["params"], "plot": "pca-scree"}})
+    assert updated.plot is None and window.current_editor() is book_editor
+    assert not window.all_editors("graph")
+    assert [node for node in window.project.root.children if isinstance(node, Graph)] == [graph]
     scene = build_scene(graph, window.project)
     assert scene.axes["x"].labels == ["PC1", "PC2", "PC3"]
     assert scene.series[0].data.y == pytest.approx(column(out.sheet, "Eigenvalue").values)
@@ -1300,6 +1307,7 @@ def test_probability_plot_writes_columns_and_a_graph(window):
     assert list(column(out.sheet, "Upper Y").values) == pytest.approx(list(want["band"]["y_hi"]))
     g = out.plot
     assert g is not None and g in window.project.root.children
+    assert window.current_editor().graph is g
     assert [s["kind"] for s in g.settings["series"]] == ["scatter", "line", "line", "line"]
     assert g.settings["layers"][0]["x_title"] == "Time"
     from xyplane.plot import build_scene
@@ -1310,6 +1318,30 @@ def test_probability_plot_writes_columns_and_a_graph(window):
         assert tick == pytest.approx(np.log(-np.log1p(-float(label) / 100)))
     window.undo_stack.undo()
     assert g not in window.project.root.children
+    assert not window.all_editors("graph")
+    window.undo_stack.redo()
+    assert g in window.project.root.children
+
+
+def test_apply_opens_the_first_result_graph_from_the_analysis_panel(window, tmp_path):
+    multivariate_columns(window)
+    book_editor = window.open_item(window.book)
+    window.commands.action("analysis.stats.pca").trigger()
+    before = window.undo_stack.index()
+    window.analysis_panel.apply_button.click()
+
+    result = window.current_editor().graph
+    assert result in window.project.root.children and window.undo_stack.index() == before + 1
+    assert window.all_editors("book") == [book_editor]
+    path = tmp_path / "analysis-plot.xyp"
+    assert window.save_project(path) and window.open_project(path)
+    book, saved = window.project.root.children
+    record = book.meta["analyses"][0]
+    assert record["outputs"]["graph"] == saved.id == result.id
+    editor = window.open_item(book)
+    analysis.apply_record(window, book, record)
+    assert window.current_editor() is editor and not window.all_editors("graph")
+    assert window.project.root.children == [book, saved]
 
 
 def test_other_reliability_items_run(window):
