@@ -12,14 +12,14 @@ import httpx
 import pytest
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import QItemSelection, QItemSelectionModel, QSettings, Qt
 from PySide6.QtGui import QTextCursor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLineEdit, QPushButton
 
 from xyplane import assistant_provider as api, xypfile
-from xyplane.model import Column
-from xyplane.ui import assistant, board, graph, sheet
+from xyplane.model import Book, Column, Graph, Sheet
+from xyplane.ui import analysis, assistant, board, graph, sheet
 from xyplane.ui.assistant_mcp import MCPSettings
 from xyplane.ui.mainwindow import MainWindow
 
@@ -32,6 +32,7 @@ def chat(tmp_path, monkeypatch):
     window = MainWindow()
     sheet.install(window)
     graph.install(window)
+    analysis.install(window)
     assistant.install(window)
     window.show()
     window._assistant.set_collapsed(False)
@@ -68,6 +69,98 @@ def test_project_summary_requires_explicit_values(chat):
     full = assistant.summary(chat.window, True)
     assert "private-cell" in json.dumps(full, allow_nan=False)
     assert full["sheet"] == book.sheets[0].name
+
+
+def _select_fit_columns(chat):
+    book = Book("Measurements", [Sheet("Sheet1", [Column("Time", [1, 2, 3, 4], role="X"),
+                                                   Column("Signal", [3, 5, 7, 9]), Column("Other", [8, 7, 6, 5])])])
+    chat.window.push_add_nodes([book], "Add measurements")
+    editor = chat.window.open_item(book)
+    model = editor.view.model()
+    selection = editor.view.selectionModel()
+    selection.select(QItemSelection(model.index(4, 0), model.index(4, 1)), QItemSelectionModel.ClearAndSelect)
+    return book, editor
+
+
+def test_local_scatter_and_linear_fit_use_one_undo_and_persist(chat, monkeypatch, tmp_path):
+    window = chat.window
+    book, _ = _select_fit_columns(chat)
+    chat.configure("Local", "model", "http://127.0.0.1/v1", "", False)
+
+    def post(provider, url, headers, body):
+        project = json.loads(body["messages"][-1]["content"])["project"]
+        assert project["selected_columns"] == ["Time", "Signal"]
+        assert all("values" not in c for b in project["books"] for s in b["sheets"] for c in s["columns"])
+        names = {tool["function"]["name"] for tool in body["tools"]}
+        assert {"create_scatter_plot", "apply_linear_fit", "create_scatter_with_linear_fit"} <= names
+        calls = [{"function": {"name": "create_scatter_with_linear_fit", "arguments": "{}"}}]
+        return {"choices": [{"message": {"tool_calls": calls}}]}
+
+    monkeypatch.setattr(api, "_post", post)
+    before = window.undo_stack.index()
+    chat.input.setPlainText("선택한 열로 산점도를 만들고 선형 피팅을 해줘.")
+    chat.submit()
+    for _ in range(100):
+        QTest.qWait(10)
+        if chat.job is None:
+            break
+    plotted = next(n for n in window.project.root.children if isinstance(n, Graph))
+    data, curve = plotted.settings["series"]
+    assert (data["kind"], data["x"], data["y"]) == ("scatter", "Time", "Signal")
+    assert curve["y"] == "Signal_Fit"
+    parameters = {c.name: c.values.tolist() for c in book.sheets[-1].columns}
+    assert parameters["Value"][parameters["Parameter"].index("Slope")] == pytest.approx(2)
+    assert window.undo_stack.index() == before + 1
+    assert window.current_editor().sheet is book.sheets[-1]
+    result_sheet_id = book.sheets[-1].id
+    window.undo_stack.undo()
+    assert plotted not in window.project.root.children and len(book.sheets) == 1
+    window.undo_stack.redo()
+    path = tmp_path / "scatter-fit.xyp"
+    assert window.save_project(path) and window.open_project(path)
+    saved_book, saved_graph = window.project.root.children
+    assert saved_book.sheets[-1].id == result_sheet_id
+    assert saved_graph.settings["series"][1]["y_id"] == curve["y_id"]
+
+
+def test_sheet_fit_applies_and_changed_selection_invalidates_scatter(chat):
+    window = chat.window
+    book, editor = _select_fit_columns(chat)
+    chat.origin = chat.context()
+    selection = editor.view.selectionModel()
+    selection.clearSelection()
+    assert chat.propose([{"command": "plot.scatter"}])["status"] == "target_changed"
+    chat.origin = chat.context()
+    assert chat.propose([{"command": "plot.scatter"}])["status"] == "failed"
+    selection.select(editor.view.model().index(4, 1), QItemSelectionModel.ClearAndSelect)
+    chat.origin = chat.context()
+    assert chat.propose([{"command": "analysis.apply_linear_fit"}])["status"] == "completed"
+    assert len(window.project.root.children) == 1 and book.sheets[-1].name == "FitLin1"
+    window.undo_stack.undo()
+    assert len(book.sheets) == 1
+
+
+@pytest.mark.parametrize("location", ["detached", "overview"])
+def test_linear_fit_requires_a_series_on_multi_series_graph(chat, location):
+    window = chat.window
+    board.install(window)
+    book, _ = _select_fit_columns(chat)
+    plotted = graph.create_graph(window, book, book.sheets[0], book.sheets[0].columns, "scatter")
+    if location == "detached":
+        window.detach_tab(window.current_editor())
+    else:
+        window.set_overview(True)
+        window.current_editor().select([plotted.id])
+    chat.origin = chat.context()
+    assert chat.propose([{"command": "analysis.apply_linear_fit"}])["status"] == "failed"
+    graph._graph_editor(window).select(("series", 1))
+    chat.origin = chat.context()
+    assert chat.propose([{"command": "analysis.apply_linear_fit"}])["status"] == "completed"
+    assert len(book.sheets) == 2 and plotted.settings["series"][-1]["y"] == "Other_Fit"
+    window.commands.action("edit.undo").trigger()
+    assert len(book.sheets) == 1 and len(plotted.settings["series"]) == 2
+    window.commands.action("edit.redo").trigger()
+    assert len(book.sheets) == 2 and plotted.settings["series"][-1]["y"] == "Other_Fit"
 
 
 def test_async_request_runs_detached_graph_edits_in_one_undo(chat, monkeypatch):

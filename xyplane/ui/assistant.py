@@ -18,17 +18,51 @@ from PySide6.QtWidgets import (
 from xyplane import assistant_provider as api
 from xyplane.model import Book, Graph
 from xyplane.plot.scale import valid_range
-from xyplane.ui import theme
+from xyplane.ui import analysis, theme
+from xyplane.ui.analysis_core import graph_source
 from xyplane.ui.assistant_mcp import MCPSettings
 from xyplane.ui.commands import Command
 from xyplane.ui.graph import _graph_editor
 from xyplane.ui.mainwindow import iter_nodes
+from xyplane.ui.sheet import SheetEditor
 
 
 EDITS = {"graph.set_range", "graph.rescale", "graph.rescale_x", "graph.rescale_y", "board.paste_format",
-         "file.new_folder", "file.new_graph", "file.new_book", "file.new_board", "file.new_note"}
+         "file.new_folder", "file.new_graph", "file.new_book", "file.new_board", "file.new_note",
+         "plot.scatter", "analysis.apply_linear_fit", "plot.scatter_with_linear_fit"}
 APPROVAL = {"tree.delete", "file.save", "file.save_as", "file.new", "file.open", "file.exit",
             "file.export_csv", "file.export_excel", "board.export_figure", "graph.export"}
+
+
+def _selected_sheet_columns(editor):
+    return editor.selected_columns(fallback=False)[2] if isinstance(editor, SheetEditor) else []
+
+
+def _linear_fit_source(window):
+    editor = window.current_editor()
+    if isinstance(editor, SheetEditor):
+        columns = _selected_sheet_columns(editor)
+        ys = [c for c in columns if c.role == "Y" and c.is_numeric]
+        if len(ys) == 1 and sum(c.role == "X" and c.is_numeric for c in columns) <= 1:
+            source = analysis.sheet_source(editor.book, editor.sheet, columns)
+            source.y = ys[0]
+            return source
+        return None
+    editor = _graph_editor(window)
+    if editor is None:
+        return None
+    series = [i for i, s in enumerate(editor.graph.settings.get("series", [])) if isinstance(s, dict)]
+    target = editor.target
+    if target and target[0] == "series" and target[1] in series:
+        index = target[1]
+    elif len(series) == 1:
+        index = series[0]
+    else:
+        return None
+    try:
+        return graph_source(window.project, editor.graph, index)
+    except analysis.AnalysisError:
+        return None
 
 
 def summary(window, values):
@@ -53,7 +87,8 @@ def summary(window, values):
     selected = [i.data(0, Qt.UserRole).name for i in window._tree.selectedItems() if i.data(0, Qt.UserRole)]
     return {"books": books, "graphs": graphs, "tree_selection": selected,
             "editor": getattr(editor, "editor_kind", None), "graph": target.graph.name if target else None,
-            "sheet": editor.sheet.name if hasattr(editor, "sheet") else None}
+            "sheet": editor.sheet.name if hasattr(editor, "sheet") else None,
+            "selected_columns": [c.name for c in _selected_sheet_columns(editor)]}
 
 
 class Settings(QDialog):
@@ -340,7 +375,7 @@ class Assistant(QWidget):
                 result = {"status": "stopped"}
             elif action == "list_commands":
                 result = {"commands": [
-                    {"command": c.id, "label": c.text, "description": c.tip, "enabled": c.is_enabled(),
+                    {"command": c.id, "label": c.text, "description": c.tip, "enabled": self.command_enabled(c),
                      "requires_approval": c.id in APPROVAL}
                     for c in self.window.commands if c.id in EDITS | APPROVAL
                 ]}
@@ -414,7 +449,14 @@ class Assistant(QWidget):
         graph = _graph_editor(window)
         return (window.project.root.id, window.project_path, id(editor), graph.graph.id if graph else None,
                 getattr(editor, "sheet_index", None), window.undo_stack.index(), window.active_undo_stack.index(),
+                tuple(c.id for c in _selected_sheet_columns(editor)), graph.target if graph else None,
                 tuple(i.data(0, Qt.UserRole).id for i in window._tree.selectedItems() if i.data(0, Qt.UserRole)))
+
+    def command_enabled(self, command):
+        if command.id == "plot.scatter":
+            columns = _selected_sheet_columns(self.window.current_editor())
+            return command.is_enabled() and any(c.role == "Y" and c.is_numeric for c in columns)
+        return command.is_enabled()
 
     def submit(self):
         question = self.input.toPlainText().strip()
@@ -422,7 +464,7 @@ class Assistant(QWidget):
             return
         window = self.window
         self.origin = self.context()
-        commands = [c.id for c in window.commands if c.id in EDITS | APPROVAL and c.is_enabled()]
+        commands = [c.id for c in window.commands if c.id in EDITS | APPROVAL and self.command_enabled(c)]
         prompt = json.dumps({"project": summary(window, self.values), "conversation": self.history[-12:],
                              "question": question}, ensure_ascii=False, allow_nan=False)
         model, url = self.profile(self.provider)
@@ -528,10 +570,11 @@ class Assistant(QWidget):
                         results.append({"command": command.id, "status": "skipped"})
                         continue
                     try:
-                        if not command.is_enabled():
+                        if not self.command_enabled(command):
                             raise ValueError
                         kwargs = {k: v for k, v in call.items() if k != "command"}
-                        ok = command.run(**kwargs) is not False
+                        result = command.run(**kwargs)
+                        ok = result is not False and (command.id != "plot.scatter" or result is not None)
                     except (TypeError, ValueError, RuntimeError, OverflowError):
                         ok = False
                     if not ok:
@@ -564,8 +607,29 @@ def install(window):
             raise ValueError("Invalid axis range")
         editor.set_ranges({axis: (float(minimum), float(maximum))})
 
+    def apply_linear_fit():
+        source = _linear_fit_source(window)
+        if source is None:
+            return False
+        analysis.execute(window, "fit.linear", source, inputs={"y": source.y})
+
+    def scatter_with_linear_fit():
+        with window.undo_stack.group_changes("Scatter with linear fit"):
+            plotted = window.commands.get("plot.scatter").run()
+            if plotted is None:
+                return False
+            analysis.execute(window, "fit.linear", graph_source(window.project, plotted))
+
     window.commands.register(Command("graph.set_range", "Set axis range", run=graph_range,
                                      enabled=lambda: _graph_editor(window) is not None))
     window.commands.register(Command("graph.export", "Export graph", run=lambda: _graph_editor(window).export_dialog(),
                                      enabled=lambda: _graph_editor(window) is not None))
+    window.commands.register(Command("analysis.apply_linear_fit", "Apply linear fit",
+                                     tip="Fit a straight line to one selected Y column or graph series",
+                                     run=apply_linear_fit, enabled=lambda: _linear_fit_source(window) is not None))
+    window.commands.register(Command("plot.scatter_with_linear_fit", "Scatter with linear fit",
+                                     tip="Create a scatter graph and fit a straight line to its selected data",
+                                     run=scatter_with_linear_fit, enabled=lambda: (
+                                         isinstance(window.current_editor(), SheetEditor)
+                                         and _linear_fit_source(window) is not None)))
     window.commands.refresh()

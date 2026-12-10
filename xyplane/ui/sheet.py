@@ -765,11 +765,11 @@ class SheetEditor(QWidget):
     def _ranges(self):
         return [(r.top(), r.left(), r.bottom(), r.right()) for r in self.view.selectionModel().selection()]
 
-    def selected_columns(self):
-        """Return (book, sheet, columns): the columns of the selected cells, or all columns if none is selected."""
+    def selected_columns(self, *, fallback=True):
+        """Return (book, sheet, columns), with the whole sheet as the optional fallback."""
         columns = self.sheet.columns
         picked = [columns[i] for i in self._selected_only()]
-        return self.book, self.sheet, picked or list(columns)
+        return self.book, self.sheet, list(columns) if fallback and not picked else picked
 
     def _selected_only(self):
         n = len(self.sheet.columns)

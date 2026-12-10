@@ -18,6 +18,13 @@ LOCAL_TOOLS = {
     "graph.rescale": ("autoscale_both_axes", "Fit both graph axes to the plotted data automatically."),
     "graph.rescale_x": ("autoscale_x_axis", "Fit only the horizontal X axis to the plotted data automatically."),
     "graph.rescale_y": ("autoscale_y_axis", "Fit only the vertical Y axis to the plotted data automatically."),
+    "plot.scatter": ("create_scatter_plot", "Plot the selected worksheet columns as a scatter graph in a new tab. "
+                                           "Use create_scatter_with_linear_fit when a fit is also requested."),
+    "analysis.apply_linear_fit": ("apply_linear_fit", "Apply a straight-line fit to the selected worksheet Y column "
+                                                     "or the selected graph series and write the fit results."),
+    "plot.scatter_with_linear_fit": ("create_scatter_with_linear_fit", "When asked to both plot the selection and "
+                                                                      "fit a straight line, create the scatter "
+                                                                      "plot and apply linear fit in one call."),
     "board.paste_format": ("paste_board_format", "Apply the copied formatting to the board selection."),
     "file.new_folder": ("create_folder", "Create a folder in the project."),
     "file.new_book": ("create_workbook", "Create a blank workbook for entering data in a table."),
@@ -125,6 +132,9 @@ def request(provider, model, url, key, prompt, commands):
                       "axis": {"type": "string", "enum": ["x", "y"]},
                       "minimum": {"type": "number"}, "maximum": {"type": "number"}},
                       "required": ["command"]}}
+    for command in ("plot.scatter", "analysis.apply_linear_fit", "plot.scatter_with_linear_fit"):
+        if command in commands:
+            definition["description"] += f" {command}: {LOCAL_TOOLS[command][1]}"
     if provider == "Anthropic":
         import anthropic
         tool = {"name": definition["name"], "description": definition["description"],

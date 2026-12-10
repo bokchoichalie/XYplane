@@ -19,6 +19,7 @@
 - D1 검증에서 그래프 입력 칸과 버튼, 시트 머리글이 창 폭 4개와 배율 3개, 글꼴 2종에서 모두 보였다. 페이지 막대는 좁아지면 픽셀 수를 말줄임하고 형식 드롭다운과 `Page…`를 사용한다.
 - 메인 창은 Qt 논리 폭 1100px 이하에서 Project와 Properties를 아이콘 줄로 접는다. 열면 그래프 페이지 막대 아래에 겹치며 넓은 창으로 돌아가면 이전 패널 폭을 복원한다.
 - E1 Assistant 패널을 연결했다. GitHub 목업에 맞춰 모델 표시, 설정 팝업, 승인 카드, 사용량 줄과 입력창을 배치했다. 키는 앱 세션에만 둔다.
+- [Assistant 기능 목록](ASSISTANT.md)에 현재 실행할 수 있는 기능과 연결이 필요한 기능을 정리했다. 선택한 시트 열로 산점도 만들기와 선택한 숫자 Y 열 또는 그래프 계열의 선형 피팅을 연결했다. 두 동작을 함께 요청하면 새 그래프에 피팅을 적용하고 프로젝트 Undo 한 단계로 기록한다. 로컬 Qwen3.5-9B로 두 명령을 따로 보낸 경우와 한 문장으로 보낸 경우를 검증했다. 전체 offscreen 테스트 770개 통과.
 - 로컬 Assistant에 기능별 도구를 전달한다. 한 축 범위와 두 축 범위, 자동 스케일, 워크북 만들기 등을 기존 승인·Undo 경로에 연결했다. 동일한 한국어 요청 6개를 각 3회 실행했다. Qwen3.5-2B Q4_K_M은 0/18 → 9/18(5800X CPU, 중앙값 2.225 → 3.135초), Qwen3.5-9B Q4_K_M은 12/18 → 18/18(RTX 3060, 1.600 → 1.130초)였다. 2B는 모호한 요청에 임의의 범위를 적용해 그램 기본 후보 검증이 남았다. 전체 offscreen 테스트 766개 통과.
 - 내장 Assistant에서 클라우드 Nemotron 3.5 Lightning(Kilo Gateway)과 로컬 Qwen3-4B(llama.cpp)로 X축을 1–9로 바꾸고 Undo/Redo와 .xyp 재열기를 확인했다. 패널 사용량은 실제 응답과 각각 일치했다. 클라우드는 입력 533 + 출력 139 = 672 토큰, 비용 USD 0.000000을 표시했다. 로컬은 입력 377 + 출력 40 = 417 토큰을 표시했다. 클라우드 모델에 두 축을 한꺼번에 요청한 시험에서는 X축 호출 한 건만 반환했다.
 - Assistant 설정의 `External MCP…`에서 로컬 서버를 시작하고 URL과 Bearer 토큰을 확인한다. 설정을 닫은 뒤 같은 컴퓨터의 Streamable HTTP 클라이언트에 URL과 `Authorization: Bearer <token>` 헤더를 넣는다. 서버를 다시 시작하면 URL과 토큰이 바뀐다. MCP에서 시트 값을 읽으려면 `Share data values with MCP clients`를 켠다.
@@ -149,6 +150,7 @@
 | F2 | 시트 단위 선택, 값 환산, 단위가 다른 수식 열 | `ui/sheet.py`, `units.py` | 완료. 독립 창, Undo/Redo와 .xyp 검증 |
 | E1 | Assistant 패널(Anthropic, Google, OpenAI 호환, 로컬), 세션 키, 승인 카드, 데이터 값 전송 선택 | `ui/assistant.py`, `assistant_provider.py`, `ui/mainwindow.py` | 패널을 목업에 맞춤. 실제 OpenAI 호환 클라우드와 로컬 모델을 검증했다. Anthropic·Google은 모의 테스트 완료, 직접 연결은 배포 전 대기 |
 | E1 로컬 | 기능별 도구로 명령 분리, 두 축 범위 한 번에 지정 | `assistant_provider.py`, `tests/test_assistant.py` | 완료. Qwen3.5-2B 9/18, 9B 18/18. 독립 창과 Overview Undo/Redo, .xyp 재열기, 실제 삭제 승인 및 전체 766개 테스트 검증. 그램 실기기 시험 대기 |
+| E1 기능 연결 | Assistant 기능 목록, 선택한 열의 산점도와 선형 피팅 | `docs/ASSISTANT.md`, `ui/assistant.py`, `assistant_provider.py`, `ui/sheet.py`, `tests/test_assistant.py` | 완료. 결합 요청 Undo/Redo, .xyp 재열기, 분리 창·Overview 피팅, 실제 로컬 모델 호출 검증. 전체 770개 테스트 통과 |
 | E1 후속 | 외부 MCP 서버, 등록 명령과 승인 카드 공유, 요청 단위 Undo | `ui/assistant_mcp.py`, `ui/assistant.py`, `ui/mainwindow.py`, `tests/test_assistant.py` | 완료. Inspector에서 저장 승인·취소, 독립 창과 Overview의 Undo/Redo를 검증했다. Codex CLI 실제 모델에서 축 일괄 변경, 삭제 승인, 완료 상태 조회, Undo/Redo 및 .xyp 재열기를 확인했다. |
 | 배포 | Anthropic·Google 직접 연결, 앱 버전과 릴리스 태그 | `assistant_provider.py`, `xyplane/__init__.py` | `v0.1.0` 릴리스 완료. 직접 연결은 다음 배포 전 확인 |
 | 라이선스 | GPL-3.0 LICENSE, 서드파티 고지, README, About 고지, 빌드 포함 | `LICENSE`, `THIRD_PARTY_NOTICES.txt`, `tools/third_party_notices.py`, `packaging/build.ps1`, `ui/mainwindow.py` | 완료. 저장소 공개 전환은 사용자 요청 후 |
