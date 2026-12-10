@@ -27,3 +27,5 @@
 | 화면과 프로젝트 탐색 | Book·그래프·결과 탭 찾아 열기, Overview의 비교 배치, 독립 창 관리, 이름 변경·복제·이동, 자연어 Undo/Redo |
 
 명령의 실행 조건은 [Assistant 명령 목록](../xyplane/ui/assistant.py), 앱의 기능과 출력 규칙은 [설계 문서](../DESIGN.md)를 참고한다.
+
+미연결 기능을 시험할 한국어 요청과 기대 동작은 [Assistant 자연어 테스트 목록](ASSISTANT_TEST_CASES.md)에 정리했다.
