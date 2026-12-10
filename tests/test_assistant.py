@@ -6,9 +6,10 @@ from zipfile import ZipFile
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, Qt
+from PySide6.QtGui import QTextCursor
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLineEdit
+from PySide6.QtWidgets import QApplication, QLineEdit, QPushButton
 
 from xyplane import assistant_provider as api, xypfile
 from xyplane.model import Column
@@ -74,13 +75,13 @@ def test_async_request_runs_detached_graph_edits_in_one_undo(chat, monkeypatch):
                                for axis in ("x", "y")], 23, None
     monkeypatch.setattr(api, "request", answer)
     count = window.undo_stack.count()
-    chat.input.setText("Set both ranges")
+    chat.input.setPlainText("Set both ranges")
     chat.submit()
     for _ in range(100):
         QTest.qWait(10)
         if chat.job is None:
             break
-    assert "23 tokens" in chat.log.toPlainText()
+    assert chat.usage.text() == "23 tokens" and chat.usage.isVisible()
     assert window.undo_stack.count() == count + 1
     assert node.settings["layers"][0]["y_range"] == [0, 8]
     window.undo_stack.undo()
@@ -107,6 +108,34 @@ def test_approval_rechecks_context_and_disappears_on_new_project(chat):
     window.setWindowModified(False)
     window.new_project()
     assert chat.pending is None and not chat.history
+
+
+def test_assistant_content_matches_panel_layout(chat):
+    assert chat.setup.isVisible() and not chat.composer.isVisible()
+    chat.configure("Local", "test-model", "http://127.0.0.1/v1", "", False)
+    QApplication.processEvents()
+    assert not chat.setup.isVisible() and chat.composer.isVisible()
+    assert chat.model_label.toolTip() == "Local · test-model"
+    assert chat.input.geometry().right() < chat.send.geometry().left()
+    assert chat.input.geometry().bottom() == chat.send.geometry().bottom()
+    seen = []
+    chat.input.submitted.connect(lambda: seen.append(chat.input.toPlainText()))
+    chat.input.setPlainText("first line")
+    chat.input.moveCursor(QTextCursor.End)
+    QTest.keyClick(chat.input, Qt.Key_Return, Qt.ShiftModifier)
+    assert not seen and chat.input.toPlainText() == "first line\n"
+
+    window = chat.window
+    node = window.new_item("book")
+    chat.origin = chat.context()
+    chat.propose([{"command": "tree.delete"}])
+    assert chat.card.isVisible() and chat.approval_text.text() == f"Delete {node.name}"
+    cancel = next(button for button in chat.card.findChildren(QPushButton) if button.text() == "Cancel")
+    cancel.click()
+    assert not chat.card.isVisible() and node in window.project.root.children
+
+    chat.add_message("<b>literal</b>", user=True)
+    assert "<b>literal</b>" in chat.log.toPlainText()
 
 
 def test_unknown_tools_and_repeated_failures(chat, monkeypatch):

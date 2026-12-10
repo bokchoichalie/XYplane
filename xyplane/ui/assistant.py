@@ -3,16 +3,19 @@
 import json
 import math
 from collections import Counter
+from html import escape
 
-from PySide6.QtCore import QObject, QRunnable, QSettings, Qt, QThreadPool, Signal
+from PySide6.QtCore import QObject, QPoint, QRunnable, QSettings, QSize, Qt, QThreadPool, Signal
+from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
-    QPlainTextEdit, QPushButton, QVBoxLayout, QWidget,
+    QPlainTextEdit, QPushButton, QSizePolicy, QTextBrowser, QToolButton, QVBoxLayout, QWidget,
 )
 
 from xyplane import assistant_provider as api
 from xyplane.model import Book, Graph
 from xyplane.plot.scale import valid_range
+from xyplane.ui import theme
 from xyplane.ui.commands import Command
 from xyplane.ui.graph import _graph_editor
 from xyplane.ui.mainwindow import iter_nodes
@@ -55,6 +58,8 @@ class Settings(QDialog):
         self.setWindowTitle("Assistant settings")
         self.chat = chat
         form = QFormLayout(self)
+        form.setRowWrapPolicy(QFormLayout.WrapAllRows)
+        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
         self.provider = QComboBox()
         self.provider.addItems(api.PROVIDERS)
         self.provider.setCurrentText(chat.provider)
@@ -85,6 +90,8 @@ class Settings(QDialog):
         self.url.setText(url)
         self.url.setEnabled(provider in ("Local", "OpenAI compatible"))
         self.key.setEnabled(provider != "Local")
+        self.layout().setRowVisible(self.url, self.url.isEnabled())
+        self.layout().setRowVisible(self.key, self.key.isEnabled())
         self.key.setText(self.chat.keys.get((provider, url), ""))
 
     def accept(self):
@@ -124,6 +131,17 @@ class _Request(QRunnable):
         self.result.ready.emit(result)
 
 
+class _Composer(QPlainTextEdit):
+    submitted = Signal()
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter) and not event.modifiers() & Qt.ShiftModifier:
+            self.submitted.emit()
+            event.accept()
+        else:
+            super().keyPressEvent(event)
+
+
 class Assistant(QWidget):
     def __init__(self, window):
         super().__init__()
@@ -136,27 +154,97 @@ class Assistant(QWidget):
         self.history = []
         self.project = window.project
         layout = QVBoxLayout(self)
-        self.log = QPlainTextEdit()
-        self.log.setReadOnly(True)
-        self.input = QLineEdit()
-        self.input.setPlaceholderText("Ask about this project")
-        self.send = QPushButton("Send")
-        self.settings = QPushButton("Settings")
+        layout.setContentsMargins(8, 0, 8, 8)
+        layout.setSpacing(6)
+
+        model_row = QHBoxLayout()
+        model_row.setContentsMargins(4, 0, 0, 0)
+        model_row.setSpacing(4)
+        self.model_label = QLabel()
+        self.model_label.setTextFormat(Qt.PlainText)
+        self.model_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.model_label.setObjectName("EmptyHint")
+        self.settings = QToolButton()
+        self.settings.setObjectName("PanelButton")
+        self.settings.setIcon(theme.icon("Settings"))
+        self.settings.setIconSize(QSize(16, 16))
+        self.settings.setFixedSize(22, 22)
+        self.settings.setToolTip("Assistant settings")
+        self.settings.setAccessibleName("Assistant settings")
+        model_row.addWidget(self.model_label, 1)
+        model_row.addWidget(self.settings)
+        layout.addLayout(model_row)
+
+        self.log = QTextBrowser()
+        self.log.setAccessibleName("Conversation")
+        self.log.setOpenLinks(False)
+        self.log.setFrameShape(QTextBrowser.NoFrame)
+        self.log.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
+        self.log.setStyleSheet(f"background: {theme.PANEL};")
+        layout.addWidget(self.log, 1)
+
         self.card = QWidget()
-        buttons = QHBoxLayout(self.card)
-        buttons.setContentsMargins(0, 0, 0, 0)
-        for label, callback in (("Approve", self.approve), ("Decline", self.decline)):
+        self.card.setObjectName("AssistantApproval")
+        self.card.setAccessibleName("Approval needed")
+        self.card.setStyleSheet(f"#AssistantApproval {{background: {theme.WORK};"
+                                f"border: 1px solid {theme.LINE2}; border-radius: 6px;}}")
+        card_layout = QVBoxLayout(self.card)
+        card_layout.setContentsMargins(8, 8, 8, 8)
+        card_layout.setSpacing(6)
+        self.approval_text = QLabel()
+        self.approval_text.setWordWrap(True)
+        self.approval_text.setTextFormat(Qt.PlainText)
+        self.approval_text.setStyleSheet("font-weight: 600;")
+        card_layout.addWidget(self.approval_text)
+        buttons = QHBoxLayout()
+        buttons.setSpacing(6)
+        card_layout.addLayout(buttons)
+        for label, callback in (("Approve", self.approve), ("Cancel", self.decline)):
             button = QPushButton(label)
+            if label == "Approve":
+                button.setObjectName("AssistantPrimary")
+            button.setFixedHeight(24)
             button.clicked.connect(callback)
             buttons.addWidget(button)
-        layout.addWidget(self.log)
         layout.addWidget(self.card)
-        layout.addWidget(self.input)
-        layout.addWidget(self.send)
-        layout.addWidget(self.settings)
-        self.card.hide()
+
+        self.usage = QLabel()
+        self.usage.setObjectName("EmptyHint")
+        self.usage.setTextFormat(Qt.PlainText)
+        self.usage.setWordWrap(True)
+        layout.addWidget(self.usage)
+
+        self.composer = QWidget()
+        compose_row = QHBoxLayout(self.composer)
+        compose_row.setContentsMargins(0, 0, 0, 0)
+        compose_row.setSpacing(6)
+        self.input = _Composer()
+        self.input.setPlaceholderText("Ask the assistant")
+        self.input.setAccessibleName("Message to assistant")
+        self.input.setFixedHeight(44)
+        self.input.setStyleSheet(f"background: {theme.WORK}; border: 1px solid {theme.LINE2}; border-radius: 4px;")
+        self.send = QPushButton("Send")
+        self.send.setObjectName("AssistantPrimary")
+        self.send.setFixedHeight(26)
+        compose_row.addWidget(self.input, 1)
+        compose_row.addWidget(self.send, 0, Qt.AlignBottom)
+        layout.addWidget(self.composer)
+        self.setStyleSheet(f"QPushButton#AssistantPrimary:enabled {{background: {theme.ACCENT}; color: white;"
+                           "border: none; border-radius: 4px; padding: 0 10px; font-weight: 600;}")
+
+        self.setup = QWidget()
+        setup_layout = QVBoxLayout(self.setup)
+        setup_layout.setContentsMargins(4, 0, 4, 2)
+        hint = QLabel("Configure a provider in Assistant settings to start.")
+        hint.setWordWrap(True)
+        setup_layout.addWidget(hint)
+        configure = QPushButton("Assistant settings")
+        configure.clicked.connect(self.show_settings)
+        setup_layout.addWidget(configure, 0, Qt.AlignLeft)
+        layout.addWidget(self.setup)
+
         self.settings.clicked.connect(self.show_settings)
-        self.input.returnPressed.connect(self.submit)
+        self.input.submitted.connect(self.submit)
         self.send.clicked.connect(self.submit)
         window.project_changed.connect(self.project_changed)
         window.closing.connect(self.shutdown)
@@ -180,6 +268,21 @@ class Assistant(QWidget):
 
     def show_settings(self):
         dialog = Settings(self)
+        panel = self.window._assistant
+        panel.set_collapsed(False)
+        dialog.setWindowFlags(Qt.Popup)
+        dialog.setMinimumWidth(max(self.width(), 185))
+
+        def place():
+            dialog.adjustSize()
+            bounds = self.screen().availableGeometry()
+            anchor = self.mapToGlobal(QPoint(0, 24))
+            x = min(anchor.x(), bounds.right() - dialog.width() + 1)
+            y = min(anchor.y(), bounds.bottom() - dialog.height() + 1)
+            dialog.move(max(x, bounds.left()), max(y, bounds.top()))
+
+        dialog.provider.currentTextChanged.connect(place)
+        place()
         dialog.exec()
         dialog.key.clear()
         dialog.deleteLater()
@@ -188,6 +291,8 @@ class Assistant(QWidget):
         self.pending = self.job = None
         self.history.clear()
         self.log.clear()
+        self.usage.clear()
+        self.usage.hide()
         self.input.clear()
         self.refresh()
 
@@ -203,11 +308,31 @@ class Assistant(QWidget):
     def refresh(self):
         model, url = self.profile(self.provider)
         configured = bool(model and (self.provider == "Local" or self.keys.get((self.provider, url))))
-        self.log.setPlaceholderText("Ask about your project." if configured else "Configure a provider in Settings.")
+        title = f"{self.provider} · {model}" if model else self.provider
+        self.model_label.setToolTip(title)
+        self.resize_model_label()
         self.card.setVisible(self.pending is not None)
-        self.input.setVisible(configured)
+        self.composer.setVisible(configured)
         self.send.setVisible(configured)
+        self.setup.setVisible(not configured)
         self.send.setEnabled(configured and self.job is None and self.pending is None)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.resize_model_label()
+
+    def resize_model_label(self):
+        label = self.model_label
+        label.setText(label.fontMetrics().elidedText(label.toolTip(), Qt.ElideRight, max(self.width() - 46, 0)))
+
+    def add_message(self, text, user=False):
+        text = escape(text).replace("\n", "<br>")
+        if user:
+            text = f'<p align="right"><span style="background-color: #E8F8F4">{text}</span></p>'
+        else:
+            text = f"<p>{text}</p>"
+        self.log.append(text)
+        self.log.moveCursor(QTextCursor.End)
 
     def context(self):
         window = self.window
@@ -218,7 +343,7 @@ class Assistant(QWidget):
                 tuple(i.data(0, Qt.UserRole).id for i in window._tree.selectedItems() if i.data(0, Qt.UserRole)))
 
     def submit(self):
-        question = self.input.text().strip()
+        question = self.input.toPlainText().strip()
         if not question or not self.send.isEnabled():
             return
         window = self.window
@@ -230,7 +355,7 @@ class Assistant(QWidget):
         self.job = _Request((self.provider, model, url, self.keys.get((self.provider, url), ""), prompt, commands))
         self.job.result.ready.connect(self.receive, Qt.QueuedConnection)
         self.history.append({"user": question})
-        self.log.appendPlainText("You: " + question)
+        self.add_message(question, user=True)
         self.input.clear()
         self.refresh()
         QThreadPool.globalInstance().start(self.job)
@@ -241,22 +366,24 @@ class Assistant(QWidget):
         self.job = None
         self.refresh()
         if isinstance(result, str):
-            self.log.appendPlainText(result)
+            self.add_message(result)
             return
         text, calls, tokens, cost = result
         self.history.append({"assistant": text})
-        self.log.appendPlainText(text)
+        if text:
+            self.add_message(text)
         if tokens is not None:
             usage = f"{tokens} tokens"
             if isinstance(cost, (int, float)):
                 usage += f" · estimated USD {cost:.6f}"
-            self.log.appendPlainText(usage)
+            self.usage.setText(usage)
+            self.usage.show()
         if calls:
             self.propose(calls)
 
     def propose(self, calls):
         if self.context() != self.origin:
-            self.log.appendPlainText("The target changed. Send the request again.")
+            self.add_message("The target changed. Send the request again.")
             return
         try:
             ids = [c["command"] for c in calls]
@@ -269,15 +396,20 @@ class Assistant(QWidget):
                 elif set(call) != {"command"}:
                     raise ValueError
         except (KeyError, TypeError, ValueError):
-            self.log.appendPlainText("Invalid command request.")
+            self.add_message("Invalid command request.")
             return
         if any(cid in APPROVAL for cid in ids):
             if len(ids) != 1:
-                self.log.appendPlainText("Request this action separately for approval.")
+                self.add_message("Request this action separately for approval.")
                 return
             self.pending = calls
-            target = ", ".join(summary(self.window, False)["tree_selection"])
-            self.log.appendPlainText(f"Approval required: {self.window.commands.get(ids[0]).text} ({target})")
+            command = self.window.commands.get(ids[0])
+            detail = command.tip
+            if command.id == "tree.delete":
+                detail = "Delete " + ", ".join(summary(self.window, False)["tree_selection"])
+            elif command.id == "file.save" and self.window.project_path:
+                detail = "Save " + self.window.project_path.name
+            self.approval_text.setText(detail or command.text)
             self.refresh()
         else:
             self.execute(calls)
@@ -288,11 +420,11 @@ class Assistant(QWidget):
         if calls and self.context() == self.origin:
             self.execute(calls)
         elif calls:
-            self.log.appendPlainText("The target changed. Send the request again.")
+            self.add_message("The target changed. Send the request again.")
 
     def decline(self):
         self.pending = None
-        self.log.appendPlainText("Declined.")
+        self.add_message("Cancelled.")
         self.refresh()
 
     def execute(self, calls):
@@ -315,7 +447,7 @@ class Assistant(QWidget):
                     ok = False
                 if not ok:
                     failures[command.id] += 1
-                self.log.appendPlainText(command.text + (" ✓" if ok else " — failed or cancelled"))
+                self.add_message(command.text + (" ✓" if ok else " — failed or cancelled"))
         finally:
             if grouped:
                 stack.endMacro()

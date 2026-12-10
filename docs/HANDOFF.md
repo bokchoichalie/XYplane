@@ -7,9 +7,9 @@
 - B3 후속 완료. 떨어진 창은 부모가 없는 독립 창이다. `all_editors(kind=None)`가 메인 탭과 독립 창의 편집기를 찾는다.
 - F1 완료. 시트를 아래로 스크롤해도 위의 네 머리 행을 편집할 수 있다.
 - D1 완료. 그래프 페이지 막대의 입력 칸과 Copy, Export, Properties 서식 단추가 창 폭 4개와 배율 3개, 글꼴 2종에서 모두 보였다.
-- E1 Assistant 패널을 연결했다. 키는 앱 세션에만 둔다. 제공자 응답을 모의해 검증했다.
+- E1 Assistant 패널을 연결했다. GitHub 목업에 맞춰 모델 표시, 설정 팝업, 승인 카드, 사용량 줄과 입력창을 배치했다. 키는 앱 세션에만 둔다. 제공자 응답을 모의해 검증했다.
 - C4 완료. 범주별 빈도·누적 백분율 파레토와 DOE 효과 파레토를 추가했다. Weibull 확률지, 등고선·반응표면, PCA 점수·바이플롯, 덴드로그램, 산점도 행렬, 주효과와 교호작용을 선택판에 연결했다.
-- 끝난 웨이브: 1, 1b, 2, 3, 4, 5. 최종 offscreen 전체 테스트 675개 통과.
+- 끝난 웨이브: 1, 1b, 2, 3, 4, 5. 최종 offscreen 전체 테스트 676개 통과.
 
 ### 이어서 할 일
 
@@ -17,6 +17,7 @@
 2. **Windows 수동 검증**. 실제 화면의 125%·150% DPI와 모니터 이동, 탭 드래그와 Esc 취소, 독립 창의 최소화와 앞뒤 순서를 확인한다.
 3. **Assistant 후속**. 실제 클라우드·로컬 모델의 도구 호출과 사용량을 확인한다. 외부 MCP 서버와 Windows 자격 증명 관리자 연동이 남았다.
 4. **그래프 후속**. 기존 계열의 Properties에서 통계 그래프로 전환하는 UI와 PCA 적재·스크리의 전용 그래프가 남았다.
+5. **목업 보완**. Plot 선택판의 검색과 분류 탐색, 좁은 그래프 페이지의 픽셀 수 말줄임과 페이지 설정 축약, 시트 단위 목록과 환산을 구현한다.
 
 ## 1. 먼저 읽을 것
 
@@ -98,7 +99,7 @@
 | C4 | Weibull 확률지, 등고선·반응표면, 파레토 2종, PCA 점수·바이플롯, 덴드로그램, 산점도 행렬, 주효과·교호작용 | `plot/statistical.py`, `plot/render.py`, `ui/picker.py`, 분석 모듈 | 완료. Undo/Redo, .xyp, 독립 창, Overview, SVG 검증 |
 | D1 | 좁은 창과 배율(100/125/150%) 글자 잘림 테스트와 수정 | `tests/test_window_scaling.py` | 완료. 24개 조합 offscreen 검증 |
 | F1 | 시트 머리 행 고정(스크롤해도 Long name, Unit, Comments, F(x)= 행이 위에 남음) | `ui/sheet.py` | 완료 |
-| E1 | Assistant 패널(Anthropic, Google, OpenAI 호환, 로컬), 세션 키, 승인 카드, 데이터 값 전송 선택 | `ui/assistant.py`, `assistant_provider.py`, `ui/mainwindow.py` | 완료. 실제 모델 연결은 미검증 |
+| E1 | Assistant 패널(Anthropic, Google, OpenAI 호환, 로컬), 세션 키, 승인 카드, 데이터 값 전송 선택 | `ui/assistant.py`, `assistant_provider.py`, `ui/mainwindow.py` | 모델 표시·설정 팝업·승인 카드·입력창을 목업에 맞춤. 실제 모델 연결은 미검증 |
 
 각 작업의 상세 요구는 `DESIGN.md`의 해당 절에 있다.
 
