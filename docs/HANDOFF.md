@@ -13,6 +13,7 @@
 - Assistant 설정의 `External MCP…`에서 로컬 서버를 시작하고 URL과 Bearer 토큰을 확인한다. 설정을 닫은 뒤 같은 컴퓨터의 Streamable HTTP 클라이언트에 URL과 `Authorization: Bearer <token>` 헤더를 넣는다. 서버를 다시 시작하면 URL과 토큰이 바뀐다. MCP에서 시트 값을 읽으려면 `Share data values with MCP clients`를 켠다.
 - MCP 도구는 `list_commands`, `project_summary`, `run_commands`, `approval_status`다. `run_commands`는 변경을 한 Undo 단계로 기록한다. 승인 요청의 `ticket`은 `approval_status`에서 조회한다.
 - MCP Inspector CLI 2.18.0에서 도구 조회, 축 범위 일괄 변경, 저장 승인·취소와 .xyp 재열기를 검증했다. 독립 창과 Overview에서는 Edit 메뉴의 Undo/Redo를 확인했다. Overview에서 외부 명령이 프로젝트를 편집하면 메뉴가 프로젝트 Undo를 사용한다.
+- Codex CLI 0.174.0-alpha.17의 실제 모델이 MCP로 두 축을 일괄 변경하고 그래프 삭제 승인을 요청했다. XYplane에서 승인한 뒤 모델이 완료 상태를 읽었다. Edit 메뉴에서 삭제를 Undo하고 두 축을 한 번 더 Undo했다. 축 Redo와 .xyp 재열기도 확인했다. 비대화형 Codex 실행에서는 테스트 세션의 `run_commands`만 미리 허용했다.
 - C4 완료. 범주별 빈도·누적 백분율 파레토와 DOE 효과 파레토를 추가했다. Weibull 확률지, 등고선·반응표면, PCA 점수·바이플롯, 덴드로그램, 산점도 행렬, 주효과와 교호작용을 선택판에 연결했다.
 - Plot 선택판은 검색, 분류 탐색, 선택한 열의 미리보기를 제공한다. Plot 하위 메뉴에서 사용 가능한 종류를 고르면 즉시 그린다.
 - Overview와 보드의 Full screen은 현재 배열을 읽기 전용으로 보여 준다. Free에서는 Fit 배열을 쓴다. Save as board는 Overview 뒤, 그래프 도구 앞에 있다.
@@ -26,7 +27,7 @@
 
 1. **배포**. `xyplane/__init__.py`의 버전을 릴리스 태그와 맞춘다. Windows exe를 빌드하고 실행 시험을 한 뒤 릴리스를 요청받으면 GitHub Release를 만든다.
 2. **Windows 수동 검증**. 실제 화면의 125%·150% DPI와 모니터 이동, 탭 드래그와 Esc 취소, 독립 창의 최소화와 앞뒤 순서를 확인한다.
-3. **Assistant 후속**. 실제 클라우드·로컬 모델의 도구 호출과 사용량을 확인한다. MCP Inspector CLI 연결은 검증했다. AI 앱에서 모델이 MCP 도구를 호출하는 시험과 Windows 자격 증명 관리자 연동이 남았다.
+3. **Assistant 후속**. 외부 AI 모델의 MCP 호출은 Codex CLI에서 검증했다. XYplane 내장 Assistant에서 실제 클라우드·로컬 모델의 도구 호출과 사용량을 확인한다. Windows 자격 증명 관리자 연동이 남았다.
 
 ## 1. 먼저 읽을 것
 
@@ -110,7 +111,7 @@
 | F1 | 시트 머리 행 고정(스크롤해도 Long name, Unit, Comments, F(x)= 행이 위에 남음) | `ui/sheet.py` | 완료. 목업 검토에서 찾은 머리글 잘림 수정 |
 | F2 | 시트 단위 선택, 값 환산, 단위가 다른 수식 열 | `ui/sheet.py`, `units.py` | 완료. 독립 창, Undo/Redo와 .xyp 검증 |
 | E1 | Assistant 패널(Anthropic, Google, OpenAI 호환, 로컬), 세션 키, 승인 카드, 데이터 값 전송 선택 | `ui/assistant.py`, `assistant_provider.py`, `ui/mainwindow.py` | 모델 표시·설정 팝업·승인 카드·입력창을 목업에 맞춤. 실제 모델 연결은 미검증 |
-| E1 후속 | 외부 MCP 서버, 등록 명령과 승인 카드 공유, 요청 단위 Undo | `ui/assistant_mcp.py`, `ui/assistant.py`, `ui/mainwindow.py`, `tests/test_assistant.py` | 완료. MCP SDK와 MCP Inspector CLI 연결 검증. Inspector에서 축 변경, 저장 승인·취소, .xyp 재열기, 독립 창과 Overview의 Edit 메뉴 Undo/Redo 확인 |
+| E1 후속 | 외부 MCP 서버, 등록 명령과 승인 카드 공유, 요청 단위 Undo | `ui/assistant_mcp.py`, `ui/assistant.py`, `ui/mainwindow.py`, `tests/test_assistant.py` | 완료. Inspector에서 저장 승인·취소, 독립 창과 Overview의 Undo/Redo를 검증했다. Codex CLI 실제 모델에서 축 일괄 변경, 삭제 승인, 완료 상태 조회, Undo/Redo 및 .xyp 재열기를 확인했다. |
 
 각 작업의 상세 요구는 `DESIGN.md`의 해당 절에 있다.
 
