@@ -584,3 +584,31 @@ def test_new_book_shows_editable_blank_rows_below_headers(window):
     assert editor.row_count() == 0 and len(editor.sheet.columns[0].values) == 0
     window.undo_stack.redo()
     assert list(editor.sheet.columns[0].values) == [12.5]
+
+
+def test_column_panel_formula_role_buttons_and_statistics(window):
+    book = Book("B", [Sheet("S", [
+        Column("A", np.array([1.0, 2.0, 3.0, 4.0]), role="X"),
+        Column("B", np.array([10.0, 20.0, 30.0, 40.0]), role="Y"),
+    ])])
+    window.add_nodes(None, [book])
+    editor = window.open_item(book)
+    editor.view.setCurrentIndex(editor.model.index(HEADER_ROWS, 1))
+    panel = editor.panel
+
+    assert panel.stat_n.text() == "4"
+    assert panel.stat_mean.text() == "25"
+    assert panel.stat_min.text() == "10"
+    assert panel.stat_max.text() == "40"
+    assert panel.role_buttons["Y"].isChecked()
+
+    panel.role_buttons["Z"].click()
+    assert editor.sheet.columns[1].role == "Z"
+    assert panel.role.currentText() == "Z"
+    assert panel.role_buttons["Z"].isChecked()
+
+    panel.formula.setText("A * 2")
+    panel.formula.editingFinished.emit()
+    assert editor.sheet.columns[1].formula == "A * 2"
+    assert list(editor.sheet.columns[1].values) == [2.0, 4.0, 6.0, 8.0]
+    assert panel.stat_mean.text() == "5"

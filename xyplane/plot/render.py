@@ -292,7 +292,8 @@ def build_scene(graph, project):
         axes[name] = _make_axis(name, name == "x", scale_name, lo, hi, auto, frame, layer, eff)
     for name, src in (("top", "x"), ("right", "y")):
         a = axes[src]
-        axes[name] = _make_axis(name, name == "top", a.scale, a.lo, a.hi, a.auto, frame, layer, eff)
+        axes[name] = _make_axis(name, name == "top", a.scale, a.lo, a.hi, a.auto, frame, layer, eff,
+                                reverse=bool(axis_option(layer, src, "reverse")))
 
     first = items[0] if items else None
     auto_titles = {"x": "", "y": "", "top": "", "right": ""}
@@ -366,37 +367,47 @@ def _stat_axes(data, axes, frame, layer, eff):
             ax.show_labels = ax.show_line = ax.show_ticks = False
 
 
-def _make_axis(name, horizontal, scale_name, lo, hi, auto, frame, layer, eff):
+def _make_axis(name, horizontal, scale_name, lo, hi, auto, frame, layer, eff, reverse=None):
     step = layer.get(f"{name}_step")
     step = float(step) if isinstance(step, (int, float)) and step > 0 else None
     ticks = sc.make_ticks(lo, hi, scale_name, step, axis_option(layer, name, "minor"))
     start, end = (frame.left(), frame.right()) if horizontal else (frame.bottom(), frame.top())
-    return AxisScene(name, horizontal, scale_name, lo, hi, auto, ticks, sc.format_ticks(ticks, scale_name), "", start, end,
+    rev = bool(axis_option(layer, name, "reverse")) if reverse is None else bool(reverse)
+    if rev:
+        start, end = end, start
+    fmt = axis_option(layer, name, "label_format") or "decimal"
+    dec = int(axis_option(layer, name, "label_decimals") if axis_option(layer, name, "label_decimals") is not None else -1)
+    return AxisScene(name, horizontal, scale_name, lo, hi, auto, ticks,
+                     sc.format_ticks(ticks, scale_name, fmt, dec), "", start, end,
                      bool(axis_option(layer, name, "line")), bool(axis_option(layer, name, "ticks")),
                      bool(axis_option(layer, name, "labels")))
 
 
 def _place_axis_texts(axes, frame, eff):
-    tx, tk = eff["text"], eff["ticks"]
+    tx, tk, layer = eff["text"], eff["ticks"], eff["layer"]
     gap = tk["label_gap_pt"]
     for name, ax in axes.items():
         ax.texts = []
         family, color = tx["family"], tx["color"]
         pt, tpt = tx["tick_pt"], tx["title_pt"]
+        lcolor = axis_option(layer, name, "label_color") or color
+        lbold = bool(axis_option(layer, name, "label_bold"))
+        litalic = bool(axis_option(layer, name, "label_italic"))
+        lrot = float(axis_option(layer, name, "label_rotation") or 0.0)
         label_w = label_h = 0.0
         if ax.show_labels:
             for v, text in zip(ax.ticks.major, ax.labels):
                 p = float(ax.pos(v))
                 if name == "x":
-                    item = TextItem(text, p, frame.bottom() + gap, pt, "tc", family=family, color=color)
+                    item = TextItem(text, p, frame.bottom() + gap, pt, "tc", lrot, family, lcolor, lbold, litalic)
                 elif name == "top":
-                    item = TextItem(text, p, frame.top() - gap, pt, "bc", family=family, color=color)
+                    item = TextItem(text, p, frame.top() - gap, pt, "bc", lrot, family, lcolor, lbold, litalic)
                 elif name == "y":
-                    item = TextItem(text, frame.left() - gap, p, pt, "mr", family=family, color=color)
+                    item = TextItem(text, frame.left() - gap, p, pt, "mr", lrot, family, lcolor, lbold, litalic)
                 else:
-                    item = TextItem(text, frame.right() + gap, p, pt, "ml", family=family, color=color)
-                w, h = text_size(text, pt, family)
-                label_w, label_h = max(label_w, w), max(label_h, h)
+                    item = TextItem(text, frame.right() + gap, p, pt, "ml", lrot, family, lcolor, lbold, litalic)
+                r = item.rect()
+                label_w, label_h = max(label_w, r.width()), max(label_h, r.height())
                 ax.texts.append(item)
         if ax.title:
             cx, cy = frame.center().x(), frame.center().y()
@@ -452,11 +463,21 @@ def _make_legend(eff, series, items, frame):
     if not series:
         return None
     lg, tx = eff["legend"], eff["text"]
+    hidden = set(lg.get("hidden") or ())
+    order = [i for i in (lg.get("order") or []) if isinstance(i, int) and 0 <= i < len(series)]
+    seen = set()
+    ordered = []
+    for idx in (*order, *range(len(series))):
+        if idx not in seen and idx not in hidden:
+            seen.add(idx)
+            ordered.append(series[idx])
+    if not ordered:
+        return None
     pt, family = lg["font_pt"], tx["family"]
-    sizes = [text_size(ss.name, pt, family) for ss in series]
+    sizes = [text_size(ss.name, pt, family) for ss in ordered]
     row_h = max(h for _, h in sizes) + 4
     w = max(LEGEND_MIN_WIDTH, 2 * LEGEND_PAD + LEGEND_SAMPLE + 8 + max(w for w, _ in sizes))
-    h = 2 * LEGEND_PAD + row_h * len(series)
+    h = 2 * LEGEND_PAD + row_h * len(ordered)
     place = lg["place"]
     inset_x, inset_y = 37.0, 30.0
     edge = eff["frame"]["line_width"] / 2
@@ -470,7 +491,7 @@ def _make_legend(eff, series, items, frame):
         x, y = frame.right() + edge - w, frame.top() - OUTSIDE_GAP - h
     else:
         x, y = frame.left() + inset_x, frame.top() + inset_y
-    rows = [(ss, QRectF(x + LEGEND_PAD, y + LEGEND_PAD + n * row_h, w - 2 * LEGEND_PAD, row_h)) for n, ss in enumerate(series)]
+    rows = [(ss, QRectF(x + LEGEND_PAD, y + LEGEND_PAD + n * row_h, w - 2 * LEGEND_PAD, row_h)) for n, ss in enumerate(ordered)]
     return LegendScene(QRectF(x, y, w, h), rows, pt, family, lg["line_width"])
 
 
@@ -686,8 +707,34 @@ def highlight_series(p, ss):
                 p.drawEllipse(QPointF(px[j], py[j]), r, r)
 
 
+def _draw_grid(p, scene):
+    layer, f = scene.eff["layer"], scene.frame
+    p.setBrush(Qt.NoBrush)
+    for name in ("x", "y"):
+        ax = scene.axes[name]
+        lo_pos, hi_pos = min(ax.start, ax.end), max(ax.start, ax.end)
+        for flag, col_k, w_k, dash_k, values in (
+            ("grid_minor", "grid_minor_color", "grid_minor_width", "grid_minor_dash", ax.ticks.minor),
+            ("grid_major", "grid_major_color", "grid_major_width", "grid_major_dash", ax.ticks.major),
+        ):
+            if not axis_option(layer, name, flag):
+                continue
+            width = float(axis_option(layer, name, w_k) or 0.5)
+            color = axis_option(layer, name, col_k) or "#DCE4EC"
+            dash = axis_option(layer, name, dash_k) or "solid"
+            p.setPen(_pen(color, width, dash))
+            for v in values:
+                t = float(ax.pos(v))
+                if not lo_pos - 1e-6 <= t <= hi_pos + 1e-6:
+                    continue
+                if ax.horizontal:
+                    p.drawLine(QPointF(t, f.top()), QPointF(t, f.bottom()))
+                else:
+                    p.drawLine(QPointF(f.left(), t), QPointF(f.right(), t))
+
+
 def _draw_axes(p, scene):
-    fr, tk = scene.eff["frame"], scene.eff["ticks"]
+    fr, tk, layer = scene.eff["frame"], scene.eff["ticks"], scene.eff["layer"]
     f = scene.frame
     p.setBrush(Qt.NoBrush)
     for name, ax in scene.axes.items():
@@ -702,21 +749,30 @@ def _draw_axes(p, scene):
             else:
                 p.drawLine(f.topRight(), f.bottomRight())
         if ax.show_ticks:
-            p.setPen(_pen(fr["color"], tk["width_pt"]))
+            tick_color = axis_option(layer, name, "tick_color") or fr["color"]
+            tick_dir = axis_option(layer, name, "tick_dir") or "in"
+            p.setPen(_pen(tick_color, tk["width_pt"]))
             lo_pos, hi_pos = min(ax.start, ax.end), max(ax.start, ax.end)
+            inward = -1.0 if name in ("x", "right") else 1.0
             for values, length in ((ax.ticks.minor, tk["minor_pt"]), (ax.ticks.major, tk["major_pt"])):
+                if tick_dir == "out":
+                    d0, d1 = 0.0, -inward * length
+                elif tick_dir == "both":
+                    d0, d1 = -inward * length, inward * length
+                else:
+                    d0, d1 = 0.0, inward * length
                 for v in values:
                     t = float(ax.pos(v))
                     if not lo_pos - 1e-6 <= t <= hi_pos + 1e-6:
                         continue
                     if name == "x":
-                        p.drawLine(QPointF(t, f.bottom()), QPointF(t, f.bottom() - length))
+                        p.drawLine(QPointF(t, f.bottom() + d0), QPointF(t, f.bottom() + d1))
                     elif name == "top":
-                        p.drawLine(QPointF(t, f.top()), QPointF(t, f.top() + length))
+                        p.drawLine(QPointF(t, f.top() + d0), QPointF(t, f.top() + d1))
                     elif name == "y":
-                        p.drawLine(QPointF(f.left(), t), QPointF(f.left() + length, t))
+                        p.drawLine(QPointF(f.left() + d0, t), QPointF(f.left() + d1, t))
                     else:
-                        p.drawLine(QPointF(f.right(), t), QPointF(f.right() - length, t))
+                        p.drawLine(QPointF(f.right() + d0, t), QPointF(f.right() + d1, t))
         for item in ax.texts:
             item.draw(p)
 
@@ -954,6 +1010,7 @@ def draw_scene(scene, p, rect, overlays=()):
     p.fillRect(scene.page_rect, _qcolor(scene.eff["page"]["background"]))
     p.save()
     p.setClipRect(scene.frame)
+    _draw_grid(p, scene)
     for ss in scene.series:
         _draw_series(p, ss)
     if scene.statistical:

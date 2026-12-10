@@ -40,7 +40,14 @@ DEFAULTS = {
     "ticks": {"major_pt": 8.0, "minor_pt": 4.0, "width_pt": 1.5, "label_gap_pt": 10.0},
     "legend": {"show": True, "place": "inside_top_left", "font_pt": 22.0, "line_width": 0.5},
 }
-AXIS_DEFAULTS = {"scale": "linear", "minor": 1, "ticks": True, "line": True}
+AXIS_DEFAULTS = {
+    "scale": "linear", "minor": 1, "ticks": True, "line": True, "reverse": False,
+    "tick_dir": "in", "tick_color": "",
+    "label_format": "decimal", "label_decimals": -1, "label_rotation": 0.0,
+    "label_color": "", "label_bold": False, "label_italic": False,
+    "grid_major": False, "grid_major_color": "#DCE4EC", "grid_major_dash": "solid", "grid_major_width": 0.5,
+    "grid_minor": False, "grid_minor_color": "#EEF2F6", "grid_minor_dash": "dot", "grid_minor_width": 0.5,
+}
 
 ANNOTATION_DEFAULTS = {
     "text": {"text": "Text", "x_mm": 100.0, "y_mm": 100.0, "font_pt": 18.0, "bold": False, "italic": False,

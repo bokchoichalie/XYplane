@@ -432,7 +432,8 @@ def test_board_view_paints_and_panel_follows_settings(window):
     assert panel.h_offset.value() == 5.0
     panel.h_offset.setValue(11.0)
     assert window.board.settings["layout"]["h_offset_mm"] == 11.0
-    assert window._properties.widget is panel
+    assert isinstance(window._properties.widget, board_mod.OverviewPanel)
+    assert editor.panel.isAncestorOf(panel) or window._properties.widget._layout_scroll.widget() is panel
 
 
 def test_graph_edit_redraws_board(window):
@@ -455,7 +456,8 @@ def test_board_toolbar_buttons_show_only_on_board_tabs(window):
     assert not shown(window, button)
     window.open_item(window.board)
     window.close_item(window.graphs[0])
-    assert window._properties.widget is editor.panel
+    assert isinstance(window._properties.widget, board_mod.OverviewPanel)
+    assert window._properties.widget._layout_scroll.widget() is editor.panel
 
 
 # Free layout, zoom, notes, duplicate, undo merge, letters, formats
@@ -939,16 +941,19 @@ def test_overview_draws_on_the_selected_graph_and_preserves_undo_stacks(window, 
     assert next(node for node in reopened.root.children if node.id == graph.id).settings == graph.settings
 
 
-def test_graph_buttons_are_hidden_on_a_board_tab_and_shown_in_the_overview(window):
+def test_graph_buttons_are_shown_on_board_tab_and_in_overview(window):
     graph_actions = window._kind_toolbar_actions["graph"]
-    window.open_item(window.board)
     assert not any(a.isVisible() for a in graph_actions)
+    window.open_item(window.board)
+    assert all(a.isVisible() for a in graph_actions)
     window.set_overview(True)
     assert all(a.isVisible() for a in graph_actions)
     buttons = [w.command.id for action in window._toolbar.actions() if action.isVisible()
                and isinstance(w := window._toolbar.widgetForAction(action), CommandButton)]
     assert buttons.index("view.overview") < buttons.index("board.save_as") < buttons.index("graph.pointer")
     window.set_overview(False)
+    assert all(a.isVisible() for a in graph_actions)
+    window.close_item(window.board)
     assert not any(a.isVisible() for a in graph_actions)
 
 
@@ -1193,3 +1198,28 @@ def test_no_resize_handles_outside_free_mode(window):
     fill(editor, window)
     editor.select([window.graphs[0].id])
     assert editor.canvas.resize_handles() == []
+
+
+def test_board_copy_button_puts_figure_on_clipboard(window):
+    from PySide6.QtGui import QGuiApplication
+
+    editor = open_board(window)
+    fill(editor, window)
+    QGuiApplication.clipboard().clear()
+    editor.panel.copy_button.click()
+    img = QGuiApplication.clipboard().image()
+    assert not img.isNull() and img.width() > 0 and img.height() > 0
+    assert editor.panel.copy_button.text() == "Copied"
+
+
+def test_board_tab_supports_direct_graph_editing_and_properties(window):
+    editor = open_board(window)
+    fill(editor, window, 2)
+    assert editor.graph_target() is None and not window.commands.get("graph.rescale").is_enabled()
+    editor.select([window.graphs[0].id])
+    target = editor.graph_target()
+    assert target is not None and target.graph is window.graphs[0]
+    assert window.commands.get("graph.rescale").is_enabled()
+    panel = window._properties.widget
+    assert isinstance(panel, board_mod.OverviewPanel)
+    assert panel.graph_title.text() == f"Graph: {window.graphs[0].name}"

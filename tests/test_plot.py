@@ -386,3 +386,41 @@ def test_set_path_and_delete():
     st.set_path(d, ("legend", "show"), False)
     assert d["legend"] == {"show": False}
 
+
+
+def test_format_ticks_variants():
+    t = sc.Ticks([0.0, 1000.0, 2500.0], step=500.0)
+    assert sc.format_ticks(t, "linear", "thousands") == ["0", "1,000", "2,500"]
+    assert sc.format_ticks(t, "linear", "decimal", 1) == ["0.0", "1000.0", "2500.0"]
+    assert sc.format_ticks(t, "linear", "scientific", 1) == ["0", "1.0E+03", "2.5E+03"]
+    assert sc.format_ticks(t, "linear", "engineering", 1) == ["0", "1.0E+3", "2.5E+3"]
+
+
+def test_reverse_axis_grid_ticks_and_legend_order(project):
+    from PySide6.QtGui import QImage, QPainter
+    from PySide6.QtCore import QRectF
+
+    g = graph_of(
+        series("line", y="B"),
+        series("scatter", y="C"),
+        layers=[{
+            "x_reverse": True,
+            "x_tick_dir": "both",
+            "y_tick_dir": "out",
+            "x_grid_major": True,
+            "y_grid_minor": True,
+            "x_label_format": "scientific",
+            "x_label_decimals": 1,
+            "x_label_rotation": 45.0,
+        }],
+        legend={"show": True, "order": [1, 0], "hidden": [0]},
+    )
+    scene = plot.build_scene(g, project)
+    assert scene.axes["x"].pos(0.0) > scene.axes["x"].pos(10.0)
+    assert [ss.index for ss, _ in scene.legend.rows] == [1]
+
+    img = QImage(400, 300, QImage.Format_ARGB32)
+    img.fill(0xFFFFFFFF)
+    p = QPainter(img)
+    plot.draw_scene(scene, p, QRectF(0, 0, 400, 300))
+    p.end()

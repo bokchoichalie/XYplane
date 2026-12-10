@@ -7,7 +7,7 @@ from typing import Callable, Optional
 from PySide6.QtCore import QRectF, QSize, Qt
 from PySide6.QtGui import QIcon, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
-    QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QScrollArea,
+    QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QPushButton, QScrollArea,
     QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -24,6 +24,7 @@ CATEGORIES = ("2D", "Multi-axis & Panels", "Statistics & Quality", "Contour & 3D
 PREVIEW_HINT = "Hover a graph type to preview it with the selected data."
 PREVIEW_SIZE = QSize(236, 170)
 recent = []
+_ICON_CACHE = {}
 
 
 @dataclass(frozen=True)
@@ -125,7 +126,11 @@ def unavailable_reason(ptype, columns):
 
 
 def icon_for(ptype):
-    return QIcon(str(PLOT48_DIR / f"{ptype.icon}.svg"))
+    icon = _ICON_CACHE.get(ptype.icon)
+    if icon is None:
+        icon = QIcon(str(PLOT48_DIR / f"{ptype.icon}.svg"))
+        _ICON_CACHE[ptype.icon] = icon
+    return icon
 
 
 def remember(ptype_id):
@@ -160,13 +165,13 @@ def plot_settings(book, sheet, columns, kind):
 
 
 class PlotTile(QWidget):
-    def __init__(self, ptype, reason, on_click, on_hover=None, *, width=88, caption=""):
-        super().__init__()
+    def __init__(self, ptype, reason, on_click, on_hover=None, *, width=88, caption="", parent=None):
+        super().__init__(parent)
         self.ptype, self.reason = ptype, reason
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
-        self.tile = QToolButton()
+        self.tile = QToolButton(self)
         self.tile.setFixedSize(width, 88 if width < 88 else 76)
         self.tile.setEnabled(not reason)
         self.tile.setAccessibleName(ptype.label)
@@ -175,10 +180,10 @@ class PlotTile(QWidget):
         tile_layout = QVBoxLayout(self.tile)
         tile_layout.setContentsMargins(4, 6, 4, 6)
         tile_layout.setSpacing(4)
-        picture = QLabel()
+        picture = QLabel(self.tile)
         picture.setPixmap(icon_for(ptype).pixmap(32, 32, QIcon.Disabled if reason else QIcon.Normal))
         picture.setAttribute(Qt.WA_TransparentForMouseEvents)
-        name = QLabel(ptype.label)
+        name = QLabel(ptype.label, self.tile)
         name.setWordWrap(True)
         name.setAlignment(Qt.AlignHCenter | Qt.AlignVCenter)
         name.setAttribute(Qt.WA_TransparentForMouseEvents)
@@ -192,14 +197,14 @@ class PlotTile(QWidget):
         self.tile.installEventFilter(self)
         self._on_hover = on_hover
         layout.addWidget(self.tile, 0, Qt.AlignHCenter)
-        self.note = QLabel(reason or caption)
+        self.note = QLabel(reason or caption, self)
         self.note.setObjectName("EmptyHint")
         self.note.setWordWrap(True)
         self.note.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
         self.note.setStyleSheet("font-size: 10px;")
         self.note.setFixedWidth(self.tile.width())
-        self.note.setVisible(bool(reason or caption))
         layout.addWidget(self.note, 0, Qt.AlignHCenter)
+        self.note.setVisible(bool(reason or caption))
         if reason:
             self.tile.setToolTip(reason)
 
@@ -212,14 +217,15 @@ class PlotTile(QWidget):
 class PlotPicker(QDialog):
     """Non-modal graph picker. `selection` is (book, sheet, columns) or None; `on_pick(ptype)` runs on a click."""
 
-    def __init__(self, selection, on_pick: Callable, parent=None):
+    def __init__(self, selection, on_pick: Callable, parent=None, graphs=()):
         super().__init__(parent)
         self.setWindowTitle("Plot")
         self.setModal(False)
-        self.resize(956, 620)
+        self.resize(956, 660)
         self.selection = selection
         self._on_pick = on_pick
         self.cells = {}
+        self.selected_type = None
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(12, 12, 12, 12)
@@ -267,6 +273,7 @@ class PlotPicker(QDialog):
         preview_panel.setObjectName("PlotPreview")
         side = QVBoxLayout(preview_panel)
         side.setContentsMargins(12, 0, 0, 0)
+        side.setSpacing(8)
         self.preview_title = QLabel("Preview")
         self.preview_title.setObjectName("PanelTitle")
         side.addWidget(self.preview_title)
@@ -277,8 +284,40 @@ class PlotPicker(QDialog):
         self.preview.setFixedSize(PREVIEW_SIZE + QSize(2, 2))
         self.preview.setStyleSheet(f"background: #FFFFFF; border: 1px solid {theme.LINE2};")
         side.addWidget(self.preview)
+        map_title = QLabel("Column mapping")
+        map_title.setObjectName("PanelTitle")
+        side.addWidget(map_title)
+        self.mapping_label = QLabel()
+        self.mapping_label.setObjectName("EmptyHint")
+        self.mapping_label.setWordWrap(True)
+        side.addWidget(self.mapping_label)
         side.addStretch(1)
         body.addWidget(preview_panel)
+
+        footer = QHBoxLayout()
+        footer.setContentsMargins(0, 4, 0, 0)
+        footer.setSpacing(8)
+        footer.addWidget(QLabel("Plot into"))
+        self.target_combo = QComboBox()
+        self.target_combo.setAccessibleName("Plot into")
+        self.target_combo.setMinimumWidth(180)
+        footer.addWidget(self.target_combo)
+        footer.addStretch(1)
+        self.cancel_button = QPushButton("Cancel")
+        self.cancel_button.clicked.connect(self.close)
+        self.plot_button = QPushButton("Plot")
+        self.plot_button.setStyleSheet(
+            f"QPushButton {{ background: {theme.ACCENT}; color: #FFFFFF; border: 1px solid {theme.ACCENT};"
+            f" border-radius: 4px; padding: 5px 16px; font-weight: 600; }}"
+            f"QPushButton:disabled {{ background: {theme.PANEL}; color: {theme.DISABLED}; border-color: {theme.LINE}; }}"
+        )
+        self.plot_button.clicked.connect(self._plot_selected)
+        footer.addWidget(self.cancel_button)
+        footer.addWidget(self.plot_button)
+        outer.addLayout(footer)
+
+        self.set_graphs(graphs)
+        self._update_mapping()
         self.categories.itemSelectionChanged.connect(self._category_changed)
         self.categories.itemClicked.connect(lambda _: self.search.clear())
         self.search.textChanged.connect(self.populate)
@@ -294,9 +333,44 @@ class PlotPicker(QDialog):
         parts = ", ".join(f"{c.name} ({c.role})" for c in cols)
         return f"{book.name} / {sheet.name}: {parts}"
 
+    def _update_mapping(self):
+        cols = self._columns()
+        if not cols:
+            self.mapping_label.setText("Select columns in a sheet to map X, Y, YErr, or Z.")
+            return
+        by_role = {}
+        for c in cols:
+            by_role.setdefault(c.role, []).append(c.name)
+        lines = []
+        if "X" in by_role:
+            lines.append(f"X: {by_role['X'][0]}")
+        else:
+            lines.append("X: Row number")
+        if "Y" in by_role:
+            lines.append(f"Y: {', '.join(by_role['Y'])}")
+        for role in ("YErr", "Z", "Label"):
+            if role in by_role:
+                lines.append(f"{role}: {', '.join(by_role[role])}")
+        self.mapping_label.setText("\n".join(lines))
+
+    def set_graphs(self, graphs):
+        prev = self.target_graph()
+        self.target_combo.clear()
+        self.target_combo.addItem("New graph", None)
+        for g in graphs:
+            self.target_combo.addItem(g.name, g)
+        if prev is not None:
+            idx = self.target_combo.findData(prev)
+            if idx >= 0:
+                self.target_combo.setCurrentIndex(idx)
+
+    def target_graph(self):
+        return self.target_combo.currentData()
+
     def set_selection(self, selection):
         self.selection = selection
         self.summary.setText(self._summary_text())
+        self._update_mapping()
         self.populate()
 
     def _category_changed(self):
@@ -312,6 +386,7 @@ class PlotPicker(QDialog):
                 item.widget().hide()
                 item.widget().deleteLater()
         self.cells = {}
+        self.selected_type = None
         query = self.search.text().casefold().split()
         if query:
             self._category("Search results",
@@ -327,6 +402,10 @@ class PlotPicker(QDialog):
         self.scroll.verticalScrollBar().setValue(0)
         self.preview_title.setText("Preview")
         self.preview.setText(PREVIEW_HINT)
+        cols = self._columns()
+        first = next((c.ptype for c in self.cells.values() if not unavailable_reason(c.ptype, cols)), None)
+        self.selected_type = first
+        self.plot_button.setEnabled(first is not None)
 
     def _category(self, title, types, empty=""):
         head = QLabel(title)
@@ -342,7 +421,7 @@ class PlotPicker(QDialog):
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setSpacing(6)
         for n, t in enumerate(types):
-            cell = PlotTile(t, unavailable_reason(t, self._columns()), self._clicked, self._hovered)
+            cell = PlotTile(t, unavailable_reason(t, self._columns()), self._clicked, self._hovered, parent=grid_host)
             grid.addWidget(cell, n // COLUMNS, n % COLUMNS, Qt.AlignTop | Qt.AlignLeft)
             self.cells.setdefault((title, t.id), cell)
         grid.setColumnStretch(COLUMNS, 1)
@@ -356,12 +435,19 @@ class PlotPicker(QDialog):
         if self._on_pick(ptype):
             self.close()
 
+    def _plot_selected(self):
+        if self.selected_type is not None and not unavailable_reason(self.selected_type, self._columns()):
+            self._clicked(self.selected_type)
+
     def _hovered(self, ptype):
         self.preview_title.setText(ptype.label)
         reason = unavailable_reason(ptype, self._columns())
         if reason:
+            self.plot_button.setEnabled(False)
             self.preview.setText(reason)
             return
+        self.selected_type = ptype
+        self.plot_button.setEnabled(True)
         book, sheet, cols = self.selection
         try:
             image = preview_image(book, sheet, cols, ptype.kind, PREVIEW_SIZE)

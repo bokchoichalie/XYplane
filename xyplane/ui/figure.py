@@ -13,7 +13,7 @@ from pathlib import Path
 from PySide6.QtCore import QPointF, QRectF, QSizeF, Qt
 from PySide6.QtGui import QColor, QFont
 
-from xyplane.plot.export import write_painted
+from xyplane.plot.export import paint_image, write_painted
 from xyplane.plot.render import draw_scene
 from xyplane.plot.settings import PT_PER_MM
 
@@ -281,6 +281,21 @@ def figure_size(layout, width_mm=0.0):
     return bounds.width(), bounds.height()
 
 
+def _paint_figure(layout, scenes, bounds, letters):
+    def paint(p, rect):
+        k = rect.width() / bounds.width()
+        p.fillRect(rect, QColor("#FFFFFF"))
+        draw_layout(p, layout, scenes, k, QPointF(-bounds.x() * k, -bounds.y() * k), letters)
+    return paint
+
+
+def figure_image(layout, scenes, dpi=300, width_mm=0.0, letters=False):
+    """Render the Figure into a white-background QImage at `dpi`."""
+    bounds = figure_bounds(layout)
+    w_mm, h_mm = figure_size(layout, width_mm)
+    return paint_image((w_mm * PT_PER_MM, h_mm * PT_PER_MM), dpi, _paint_figure(layout, scenes, bounds, letters))
+
+
 def export_figure(layout, scenes, path, fmt=None, dpi=300, width_mm=0.0, letters=False):
     """Write the layout as png, tif, jpg, svg or pdf. Returns (path, width_mm, height_mm). The background is
     white; tabs, numbers and empty cells are not drawn; panel letters only when `letters` is set."""
@@ -291,11 +306,6 @@ def export_figure(layout, scenes, path, fmt=None, dpi=300, width_mm=0.0, letters
         raise ValueError(f"unknown figure format: {fmt!r}")
     bounds = figure_bounds(layout)
     w_mm, h_mm = figure_size(layout, width_mm)
-
-    def paint(p, rect):
-        k = rect.width() / bounds.width()
-        p.fillRect(rect, QColor("#FFFFFF"))
-        draw_layout(p, layout, scenes, k, QPointF(-bounds.x() * k, -bounds.y() * k), letters)
-
-    write_painted(path, fmt, (w_mm * PT_PER_MM, h_mm * PT_PER_MM), dpi, paint, title="Figure")
+    write_painted(path, fmt, (w_mm * PT_PER_MM, h_mm * PT_PER_MM), dpi,
+                  _paint_figure(layout, scenes, bounds, letters), title="Figure")
     return path, w_mm, h_mm

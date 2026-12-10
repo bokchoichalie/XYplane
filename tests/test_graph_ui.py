@@ -145,7 +145,7 @@ def test_properties_edit_is_undoable_and_merges(window):
     stack.clear()
     ed.select(("axis", "x"))
     props = ed.properties
-    assert props.section_names() == ["Scale", "Title", "Ticks", "Labels"]
+    assert props.section_names() == ["Scale", "Title", "Ticks", "Labels", "Grid"]
     for v in (1.0, 2.0, 3.0):
         ed.set_value(("layers", 0, "x_range"), [v, 10.0], "Change axis range", key=("range", "x"))
     assert graph.settings["layers"][0]["x_range"] == [3.0, 10.0]
@@ -867,3 +867,120 @@ def test_clicking_book_source_in_properties_opens_book_and_sheet(qapp):
     finally:
         w.setWindowModified(False)
         w.close()
+
+
+def test_plot_tile_children_are_parented_and_icons_cached(qapp):
+    ptype = next(t for t in picker_mod.PLOT_TYPES if not t.implemented)
+    tile = picker_mod.PlotTile(ptype, "Not available yet.", lambda *_: None)
+    try:
+        assert tile.note.parentWidget() is tile
+        assert not tile.note.isWindow()
+        assert tile.tile.parentWidget() is tile
+        assert not tile.tile.isWindow()
+        assert picker_mod.icon_for(ptype) is picker_mod.icon_for(ptype)
+    finally:
+        tile.deleteLater()
+
+
+def test_frame_resize_move_align_and_margins_undo(window):
+    from PySide6.QtWidgets import QPushButton
+
+    graph = graph_with_series(window, "B")
+    ed = open_graph(window, graph)
+    ed.select(("frame",))
+    QApplication.processEvents()
+    props = ed.properties
+
+    props.show_section("Frame")
+    old_w = graph.settings.get("frame", {}).get("width_mm", st.DEFAULTS["frame"]["width_mm"])
+    old_pw = graph.settings.get("page", {}).get("width_mm", st.DEFAULTS["page"]["width_mm"])
+    next(b for b in props.section("Frame").findChildren(QPushButton) if b.text() == "+W").click()
+    assert graph.settings["frame"]["width_mm"] == pytest.approx(old_w + 2.0)
+    assert graph.settings["page"]["width_mm"] == pytest.approx(old_pw + 2.0)
+
+    props.show_section("Position")
+    pos_sec = props.section("Position")
+    old_left = graph.settings["frame"].get("left_mm", st.DEFAULTS["frame"]["left_mm"])
+    next(b for b in pos_sec.findChildren(QPushButton) if b.text() == "→").click()
+    assert graph.settings["frame"]["left_mm"] == pytest.approx(old_left + 1.0)
+    assert graph.settings["page"]["width_mm"] == pytest.approx(old_pw + 2.0)
+
+    next(b for b in pos_sec.findChildren(QPushButton) if b.text() == "Left").click()
+    left_aligned = graph.settings["frame"]["left_mm"]
+    next(b for b in pos_sec.findChildren(QPushButton) if b.text() == "Right").click()
+    assert graph.settings["frame"]["left_mm"] > left_aligned
+
+    next(b for b in pos_sec.findChildren(QPushButton) if b.text() == "Reset margins").click()
+    window.undo_stack.undo()
+    assert graph.settings["frame"]["left_mm"] > left_aligned
+
+
+def test_axis_grid_reverse_and_legend_items_properties(window):
+    from PySide6.QtWidgets import QCheckBox, QPushButton, QToolButton
+
+    graph = graph_with_series(window, "B", "C")
+    ed = open_graph(window, graph)
+
+    ed.select(("axis", "x"))
+    QApplication.processEvents()
+    props = ed.properties
+    assert props.section_names() == ["Scale", "Title", "Ticks", "Labels", "Grid"]
+    scale_sec = props.section("Scale")
+    rev = next(c for c in scale_sec.findChildren(QCheckBox))
+    rev.click()
+    assert graph.settings["layers"][0]["x_reverse"] is True
+    assert ed.scene.axes["x"].pos(0.0) > ed.scene.axes["x"].pos(10.0)
+
+    props.show_section("Grid")
+    grid_sec = props.section("Grid")
+    grid_sec.findChildren(QCheckBox)[0].click()
+    assert graph.settings["layers"][0]["x_grid_major"] is True
+
+    ed.select(("legend",))
+    QApplication.processEvents()
+    props.show_section("Items")
+    items_sec = props.section("Items")
+    down = next(b for b in items_sec.findChildren(QToolButton) if b.accessibleName() == "Move series 1 down")
+    down.click()
+    assert graph.settings["legend"]["order"] == [1, 0]
+    assert [ss.index for ss, _ in ed.scene.legend.rows] == [1, 0]
+
+    chk = next(c for c in items_sec.findChildren(QCheckBox) if c.accessibleName() == "Show series 1 in legend")
+    chk.click()
+    assert graph.settings["legend"]["hidden"] == [0]
+    assert [ss.index for ss, _ in ed.scene.legend.rows] == [1]
+
+    next(b for b in items_sec.findChildren(QPushButton) if b.text() == "Reset items").click()
+    assert "order" not in graph.settings.get("legend", {})
+    assert "hidden" not in graph.settings.get("legend", {})
+
+
+def test_plot_picker_mapping_and_plot_into_existing_graph(window):
+    existing = graph_with_series(window, "B")
+    sh = window.sheet
+    ed = window.open_item(window.book)
+    ed.selection = (window.book, sh, [sh.columns[0], sh.columns[2], sh.columns[3]])
+
+    window.commands.run("plot.picker")
+    picker = window.plot_picker
+    assert "X: A" in picker.mapping_label.text()
+    assert "Y: C" in picker.mapping_label.text()
+    assert "YErr: D" in picker.mapping_label.text()
+    assert picker.target_combo.count() == 2
+    assert picker.target_combo.itemText(0) == "New graph"
+    assert picker.target_combo.itemData(1) is existing
+
+    picker.target_combo.setCurrentIndex(1)
+    picker._hovered(picker_mod.BY_ID["Scatter"])
+    assert picker.plot_button.isEnabled()
+    picker.plot_button.click()
+    assert not picker.isVisible()
+    assert len(existing.settings["series"]) == 2
+    assert existing.settings["series"][1]["y"] == "C"
+    assert existing.settings["series"][1]["kind"] == "scatter"
+
+    window.open_item(window.book)
+    window.commands.run("plot.picker")
+    picker.cancel_button.click()
+    assert not picker.isVisible()
+    assert len(existing.settings["series"]) == 2

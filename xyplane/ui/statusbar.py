@@ -70,6 +70,10 @@ class StatusBarItems(QObject):
         self.window = window
         self._editor = None
 
+        self.file_label = QLabel()
+        self.file_label.setObjectName("ProjectFile")
+        self.file_label.setStyleSheet(f"color: {theme.TEXT2}; padding: 0 8px;")
+
         self.stats_label = QLabel()
         self.stats_label.setObjectName("SelectionStats")
         self.stats_label.hide()
@@ -91,6 +95,7 @@ class StatusBarItems(QObject):
         self.zoom_box.hide()
 
         bar = window.statusBar()
+        bar.addWidget(self.file_label)
         bar.addPermanentWidget(self.stats_label)
         bar.addPermanentWidget(self.zoom_box)
 
@@ -103,8 +108,15 @@ class StatusBarItems(QObject):
             window.commands.register(Command(cid, text, "Zoom", keys[0], text, run))
             window.commands.action(cid).setShortcuts([QKeySequence(k) for k in keys])
 
+        window.project_changed.connect(self._update_file)
+        window.windowTitleChanged.connect(self._update_file)
+        self._update_file()
         window.current_editor_changed.connect(self.attach)
         self.attach(window.current_editor())
+
+    def _update_file(self, *_):
+        path = getattr(self.window, "project_path", None)
+        self.file_label.setText(path.name if path is not None else "Untitled")
 
     def _button(self, text, tip, on_click):
         b = QToolButton()

@@ -31,8 +31,10 @@ MENU_NAMES = ("File", "Data", "Plot", "Analyze", "Statistics", "DOE", "Reliabili
 FILE_FILTER = "XYplane project (*.xyp)"
 BADGE_PX = 16
 BADGE_GAP_PX = 4
-OVERVIEW_OFF_BG = "#CFF1E6"
-OVERVIEW_ON_BG = "#FFD7B5"
+OVERVIEW_OFF_BG = "#DDF6F0"
+OVERVIEW_ON_BG = "#FFE4CF"
+OVERVIEW_OFF_BORDER = "#9ADCCF"
+OVERVIEW_ON_BORDER = "#FFB27A"
 
 # kind -> (class, tree icon, label used in names and menus)
 _KINDS = {
@@ -822,10 +824,13 @@ class MainWindow(QMainWindow):
     def _current_kind(self):
         return getattr(self.current_editor(), "editor_kind", None)
 
+    def _editor_shows_kind(self, editor, kind):
+        return kind == getattr(editor, "editor_kind", None) or (
+            kind == "graph" and callable(getattr(editor, "graph_target", None)))
+
     def _kind_visible(self, kind):
-        # The Overview has the graph buttons too: they act on the selected graph.
-        return kind == self._current_kind() or (
-            kind == "graph" and self._overview_on and self.current_editor() is self._overview)
+        # Overview and Board tabs show graph tools too: they act on the selected graph.
+        return self._editor_shows_kind(self.current_editor(), kind)
 
     def _update_toolbar(self):
         for kind, actions in self._kind_toolbar_actions.items():
@@ -834,7 +839,7 @@ class MainWindow(QMainWindow):
         # A detached window shows the buttons of its own editor, whichever window is active.
         for win in self._detached.values():
             for action, kind in win.toolbar_actions:
-                action.setVisible(kind == getattr(win.editor, "editor_kind", None))
+                action.setVisible(self._editor_shows_kind(win.editor, kind))
 
     def _on_current_editor_changed(self, editor):
         self._update_toolbar()
@@ -890,9 +895,14 @@ class MainWindow(QMainWindow):
                     self._center.addWidget(self._overview)
                 self._overview_on = True
                 self._center.setCurrentWidget(self._overview)
+                if self._overview_tree_item is not None and hasattr(self, "_tree"):
+                    self._tree.setCurrentItem(self._overview_tree_item)
             else:
                 self._overview_on = False
                 self._center.setCurrentIndex(1 if any(a.count() for a in self.tab_areas) else 0)
+                if (self._overview_tree_item is not None and hasattr(self, "_tree")
+                        and self._tree.currentItem() is self._overview_tree_item):
+                    self._tree.setCurrentItem(None)
             # A detached window can cover the main window, and the user asked to see what it shows now.
             self.raise_()
             self.activateWindow()
@@ -1720,10 +1730,12 @@ class MainWindow(QMainWindow):
         self._menus = {name: bar.addMenu(name) for name in MENU_NAMES}
         layout.addWidget(bar)
         layout.addSpacing(6)
-        for command_id in ("edit.undo", "edit.redo"):
-            layout.addWidget(CommandButton(self.commands, command_id, 24, 18))
+        layout.addWidget(CommandButton(self.commands, "edit.undo", 24, 18))
+        layout.addSpacing(2)
+        layout.addWidget(CommandButton(self.commands, "edit.redo", 24, 18))
         layout.addStretch(1)
-        search = QPushButton("Search commands")
+        search = QPushButton(theme.icon("Command_Search"), "Search commands")
+        search.setIconSize(QSize(14, 14))
         search.setObjectName("SearchButton")
         search.setFocusPolicy(Qt.NoFocus)
         search.clicked.connect(self.show_palette)
@@ -1768,10 +1780,10 @@ class MainWindow(QMainWindow):
         button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         button.setFixedSize(100, 32)
         button.setStyleSheet(
-            f"QToolButton#OverviewToggle {{ background: {OVERVIEW_OFF_BG}; border: 1px solid {theme.LINE2};"
-            f" border-radius: 4px; color: {theme.INK}; padding: 0 6px; }}"
-            f"QToolButton#OverviewToggle:checked {{ background: {OVERVIEW_ON_BG}; }}"
-            f"QToolButton#OverviewToggle:disabled {{ color: {theme.TEXT3}; }}")
+            f"QToolButton#OverviewToggle {{ background: {OVERVIEW_OFF_BG}; border: 1px solid {OVERVIEW_OFF_BORDER};"
+            f" border-radius: 4px; color: {theme.INK}; font-weight: 600; padding: 0 6px; }}"
+            f"QToolButton#OverviewToggle:checked {{ background: {OVERVIEW_ON_BG}; border-color: {OVERVIEW_ON_BORDER}; }}"
+            f"QToolButton#OverviewToggle:disabled {{ color: {theme.TEXT3}; border-color: {theme.LINE2}; }}")
 
     def _build_body(self):
         add_actions = [self.commands.action(c) for c in (

@@ -29,6 +29,13 @@ PLACE_LABELS = {"inside_top_left": "Inside top left", "inside_top_right": "Insid
                 "inside_bottom_right": "Inside bottom right", "outside_left": "Outside left",
                 "outside_right": "Outside right"}
 SCALE_LABELS = {"linear": "Linear", "log10": "Log10"}
+TICK_DIR_LABELS = {"in": "In", "out": "Out", "both": "Both"}
+LABEL_FORMAT_LABELS = {
+    "decimal": "Decimal",
+    "scientific": "Scientific",
+    "engineering": "Engineering",
+    "thousands": "Thousands",
+}
 
 
 def annotation_path(settings, ann_id, *tail):
@@ -423,34 +430,38 @@ class PropertiesPanel(QWidget):
     def _rebuild(self, key):
         target, kind = key
         self._built_for = key
-        while self._stack.count():
-            w = self._stack.widget(0)
-            self._stack.removeWidget(w)
-            w.deleteLater()
-        while self._buttons.count():
-            old = self._buttons.takeAt(0).widget()
-            old.hide()
-            old.deleteLater()
-        self._sections = []
-        group = QButtonGroup(self)
-        group.setExclusive(True)
-        self._group = group
-        for n, (name, build) in enumerate(self._section_builders(target, kind)):
-            sec = _Section(self.editor)
-            build(sec)
-            self._stack.addWidget(sec)
-            self._sections.append((name, sec))
-            b = QPushButton(name)
-            b.setCheckable(True)
-            b.setStyleSheet(
-                f"QPushButton {{ border: 1px solid {theme.LINE2}; border-radius: 4px; padding: 3px 10px; background: #FFFFFF; }}"
-                f"QPushButton:checked {{ background: {theme.ACCENT_BG}; border-color: {theme.ACCENT}; }}")
-            group.addButton(b, n)
-            self._buttons.addWidget(b)
-        group.idClicked.connect(self._show_section)
-        names = [n for n, _ in self._sections]
-        want = self._last_section.get(target[0] if target[0] != "axis" else "axis")
-        self._show_section(names.index(want) if want in names else 0)
+        self.setUpdatesEnabled(False)
+        try:
+            while self._stack.count():
+                w = self._stack.widget(0)
+                self._stack.removeWidget(w)
+                w.deleteLater()
+            while self._buttons.count():
+                old = self._buttons.takeAt(0).widget()
+                old.hide()
+                old.deleteLater()
+            self._sections = []
+            group = QButtonGroup(self)
+            group.setExclusive(True)
+            self._group = group
+            for n, (name, build) in enumerate(self._section_builders(target, kind)):
+                sec = _Section(self.editor)
+                build(sec)
+                self._stack.addWidget(sec)
+                self._sections.append((name, sec))
+                b = QPushButton(name)
+                b.setCheckable(True)
+                b.setStyleSheet(
+                    f"QPushButton {{ border: 1px solid {theme.LINE2}; border-radius: 4px; padding: 3px 10px; background: #FFFFFF; }}"
+                    f"QPushButton:checked {{ background: {theme.ACCENT_BG}; border-color: {theme.ACCENT}; }}")
+                group.addButton(b, n)
+                self._buttons.addWidget(b)
+            group.idClicked.connect(self._show_section)
+            names = [n for n, _ in self._sections]
+            want = self._last_section.get(target[0] if target[0] != "axis" else "axis")
+            self._show_section(names.index(want) if want in names else 0)
+        finally:
+            self.setUpdatesEnabled(True)
 
     def _show_section(self, index):
         if not self._sections:
@@ -480,8 +491,11 @@ class PropertiesPanel(QWidget):
             return [("Frame", self._frame), ("Position", self._position)]
         if k == "axis":
             ax = target[1]
-            return [("Scale", lambda s: self._axis_scale(s, ax)), ("Title", lambda s: self._axis_title(s, ax)),
-                    ("Ticks", lambda s: self._axis_ticks(s, ax)), ("Labels", lambda s: self._axis_labels(s, ax))]
+            out = [("Scale", lambda s: self._axis_scale(s, ax)), ("Title", lambda s: self._axis_title(s, ax)),
+                   ("Ticks", lambda s: self._axis_ticks(s, ax)), ("Labels", lambda s: self._axis_labels(s, ax))]
+            if ax in ("x", "y"):
+                out.append(("Grid", lambda s: self._axis_grid(s, ax)))
+            return out
         if k == "legend":
             return [("Legend", self._legend), ("Items", self._legend_items)]
         if k == "series":
@@ -533,6 +547,45 @@ class PropertiesPanel(QWidget):
         self._num(s, "Height", ("page", "height_mm"), d["height_mm"], 20, 2000, 1, 2, " mm")
         self._clr(s, "Background", ("page", "background"), d["background"])
 
+    def _frame_geometry(self):
+        ed = self.editor
+        d_fr, d_pg = st.DEFAULTS["frame"], st.DEFAULTS["page"]
+        fl = self._get(("frame", "left_mm"), d_fr["left_mm"])
+        ft = self._get(("frame", "top_mm"), d_fr["top_mm"])
+        fw = self._get(("frame", "width_mm"), d_fr["width_mm"])
+        fh = self._get(("frame", "height_mm"), d_fr["height_mm"])
+        pw = self._get(("page", "width_mm"), d_pg["width_mm"])
+        ph = self._get(("page", "height_mm"), d_pg["height_mm"])
+        extra_l = extra_r = extra_t = extra_b = 0.0
+        if ed.scene is not None:
+            f_pt = ed.scene.frame
+            content = f_pt
+            for ax in ed.scene.axes.values():
+                content = content.united(ax.bounds)
+            extra_l = max(0.0, (f_pt.left() - content.left()) / st.PT_PER_MM)
+            extra_r = max(0.0, (content.right() - f_pt.right()) / st.PT_PER_MM)
+            extra_t = max(0.0, (f_pt.top() - content.top()) / st.PT_PER_MM)
+            extra_b = max(0.0, (content.bottom() - f_pt.bottom()) / st.PT_PER_MM)
+        margins = (fl - extra_l, pw - (fl + fw + extra_r), ft - extra_t, ph - (ft + fh + extra_b))
+        return margins, (extra_l, extra_r, extra_t, extra_b), (fl, ft, fw, fh), (pw, ph)
+
+    def _resize_frame(self, new_w, new_h, text):
+        d_fr, d_pg = st.DEFAULTS["frame"], st.DEFAULTS["page"]
+        old_w = self._get(("frame", "width_mm"), d_fr["width_mm"])
+        old_h = self._get(("frame", "height_mm"), d_fr["height_mm"])
+        pw = self._get(("page", "width_mm"), d_pg["width_mm"])
+        ph = self._get(("page", "height_mm"), d_pg["height_mm"])
+        new_w = round(max(10.0, min(2000.0, new_w)), 2)
+        new_h = round(max(10.0, min(2000.0, new_h)), 2)
+
+        def fn(settings):
+            st.set_path(settings, ("frame", "width_mm"), new_w)
+            st.set_path(settings, ("frame", "height_mm"), new_h)
+            st.set_path(settings, ("page", "width_mm"), round(max(20.0, pw + (new_w - old_w)), 2))
+            st.set_path(settings, ("page", "height_mm"), round(max(20.0, ph + (new_h - old_h)), 2))
+
+        self.editor.edit(text, fn)
+
     def _frame(self, s):
         d = st.DEFAULTS["frame"]
         self._num(s, "Line width", ("frame", "line_width"), d["line_width"], 0, 10, 0.25, 2, " pt")
@@ -540,17 +593,188 @@ class PropertiesPanel(QWidget):
         for ax, label in (("x", "Bottom"), ("top", "Top"), ("y", "Left"), ("right", "Right")):
             self._chk(s, f"{label} side", ("layers", 0, f"{ax}_line"), True, f"Show {label.lower()} side")
 
+        ratio_row = QWidget()
+        rl = QHBoxLayout(ratio_row)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.setSpacing(4)
+        rw = QDoubleSpinBox()
+        rw.setRange(0.2, 5.0)
+        rw.setDecimals(2)
+        rw.setSingleStep(0.1)
+        rh = QDoubleSpinBox()
+        rh.setRange(0.2, 5.0)
+        rh.setDecimals(2)
+        rh.setSingleStep(0.1)
+        set_btn = QPushButton("Set")
+        set_btn.setFixedWidth(40)
+        rl.addWidget(rw, 1)
+        rl.addWidget(QLabel(":"))
+        rl.addWidget(rh, 1)
+        rl.addWidget(set_btn)
+
+        def load_ratio():
+            w = self._get(("frame", "width_mm"), d["width_mm"])
+            h = self._get(("frame", "height_mm"), d["height_mm"])
+            for box in (rw, rh):
+                box.blockSignals(True)
+            rw.setValue(round(w / max(h, 1e-6), 2))
+            rh.setValue(1.0)
+            for box in (rw, rh):
+                box.blockSignals(False)
+
+        def apply_ratio():
+            ratio = min(max(rw.value() / max(rh.value(), 1e-6), 0.2), 5.0)
+            w = self._get(("frame", "width_mm"), d["width_mm"])
+            self._resize_frame(w, w / ratio, "Set aspect ratio")
+
+        set_btn.clicked.connect(apply_ratio)
+        rw.editingFinished.connect(apply_ratio)
+        rh.editingFinished.connect(apply_ratio)
+        s._add("Ratio", ratio_row, load_ratio)
+
+        size_lbl = QLabel()
+        s._add("Size", size_lbl, lambda: size_lbl.setText(
+            f"{self._get(('frame', 'width_mm'), d['width_mm']):.2f} × "
+            f"{self._get(('frame', 'height_mm'), d['height_mm']):.2f} mm"))
+
+        nudge_row = QWidget()
+        nl = QHBoxLayout(nudge_row)
+        nl.setContentsMargins(0, 0, 0, 0)
+        nl.setSpacing(4)
+        for text, dw, dh in (("−W", -2.0, 0.0), ("+W", 2.0, 0.0), ("−H", 0.0, -2.0), ("+H", 0.0, 2.0)):
+            b = QPushButton(text)
+            b.setToolTip(f"Resize frame {text} (2 mm)")
+            b.clicked.connect(lambda _=False, dw=dw, dh=dh: self._resize_frame(
+                self._get(("frame", "width_mm"), d["width_mm"]) + dw,
+                self._get(("frame", "height_mm"), d["height_mm"]) + dh,
+                "Resize frame"))
+            nl.addWidget(b, 1)
+        s.form.addRow("±2 mm", nudge_row)
+        s.button("Reset size", lambda: self._resize_frame(d["width_mm"], d["height_mm"], "Reset frame size"))
+
     def _position(self, s):
         d = st.DEFAULTS["frame"]
         for label, key in (("Left", "left_mm"), ("Top", "top_mm"), ("Width", "width_mm"), ("Height", "height_mm")):
             self._num(s, label, ("frame", key), d[key], 1 if key.startswith(("w", "h")) else -500, 2000, 1, 2, " mm")
 
-        def reset():
+        def shift(dx, dy):
+            fl = self._get(("frame", "left_mm"), d["left_mm"])
+            ft = self._get(("frame", "top_mm"), d["top_mm"])
+
             def fn(settings):
-                for key in ("left_mm", "top_mm", "width_mm", "height_mm"):
-                    settings.get("frame", {}).pop(key, None)
+                st.set_path(settings, ("frame", "left_mm"), round(fl + dx, 2))
+                st.set_path(settings, ("frame", "top_mm"), round(ft + dy, 2))
+
+            self.editor.edit("Move frame", fn)
+
+        move_row = QWidget()
+        ml = QHBoxLayout(move_row)
+        ml.setContentsMargins(0, 0, 0, 0)
+        ml.setSpacing(4)
+        for text, dx, dy in (("←", -1.0, 0.0), ("→", 1.0, 0.0), ("↑", 0.0, -1.0), ("↓", 0.0, 1.0)):
+            b = QPushButton(text)
+            b.setToolTip("Move frame 1 mm")
+            b.clicked.connect(lambda _=False, dx=dx, dy=dy: shift(dx, dy))
+            ml.addWidget(b, 1)
+        s.form.addRow("Move 1 mm", move_row)
+
+        def align_h(mode):
+            (m_l, m_r, _, _), (ex_l, ex_r, _, _), (_, _, fw, _), (pw, _) = self._frame_geometry()
+            if mode == "left":
+                fl = ex_l
+            elif mode == "right":
+                fl = pw - ex_r - fw
+            else:
+                fl = (m_l + m_r) / 2 + ex_l
+            self.editor.set_value(("frame", "left_mm"), round(fl, 2), f"Align frame {mode}")
+
+        def align_v(mode):
+            (_, _, m_t, m_b), (_, _, ex_t, ex_b), (_, ft_cur, _, fh), (_, ph) = self._frame_geometry()
+            if mode == "top":
+                ft = ex_t
+            elif mode == "bottom":
+                ft = ph - ex_b - fh
+            else:
+                ft = (m_t + m_b) / 2 + ex_t
+            self.editor.set_value(("frame", "top_mm"), round(ft, 2), f"Align frame {mode}")
+
+        ah_row = QWidget()
+        ahl = QHBoxLayout(ah_row)
+        ahl.setContentsMargins(0, 0, 0, 0)
+        ahl.setSpacing(4)
+        for label, mode in (("Left", "left"), ("Center", "center"), ("Right", "right")):
+            b = QPushButton(label)
+            b.clicked.connect(lambda _=False, m=mode: align_h(m))
+            ahl.addWidget(b, 1)
+        s.form.addRow("Align H", ah_row)
+
+        av_row = QWidget()
+        avl = QHBoxLayout(av_row)
+        avl.setContentsMargins(0, 0, 0, 0)
+        avl.setSpacing(4)
+        for label, mode in (("Top", "top"), ("Middle", "middle"), ("Bottom", "bottom")):
+            b = QPushButton(label)
+            b.clicked.connect(lambda _=False, m=mode: align_v(m))
+            avl.addWidget(b, 1)
+        s.form.addRow("Align V", av_row)
+
+        def set_margin(side, val):
+            (m_l, m_r, m_t, m_b), _, (fl, ft, _, _), (pw, ph) = self._frame_geometry()
+
+            def fn(settings):
+                if side == "left":
+                    delta = val - m_l
+                    st.set_path(settings, ("frame", "left_mm"), round(fl + delta, 2))
+                    st.set_path(settings, ("page", "width_mm"), round(max(20.0, pw + delta), 2))
+                elif side == "right":
+                    delta = val - m_r
+                    st.set_path(settings, ("page", "width_mm"), round(max(20.0, pw + delta), 2))
+                elif side == "top":
+                    delta = val - m_t
+                    st.set_path(settings, ("frame", "top_mm"), round(ft + delta, 2))
+                    st.set_path(settings, ("page", "height_mm"), round(max(20.0, ph + delta), 2))
+                else:
+                    delta = val - m_b
+                    st.set_path(settings, ("page", "height_mm"), round(max(20.0, ph + delta), 2))
+
+            self.editor.edit(f"Change {side} margin", fn)
+
+        for idx, (label, side) in enumerate((("Margin L", "left"), ("Margin R", "right"),
+                                             ("Margin T", "top"), ("Margin B", "bottom"))):
+            s.num(label, lambda idx=idx: round(self._frame_geometry()[0][idx], 2),
+                  lambda v, side=side: set_margin(side, v), 0.0, 500.0, 1.0, 2, " mm")
+
+        def reset_margins():
+            _, (ex_l, ex_r, ex_t, ex_b), (_, _, fw, fh), _ = self._frame_geometry()
+
+            def fn(settings):
+                st.set_path(settings, ("frame", "left_mm"), round(30.57 + ex_l, 2))
+                st.set_path(settings, ("frame", "top_mm"), round(17.78 + ex_t, 2))
+                st.set_path(settings, ("page", "width_mm"), round(61.14 + ex_l + fw + ex_r, 2))
+                st.set_path(settings, ("page", "height_mm"), round(35.56 + ex_t + fh + ex_b, 2))
+
+            self.editor.edit("Reset margins", fn)
+
+        def reset_position():
+            (m_l, m_r, m_t, m_b), (ex_l, _, ex_t, _), _, _ = self._frame_geometry()
+
+            def fn(settings):
+                st.set_path(settings, ("frame", "left_mm"), round((m_l + m_r) / 2 + ex_l, 2))
+                st.set_path(settings, ("frame", "top_mm"), round((m_t + m_b) / 2 + ex_t, 2))
+
             self.editor.edit("Reset frame position", fn)
-        s.button("Reset position", reset)
+
+        reset_row = QWidget()
+        rsl = QHBoxLayout(reset_row)
+        rsl.setContentsMargins(0, 0, 0, 0)
+        rsl.setSpacing(6)
+        b_pos = QPushButton("Reset position")
+        b_pos.clicked.connect(reset_position)
+        b_mar = QPushButton("Reset margins")
+        b_mar.clicked.connect(reset_margins)
+        rsl.addWidget(b_pos, 1)
+        rsl.addWidget(b_mar, 1)
+        s.form.addRow(reset_row)
 
     # Axes
 
@@ -581,6 +805,7 @@ class PropertiesPanel(QWidget):
         s.num("Step", lambda: self._get(step_path, 0.0) or scene_axis().ticks.step,
               lambda v: ed.set_value(step_path, v if v > 0 else st.DELETE, "Change tick step"), 0, 1e300, 1, 6)
         self._cmb(s, "Type", list(SCALE_LABELS.items()), ("layers", 0, f"{ax}_scale"), "linear", "Change axis scale")
+        self._chk(s, "Reverse", ("layers", 0, f"{ax}_reverse"), False, "Reverse axis direction")
         s.button("Rescale", lambda: ed.edit(
             "Rescale axis", lambda d: [st.set_path(d, ("layers", 0, f"{ax}_{k}"), st.DELETE) for k in ("range", "step")]))
 
@@ -595,16 +820,48 @@ class PropertiesPanel(QWidget):
     def _axis_ticks(self, s, ax):
         self._chk(s, "Axis line", ("layers", 0, f"{ax}_line"), True, "Show axis line")
         self._chk(s, "Ticks", ("layers", 0, f"{ax}_ticks"), True, "Show ticks")
+        self._cmb(s, "Direction", list(TICK_DIR_LABELS.items()), ("layers", 0, f"{ax}_tick_dir"), "in",
+                  "Change tick direction")
         self._num(s, "Minor ticks", ("layers", 0, f"{ax}_minor"), 1, 0, 9, 1, 0, text="Change minor ticks")
         d = st.DEFAULTS["ticks"]
         self._num(s, "Major length", ("ticks", "major_pt"), d["major_pt"], 0, 40, 1, 1, " pt")
         self._num(s, "Minor length", ("ticks", "minor_pt"), d["minor_pt"], 0, 40, 1, 1, " pt")
         self._num(s, "Width", ("ticks", "width_pt"), d["width_pt"], 0, 10, 0.25, 2, " pt", "Change tick width")
+        s.color("Color",
+                lambda: self._get(("layers", 0, f"{ax}_tick_color"), "")
+                or self._get(("frame", "color"), st.DEFAULTS["frame"]["color"]),
+                self._put(("layers", 0, f"{ax}_tick_color"), "Change tick color"))
 
     def _axis_labels(self, s, ax):
         self._chk(s, "Show", ("layers", 0, f"{ax}_labels"), ax in ("x", "y"), "Show tick labels")
+        self._cmb(s, "Format", list(LABEL_FORMAT_LABELS.items()), ("layers", 0, f"{ax}_label_format"), "decimal",
+                  "Change label format")
+        dec = self._num(s, "Decimals", ("layers", 0, f"{ax}_label_decimals"), -1, -1, 6, 1, 0,
+                        text="Change label decimals")
+        dec.setSpecialValueText("Auto")
         self._num(s, "Size", ("text", "tick_pt"), st.DEFAULTS["text"]["tick_pt"], 4, 100, 1, 1, " pt", "Change label size")
         self._num(s, "Gap", ("ticks", "label_gap_pt"), st.DEFAULTS["ticks"]["label_gap_pt"], 0, 60, 1, 1, " pt")
+        self._num(s, "Rotation", ("layers", 0, f"{ax}_label_rotation"), 0.0, -90.0, 90.0, 15.0, 0, " °",
+                  "Change label rotation")
+        s.color("Color",
+                lambda: self._get(("layers", 0, f"{ax}_label_color"), "")
+                or self._get(("text", "color"), st.DEFAULTS["text"]["color"]),
+                self._put(("layers", 0, f"{ax}_label_color"), "Change label color"))
+        self._chk(s, "Bold", ("layers", 0, f"{ax}_label_bold"), False, "Change label weight")
+        self._chk(s, "Italic", ("layers", 0, f"{ax}_label_italic"), False, "Change label slant")
+
+    def _axis_grid(self, s, ax):
+        d = st.AXIS_DEFAULTS
+        self._chk(s, "Major grid", ("layers", 0, f"{ax}_grid_major"), False, "Show major grid")
+        self._clr(s, "Major color", ("layers", 0, f"{ax}_grid_major_color"), d["grid_major_color"])
+        self._cmb(s, "Major style", list(DASH_LABELS.items()), ("layers", 0, f"{ax}_grid_major_dash"),
+                  d["grid_major_dash"], "Change major grid style")
+        self._num(s, "Major width", ("layers", 0, f"{ax}_grid_major_width"), d["grid_major_width"], 0.1, 10.0, 0.25, 2, " pt")
+        self._chk(s, "Minor grid", ("layers", 0, f"{ax}_grid_minor"), False, "Show minor grid")
+        self._clr(s, "Minor color", ("layers", 0, f"{ax}_grid_minor_color"), d["grid_minor_color"])
+        self._cmb(s, "Minor style", list(DASH_LABELS.items()), ("layers", 0, f"{ax}_grid_minor_dash"),
+                  d["grid_minor_dash"], "Change minor grid style")
+        self._num(s, "Minor width", ("layers", 0, f"{ax}_grid_minor_width"), d["grid_minor_width"], 0.1, 10.0, 0.25, 2, " pt")
 
     # Legend
 
@@ -617,13 +874,112 @@ class PropertiesPanel(QWidget):
 
     def _legend_items(self, s):
         ed = self.editor
-        series = ed.graph.settings.get("series", [])
-        if not series:
-            s.note("No series.")
-        for i in range(len(series)):
-            s.text(f"Series {i + 1}", lambda i=i: self._get(("series", i, "name"), self._auto_name(i)),
-                   lambda v, i=i: ed.set_value(("series", i, "name"), v.strip() or st.DELETE, "Change legend text"),
-                   self._auto_name(i))
+        host = QWidget()
+        rows_layout = QVBoxLayout(host)
+        rows_layout.setContentsMargins(0, 0, 0, 0)
+        rows_layout.setSpacing(6)
+        s.form.addRow(host)
+        prev_key = None
+
+        def current_order(n):
+            raw = [i for i in (self._get(("legend", "order"), []) or []) if isinstance(i, int) and 0 <= i < n]
+            seen = set()
+            out = []
+            for idx in (*raw, *range(n)):
+                if idx not in seen:
+                    seen.add(idx)
+                    out.append(idx)
+            return out
+
+        def toggle_hidden(idx, visible):
+            def fn(settings):
+                hidden = set(settings.get("legend", {}).get("hidden") or [])
+                if visible:
+                    hidden.discard(idx)
+                else:
+                    hidden.add(idx)
+                if hidden:
+                    st.set_path(settings, ("legend", "hidden"), sorted(hidden))
+                else:
+                    st.set_path(settings, ("legend", "hidden"), st.DELETE)
+            ed.edit("Show legend item", fn)
+
+        def move_item(pos, delta):
+            n = len(ed.graph.settings.get("series", []))
+            order = current_order(n)
+            target = pos + delta
+            if 0 <= target < n:
+                order[pos], order[target] = order[target], order[pos]
+                ed.set_value(("legend", "order"), order, "Reorder legend items")
+
+        def reset_items():
+            def fn(settings):
+                st.set_path(settings, ("legend", "order"), st.DELETE)
+                st.set_path(settings, ("legend", "hidden"), st.DELETE)
+            ed.edit("Reset legend items", fn)
+
+        def load():
+            nonlocal prev_key
+            series = ed.graph.settings.get("series", [])
+            n = len(series)
+            order = current_order(n)
+            hidden = tuple(sorted(i for i in (self._get(("legend", "hidden"), []) or []) if isinstance(i, int)))
+            key = (n, tuple(order), hidden)
+            if key == prev_key:
+                for row_w in host.findChildren(QLineEdit):
+                    if not row_w.hasFocus():
+                        idx = row_w.property("series_index")
+                        if idx is not None:
+                            row_w.setText(self._get(("series", idx, "name"), ""))
+                            row_w.setPlaceholderText(self._auto_name(idx))
+                return
+            prev_key = key
+            while rows_layout.count():
+                old = rows_layout.takeAt(0).widget()
+                old.hide()
+                old.deleteLater()
+            if not n:
+                rows_layout.addWidget(QLabel("No series.", host))
+                return
+            for pos, idx in enumerate(order):
+                row_w = QWidget(host)
+                rl = QHBoxLayout(row_w)
+                rl.setContentsMargins(0, 0, 0, 0)
+                rl.setSpacing(4)
+                chk = QCheckBox(row_w)
+                chk.setChecked(idx not in hidden)
+                chk.setAccessibleName(f"Show series {idx + 1} in legend")
+                chk.toggled.connect(lambda v, idx=idx: toggle_hidden(idx, bool(v)))
+                edit = QLineEdit(row_w)
+                edit.setProperty("series_index", idx)
+                edit.setPlaceholderText(self._auto_name(idx))
+                edit.setText(self._get(("series", idx, "name"), ""))
+                edit.editingFinished.connect(
+                    lambda e=edit, idx=idx: ed.set_value(("series", idx, "name"), e.text().strip() or st.DELETE,
+                                                         "Change legend text"))
+                up = QToolButton(row_w)
+                up.setText("↑")
+                up.setFixedSize(22, 22)
+                up.setEnabled(pos > 0)
+                up.setAccessibleName(f"Move series {idx + 1} up")
+                up.clicked.connect(lambda _=False, pos=pos: move_item(pos, -1))
+                down = QToolButton(row_w)
+                down.setText("↓")
+                down.setFixedSize(22, 22)
+                down.setEnabled(pos < n - 1)
+                down.setAccessibleName(f"Move series {idx + 1} down")
+                down.clicked.connect(lambda _=False, pos=pos: move_item(pos, 1))
+                rl.addWidget(chk)
+                rl.addWidget(edit, 1)
+                rl.addWidget(up)
+                rl.addWidget(down)
+                rows_layout.addWidget(row_w)
+            rst = QPushButton("Reset items", host)
+            rst.clicked.connect(reset_items)
+            rows_layout.addWidget(rst)
+
+        s.loaders.append(load)
+        load()
 
     def _auto_name(self, i):
         sc = self.editor.scene.series_by_index(i) if self.editor.scene else None
@@ -670,28 +1026,32 @@ class PropertiesPanel(QWidget):
             if reasons == previous:
                 return
             previous = reasons
-            while rows.count():
-                item = rows.takeAt(0).widget()
-                item.hide()
-                item.deleteLater()
-            current = st.canon_kind(self.editor.graph.settings["series"][i].get("kind"))
-            for category in CATEGORIES:
-                heading = QLabel(category)
-                heading.setObjectName("PanelTitle")
-                rows.addWidget(heading)
-                widget = QWidget()
-                grid = QGridLayout(widget)
-                grid.setContentsMargins(0, 0, 0, 0)
-                grid.setSpacing(4)
-                choices = [(t, reason) for t, reason in zip(types, reasons) if t.category == category]
-                for n, (ptype, reason) in enumerate(choices):
-                    caption = "Changes all series and axes" if ptype.kind in PLOT_KINDS else ""
-                    tile = PlotTile(ptype, reason, change, width=64, caption=caption)
-                    if ptype.kind == current:
-                        tile.tile.setStyleSheet(tile.tile.styleSheet() +
-                                                f"QToolButton {{border-color: {theme.ACCENT}; background: {theme.ACCENT_BG};}}")
-                    grid.addWidget(tile, n // 3, n % 3, Qt.AlignTop | Qt.AlignHCenter)
-                rows.addWidget(widget)
+            host.setUpdatesEnabled(False)
+            try:
+                while rows.count():
+                    item = rows.takeAt(0).widget()
+                    item.hide()
+                    item.deleteLater()
+                current = st.canon_kind(self.editor.graph.settings["series"][i].get("kind"))
+                for category in CATEGORIES:
+                    heading = QLabel(category, host)
+                    heading.setObjectName("PanelTitle")
+                    rows.addWidget(heading)
+                    widget = QWidget(host)
+                    grid = QGridLayout(widget)
+                    grid.setContentsMargins(0, 0, 0, 0)
+                    grid.setSpacing(4)
+                    choices = [(t, reason) for t, reason in zip(types, reasons) if t.category == category]
+                    for n, (ptype, reason) in enumerate(choices):
+                        caption = "Changes all series and axes" if ptype.kind in PLOT_KINDS else ""
+                        tile = PlotTile(ptype, reason, change, width=64, caption=caption, parent=widget)
+                        if ptype.kind == current:
+                            tile.tile.setStyleSheet(tile.tile.styleSheet() +
+                                                    f"QToolButton {{border-color: {theme.ACCENT}; background: {theme.ACCENT_BG};}}")
+                        grid.addWidget(tile, n // 3, n % 3, Qt.AlignTop | Qt.AlignHCenter)
+                    rows.addWidget(widget)
+            finally:
+                host.setUpdatesEnabled(True)
 
         s.loaders.append(load)
 

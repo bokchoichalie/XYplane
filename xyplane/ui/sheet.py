@@ -10,7 +10,7 @@ refresh_book_editors(window, book, skip=None)           Update every SheetEditor
 
 import numpy as np
 from PySide6.QtCore import QAbstractTableModel, QEvent, QItemSelection, QItemSelectionModel, QModelIndex, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QGuiApplication, QKeySequence, QPainter, QUndoCommand
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QKeySequence, QPainter, QUndoCommand
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QMenu,
     QMessageBox, QPushButton, QSpinBox, QStyle, QStyledItemDelegate, QStyleOption, QStyleOptionViewItem,
@@ -461,8 +461,29 @@ class ColumnPanel(QWidget):
         self.name = QLineEdit()
         self.role = QComboBox()
         self.role.addItems(ROLES)
+        self.role.hide()
+        role_field = QWidget()
+        role_row = QHBoxLayout(role_field)
+        role_row.setContentsMargins(0, 0, 0, 0)
+        role_row.setSpacing(2)
+        self.role_buttons = {}
+        role_btn_style = (
+            f"QPushButton {{ border: 1px solid {theme.LINE2}; border-radius: 3px; padding: 3px 2px;"
+            f" background: #FFFFFF; font-size: 11px; color: {theme.INK}; }}"
+            f"QPushButton:checked {{ background: {theme.ACCENT_BG}; border-color: {theme.ACCENT}; font-weight: 600; }}"
+            f"QPushButton:disabled {{ color: {theme.DISABLED}; background: {theme.PANEL}; }}"
+        )
+        for role_name in ROLES:
+            btn = QPushButton(role_name)
+            btn.setCheckable(True)
+            btn.setAccessibleName(f"Role {role_name}")
+            btn.setStyleSheet(role_btn_style)
+            btn.clicked.connect(lambda _=False, r=role_name: self._set("role", r))
+            role_row.addWidget(btn, 1)
+            self.role_buttons[role_name] = btn
         self.long_name = QLineEdit()
         self.unit = QLineEdit()
+        self.unit.setPlaceholderText("Type or choose")
         self.choose_unit = QToolButton()
         self.choose_unit.setText("▾")
         self.choose_unit.setToolTip("Choose unit")
@@ -479,18 +500,40 @@ class ColumnPanel(QWidget):
         self.decimals = QSpinBox()
         self.decimals.setRange(-1, 15)
         self.decimals.setSpecialValueText("Auto")
+        self.formula = QLineEdit()
+        self.formula.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
+        self.formula.setPlaceholderText("e.g. {Force} / {Area}")
+        self.formula.setAccessibleName("Formula")
         form.addRow("Sheet name", self.sheet_name)
         form.addRow("Name", self.name)
-        form.addRow("Role", self.role)
+        form.addRow("Role", role_field)
         form.addRow("Long name", self.long_name)
         form.addRow("Unit", unit_field)
         form.addRow("Format", self.format)
         form.addRow("Decimals", self.decimals)
+        form.addRow("Formula", self.formula)
         layout.addLayout(form)
         self.error = QLabel()
         self.error.setWordWrap(True)
         self.error.setStyleSheet(f"color: {theme.ERROR};")
         layout.addWidget(self.error)
+
+        stats_title = QLabel("STATISTICS")
+        stats_title.setObjectName("PanelTitle")
+        layout.addWidget(stats_title)
+        stats_form = QFormLayout()
+        stats_form.setContentsMargins(0, 0, 0, 0)
+        stats_form.setSpacing(4)
+        self.stat_n = QLabel("—")
+        self.stat_mean = QLabel("—")
+        self.stat_sd = QLabel("—")
+        self.stat_min = QLabel("—")
+        self.stat_max = QLabel("—")
+        for label_text, widget in (("N", self.stat_n), ("Mean", self.stat_mean), ("SD", self.stat_sd),
+                                   ("Min", self.stat_min), ("Max", self.stat_max)):
+            widget.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            stats_form.addRow(label_text, widget)
+        layout.addLayout(stats_form)
         layout.addStretch(1)
 
         self.sheet_name.editingFinished.connect(
@@ -504,6 +547,8 @@ class ColumnPanel(QWidget):
         self.format.activated.connect(lambda _: self._run(
             lambda i: editor.set_column_type(i, self.format.currentText().lower())))
         self.decimals.valueChanged.connect(lambda v: self._run(lambda i: editor.set_decimals(i, v)))
+        self.formula.editingFinished.connect(
+            lambda: self._run(lambda i: editor.edit_cells([(3, i, self.formula.text())], "Change formula")))
 
     def _alive(self):
         # The panel can outlive its tab: a field that loses focus while the window closes still emits.
@@ -533,21 +578,43 @@ class ColumnPanel(QWidget):
         try:
             self.sheet_name.setText(ed.sheet.name)
             has = 0 <= index < len(columns)
-            for w in (self.name, self.role, self.long_name, self.unit, self.choose_unit, self.format, self.decimals):
+            for w in (self.name, self.role, self.long_name, self.unit, self.choose_unit,
+                      self.format, self.decimals, self.formula, *self.role_buttons.values()):
                 w.setEnabled(has)
             self.title.setText(f"COLUMN {columns[index].name}" if has else "SHEET")
             if has:
                 c = columns[index]
                 self.name.setText(c.name)
                 self.role.setCurrentText(c.role)
+                for role_name, btn in self.role_buttons.items():
+                    btn.setChecked(role_name == c.role)
                 self.long_name.setText(c.long_name)
                 self.unit.setText(c.unit)
                 self.format.setCurrentText("Numeric" if c.is_numeric else "Text")
                 self.decimals.setEnabled(c.is_numeric)
                 self.decimals.setValue(-1 if c.decimals is None else c.decimals)
+                self.formula.setText(c.formula)
                 self.error.setText(ed.errors.get(c.id, ""))
+                if c.is_numeric:
+                    finite = c.values[np.isfinite(c.values)]
+                    n = int(finite.size)
+                    self.stat_n.setText(str(n))
+                    self.stat_mean.setText(f"{finite.mean():.6g}" if n else "—")
+                    self.stat_sd.setText(f"{finite.std(ddof=1):.6g}" if n > 1 else "—")
+                    self.stat_min.setText(f"{finite.min():.6g}" if n else "—")
+                    self.stat_max.setText(f"{finite.max():.6g}" if n else "—")
+                else:
+                    n = sum(1 for v in c.values if str(v).strip())
+                    self.stat_n.setText(str(n))
+                    for w in (self.stat_mean, self.stat_sd, self.stat_min, self.stat_max):
+                        w.setText("—")
             else:
+                self.formula.setText("")
                 self.error.setText("")
+                for btn in self.role_buttons.values():
+                    btn.setChecked(False)
+                for w in (self.stat_n, self.stat_mean, self.stat_sd, self.stat_min, self.stat_max):
+                    w.setText("—")
         finally:
             self._busy = False
 

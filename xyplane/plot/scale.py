@@ -156,9 +156,19 @@ def _decimals(step):
     return 12
 
 
-def format_ticks(ticks, scale="linear"):
-    """Labels for the major ticks. The decimals follow the step."""
-    if canon_scale(scale) == "log10":
+def _clean_zero(label):
+    stripped = label.replace(",", "")
+    try:
+        if float(stripped) == 0.0 and label.startswith("-"):
+            return label[1:]
+    except ValueError:
+        pass
+    return label
+
+
+def format_ticks(ticks, scale="linear", fmt="decimal", decimals=-1):
+    """Labels for the major ticks. By default decimals follow the step."""
+    if canon_scale(scale) == "log10" and fmt == "decimal" and decimals < 0:
         out = []
         for v in ticks.major:
             k = round(math.log10(v))
@@ -166,13 +176,33 @@ def format_ticks(ticks, scale="linear"):
         return out
     if not ticks.major:
         return []
-    big = max(abs(v) for v in ticks.major)
-    small = min((abs(v) for v in ticks.major if v), default=1.0)
-    if big >= 1e7 or small < 1e-4:
-        return [f"{v:g}" for v in ticks.major]
-    d = _decimals(ticks.step)
-    labels = [f"{v:.{d}f}" for v in ticks.major]
-    return [s.lstrip("-") if float(s) == 0 else s for s in labels]
+    if fmt == "decimal" and decimals < 0:
+        big = max(abs(v) for v in ticks.major)
+        small = min((abs(v) for v in ticks.major if v), default=1.0)
+        if big >= 1e7 or small < 1e-4:
+            return [_clean_zero(f"{v:g}") for v in ticks.major]
+        d = _decimals(ticks.step)
+        return [_clean_zero(f"{v:.{d}f}") for v in ticks.major]
+    if fmt == "scientific":
+        d = 2 if decimals < 0 else decimals
+        return ["0" if v == 0 else _clean_zero(f"{v:.{d}E}") for v in ticks.major]
+    if fmt == "engineering":
+        d = 1 if decimals < 0 else decimals
+        out = []
+        for v in ticks.major:
+            if v == 0:
+                out.append("0")
+                continue
+            exp3 = 3 * math.floor(math.log10(abs(v)) / 3.0)
+            mant = v / (10.0 ** exp3)
+            if abs(round(mant, d)) >= 1000.0:
+                exp3 += 3
+                mant /= 1000.0
+            out.append(_clean_zero(f"{mant:.{d}f}E{exp3:+d}"))
+        return out
+    d = _decimals(ticks.step) if decimals < 0 else decimals
+    sep = "," if fmt == "thousands" else ""
+    return [_clean_zero(f"{v:{sep}.{d}f}") for v in ticks.major]
 
 
 def to_unit(values, lo, hi, scale="linear"):

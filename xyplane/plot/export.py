@@ -41,6 +41,18 @@ def render_image(graph, project, dpi=300, scale_to=None):
     return image
 
 
+def paint_image(size_pt, dpi, paint_fn):
+    """Render `paint_fn(painter, rect)` into a white-background QImage sized by `size_pt` at `dpi`."""
+    w_pt, h_pt = size_pt
+    image = _new_image(round(w_pt / PT_PER_INCH * dpi), round(h_pt / PT_PER_INCH * dpi), dpi)
+    p = QPainter(image)
+    try:
+        paint_fn(p, QRectF(0, 0, image.width(), image.height()))
+    finally:
+        p.end()
+    return image
+
+
 def write_painted(path, fmt, size_pt, dpi, paint_fn, title=None):
     """Write a drawing to `path`. fmt: 'png', 'jpg', 'tif', 'svg' or 'pdf'. `size_pt` is the page
     (width, height) in points. `paint_fn(painter, rect)` draws on `rect`: pixels for raster formats
@@ -50,12 +62,7 @@ def write_painted(path, fmt, size_pt, dpi, paint_fn, title=None):
     fmt = (fmt or path.suffix.lstrip(".")).lower()
     w_pt, h_pt = size_pt
     if fmt in RASTER_FORMATS:
-        image = _new_image(round(w_pt / PT_PER_INCH * dpi), round(h_pt / PT_PER_INCH * dpi), dpi)
-        p = QPainter(image)
-        try:
-            paint_fn(p, QRectF(0, 0, image.width(), image.height()))
-        finally:
-            p.end()
+        image = paint_image(size_pt, dpi, paint_fn)
         if fmt in ("jpg", "jpeg"):
             image = image.convertToFormat(QImage.Format_RGB32)
         writer = QImageWriter(str(path), RASTER_FORMATS[fmt].encode())

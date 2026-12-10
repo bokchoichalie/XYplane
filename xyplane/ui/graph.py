@@ -858,13 +858,14 @@ def project_graphs(window):
     return [n for n in iter_nodes(window.project.root) if isinstance(n, Graph)]
 
 
-def add_data_to_graph(window, graph, book, sheet, columns):
-    """Append the plotted columns to `graph` as new series, as one undo step. The new series take the plot
-    type of the graph's last series. Raises ValueError when there is no Y column."""
+def add_data_to_graph(window, graph, book, sheet, columns, kind=None):
+    """Append the plotted columns to `graph` as new series, as one undo step. The new series take `kind`
+    or the plot type of the graph's last series. Raises ValueError when there is no Y column."""
     if graph.settings.get("stat_plot"):
         raise ValueError("Use the Plot picker to create a statistical graph from these columns.")
     old = [s for s in graph.settings.get("series", []) if isinstance(s, dict)]
-    kind = old[-1].get("kind") if old else "line+symbol"
+    if kind is None:
+        kind = old[-1].get("kind") if old else "line+symbol"
     series = st.make_series(book, sheet, columns, kind)
     push_settings(window, graph, "Add data to graph", lambda s: s.setdefault("series", []).extend(series))
     window.status_message(f"Added {len(series)} series to {graph.name}")
@@ -915,7 +916,9 @@ def open_picker(window):
     sel = selected_columns(window)
     if sel is not None:
         sel = (sel[0], sel[1], list(sel[2]))
+    graphs = project_graphs(window)
     if picker is not None and picker.isVisible():
+        picker.set_graphs(graphs)
         picker.set_selection(sel)
     else:
         def on_pick(ptype):
@@ -929,12 +932,18 @@ def open_picker(window):
                     or not {c.id for c in columns} <= {c.id for c in sheet.columns}):
                 window.status_message("The source columns changed. Open the Plot picker again.")
                 return None
+            target = window.plot_picker.target_graph()
             try:
+                if target is not None and ptype.kind in st.KINDS and any(target is g for g in project_graphs(window)):
+                    add_data_to_graph(window, target, *current, kind=ptype.kind)
+                    remember(ptype.id)
+                    window.open_item(target)
+                    return target
                 return create_graph(window, *current, ptype.kind, picker_id=ptype.id)
             except ValueError as e:
                 window.status_message(str(e))
                 return None
-        picker = PlotPicker(sel, on_pick, window)
+        picker = PlotPicker(sel, on_pick, window, graphs=graphs)
         window.plot_picker = picker
     picker.show()
     picker.raise_()

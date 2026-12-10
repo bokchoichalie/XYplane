@@ -31,12 +31,13 @@ import time
 import uuid
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen, QUndoCommand, QUndoStack
+from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QGuiApplication, QPainter, QPen, QUndoCommand, QUndoStack
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel,
     QPushButton, QScrollArea, QSpinBox, QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
+from shiboken6 import isValid
 
 from xyplane import plot
 from xyplane.model import Board, Folder, Graph
@@ -238,6 +239,8 @@ class BoardEditor(QWidget):
         self.canvas = BoardCanvas(self)
         layout.addWidget(self.canvas)
         self.panel = BoardPanel(self)
+        self._graph_editors = {}
+        self._properties = OverviewPanel(self)
 
         self.view_changed.connect(self.panel.load)
         self.hub = board_hub_for(window)
@@ -479,9 +482,25 @@ class BoardEditor(QWidget):
         self.selection_changed.emit()
         self.changed.emit()
 
+    def graph_target(self):
+        """The GraphEditor that the graph buttons and Properties act on: it belongs to the selected graph (the one
+        selected last), or is None."""
+        by_id = {g.id: g for g in self.selected_graphs()}
+        graph = next((by_id[i] for i in reversed(self.selected) if i in by_id), None)
+        if graph is None:
+            return None
+        ed = self._graph_editors.get(graph.id)
+        if ed is None or ed.graph is not graph:
+            ed = GraphEditor(graph, self.main_window)
+            ed.setParent(self)
+            ed.hide()
+            self._graph_editors[graph.id] = ed
+        return ed
+
     def properties_widget(self):
         self.panel.load()
-        return self.panel
+        self._properties.update_graph()
+        return self._properties
 
     # Selection
 
@@ -754,6 +773,18 @@ class BoardEditor(QWidget):
         ex = self.export_settings()
         return figure.figure_size(self.figure_layout(graphs), ex["width_mm"] if width_mm is None else width_mm)
 
+    def copy_figure(self, selected_only=False):
+        """Render the board (or only the selected graphs) to a QImage and copy it to the clipboard."""
+        ex = self.export_settings()
+        graphs = self.selected_graphs() if selected_only and self.selected else self.graphs()
+        if not graphs:
+            return False
+        layout = self.figure_layout(graphs)
+        image = figure.figure_image(layout, self.scenes(), ex["dpi"], ex["width_mm"], ex["panel_letters"])
+        QGuiApplication.clipboard().setImage(image)
+        self.main_window.status_message("Copied the board figure to the clipboard")
+        return True
+
     def export_to(self, path, **kwargs):
         try:
             self.export_figure(path, **kwargs)
@@ -797,8 +828,6 @@ class OverviewEditor(BoardEditor):
         self.undo_stack.indexChanged.connect(self._use_layout_undo)
         self.undo_stack.canUndoChanged.connect(lambda _: window.commands.refresh())
         self.undo_stack.canRedoChanged.connect(lambda _: window.commands.refresh())
-        self._graph_editors = {}
-        self._properties = OverviewPanel(self)
 
     def edit_stack(self):
         return self.undo_stack
@@ -810,27 +839,6 @@ class OverviewEditor(BoardEditor):
     def _use_layout_undo(self, *_):
         self.project_undo = False
         self.main_window.commands.refresh()
-
-    def graph_target(self):
-        """The GraphEditor that the graph buttons and Properties act on: it belongs to the selected graph (the one
-        selected last), or is None. The editor has no tab; it is the object that graph commands and the Properties
-        panel talk to, and its edits are project edits on the project undo stack."""
-        by_id = {g.id: g for g in self.selected_graphs()}
-        graph = next((by_id[i] for i in reversed(self.selected) if i in by_id), None)
-        if graph is None:
-            return None
-        ed = self._graph_editors.get(graph.id)
-        if ed is None or ed.graph is not graph:
-            ed = GraphEditor(graph, self.main_window)
-            ed.setParent(self)
-            ed.hide()
-            self._graph_editors[graph.id] = ed
-        return ed
-
-    def properties_widget(self):
-        self.panel.load()
-        self._properties.update_graph()
-        return self._properties
 
     def sync_graphs(self):
         """Append the graphs the Overview has not seen yet. It changes the settings without an undo step."""
@@ -1615,9 +1623,17 @@ class BoardPanel(QWidget):
         outer.addWidget(self.letters)
         outer.addWidget(self.only_selected)
         outer.addWidget(self.size_label)
+        self.copy_button = QPushButton("Copy")
+        self.copy_button.setStyleSheet(f"QPushButton {{ border-color: {theme.ACCENT}; }}")
+        self.copy_button.clicked.connect(self.copy)
         self.export_button = QPushButton("Export…")
         self.export_button.clicked.connect(self.editor.export_dialog)
-        outer.addWidget(self.export_button)
+        export_row = QHBoxLayout()
+        export_row.setContentsMargins(0, 0, 0, 0)
+        export_row.setSpacing(6)
+        export_row.addWidget(self.copy_button)
+        export_row.addWidget(self.export_button)
+        outer.addLayout(export_row)
         outer.addStretch(1)
         self.load()
 
@@ -1646,6 +1662,11 @@ class BoardPanel(QWidget):
         if not self._loading:
             self.editor.set_export(**values)
         self._update_size()
+
+    def copy(self):
+        if self.editor.copy_figure(selected_only=self.selected_only()):
+            self.copy_button.setText("Copied")
+            QTimer.singleShot(1500, lambda: self.copy_button.setText("Copy") if isValid(self.copy_button) else None)
 
     def paste(self):
         n = self.editor.paste_format()
@@ -1699,6 +1720,7 @@ class BoardPanel(QWidget):
             else:
                 tip = f"Style and layout from {clipboard.graph_source}"
             self.paste_button.setToolTip(tip)
+            self.copy_button.setEnabled(bool(editor.graphs()))
             self.export_button.setEnabled(bool(editor.graphs()))
             self.save_board_button.setEnabled(bool(editor.graphs()))
             self.full_screen_button.setEnabled(bool(editor.graphs()))

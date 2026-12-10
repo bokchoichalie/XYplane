@@ -298,3 +298,15 @@ def open_tab_by_node(window, node):
     window.open_item(node)
     QApplication.processEvents()
     return window.current_editor()
+
+
+def test_status_bar_shows_project_filename_and_overview_syncs_tree(window, tmp_path):
+    assert window.status_items.file_label.text() == "Untitled"
+    path = tmp_path / "sample.xyp"
+    assert window.save_project(path)
+    assert window.status_items.file_label.text() == "sample.xyp"
+
+    window.set_overview(True)
+    assert window._tree.currentItem() is window._overview_tree_item
+    window.set_overview(False)
+    assert window._tree.currentItem() is not window._overview_tree_item
