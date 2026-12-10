@@ -1329,6 +1329,7 @@ def test_help_menu_contains_expected_entries(window):
         "Keyboard Shortcuts",
         "Check for Updates",
         "Report a Problem",
+        "Open Logs Folder",
         "Search commands",
         "About XYplane",
     ]

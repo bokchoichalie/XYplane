@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 
 from shiboken6 import isValid
 
-from xyplane import __version__, prefs, xypfile
+from xyplane import __version__, crashlog, prefs, recovery, xypfile
 from xyplane.model import Board, Book, Column, Folder, Graph, Note, Project, Sheet
 from xyplane.ui import theme
 from xyplane.ui.commands import Command, CommandButton, CommandPalette, CommandRegistry, TipButton
@@ -722,6 +722,10 @@ class MainWindow(QMainWindow):
         self._overview_on = False
         self._persist_window_state = False
         self._recent_menu = None
+        self._session_id = recovery.new_session_id()
+        self._autosave_active = False
+        self._autosave_timer = QTimer(self)
+        self._autosave_timer.timeout.connect(self.save_recovery_backup)
 
         self.commands = CommandRegistry(self)
         self.commands.registered.connect(lambda c: self.addAction(self.commands.action(c.id)))
@@ -1261,6 +1265,7 @@ class MainWindow(QMainWindow):
         if not self.confirm_discard():
             return False
         self._set_project(Project(), None)
+        self.clear_recovery_backup()
         return True
 
     def open_project(self, path=None):
@@ -1276,6 +1281,7 @@ class MainWindow(QMainWindow):
             self.show_error(f"Could not open {Path(path).name}.", str(e))
             return False
         self._set_project(project, Path(path))
+        self.clear_recovery_backup()
         prefs.add_recent_file(path)
         prefs.set_last_dir(Path(path).parent)
         self._rebuild_recent_menu()
@@ -1296,6 +1302,7 @@ class MainWindow(QMainWindow):
         self.undo_stack.setClean()
         self.mark_modified(False)
         self._update_title()
+        self.clear_recovery_backup()
         prefs.add_recent_file(path)
         prefs.set_last_dir(path.parent)
         self._rebuild_recent_menu()
@@ -1626,6 +1633,8 @@ class MainWindow(QMainWindow):
         if self.confirm_discard():
             if self._persist_window_state:
                 self.save_window_state()
+            self._autosave_timer.stop()
+            self.clear_recovery_backup()
             self.closing.emit()
             for win in list(self._detached.values()):
                 self._discard_detached(win)
@@ -1683,6 +1692,8 @@ class MainWindow(QMainWindow):
                   lambda: QDesktopServices.openUrl(QUrl("https://github.com/bokchoichalie/XYplane/releases"))))
         r(Command("help.report", "Report a Problem", "", "", "Open GitHub issues to report a problem",
                   lambda: QDesktopServices.openUrl(QUrl("https://github.com/bokchoichalie/XYplane/issues"))))
+        r(Command("help.logs", "Open Logs Folder", "", "", "Open the folder where crash logs are saved",
+                  self.open_logs_folder))
         r(Command("help.about", "About XYplane", "Help", "", "Show the version",
                   self._show_about))
 
@@ -1716,6 +1727,75 @@ class MainWindow(QMainWindow):
         dialog = SettingsDialog(self)
         dialog.exec()
         dialog.deleteLater()
+        self._refresh_autosave_timer()
+
+    def start_autosave(self):
+        self._autosave_active = True
+        self._refresh_autosave_timer()
+
+    def _refresh_autosave_timer(self):
+        if self._autosave_active and prefs.autosave_enabled():
+            self._autosave_timer.start(prefs.autosave_interval_min() * 60_000)
+        else:
+            self._autosave_timer.stop()
+
+    def save_recovery_backup(self):
+        if not self.isWindowModified():
+            return None
+        try:
+            return recovery.save_backup(self._session_id, self._project, self._path)
+        except Exception:
+            log.warning("Could not save recovery backup", exc_info=True)
+            return None
+
+    def clear_recovery_backup(self):
+        recovery.clear_backup(self._session_id)
+
+    def recover_backup(self, entry):
+        try:
+            project = xypfile.load(entry.xyp_path)
+        except (xypfile.XypError, OSError) as e:
+            self.show_error(f"Could not recover {entry.title}.", str(e))
+            return False
+        self._set_project(project, None)
+        self.mark_modified(True)
+        recovery.discard_backup(entry)
+        self.status_message("Recovered unsaved project")
+        return True
+
+    def check_recovery(self):
+        entries = recovery.pending_backups(exclude_session_id=self._session_id)
+        if not entries:
+            return False
+        entry = entries[0]
+        box = QMessageBox(
+            QMessageBox.Question,
+            theme.APP_NAME,
+            "An unsaved recovery backup was found from a previous session.",
+            QMessageBox.NoButton,
+            self,
+        )
+        source_info = f"\nSource: {entry.source_path}" if entry.source_path else ""
+        box.setInformativeText(f"Project: {entry.title}\nSaved: {entry.saved_at}{source_info}")
+        recover_btn = box.addButton("Recover", QMessageBox.AcceptRole)
+        discard_btn = box.addButton("Discard", QMessageBox.DestructiveRole)
+        later_btn = box.addButton("Later", QMessageBox.RejectRole)
+        box.setDefaultButton(recover_btn)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked == recover_btn:
+            return self.recover_backup(entry)
+        if clicked == discard_btn:
+            for item in entries:
+                recovery.discard_backup(item)
+        elif clicked == later_btn:
+            pass
+        return False
+
+    def open_logs_folder(self):
+        directory = crashlog.logs_dir()
+        directory.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(directory)))
 
     def save_window_state(self, settings=None):
         prefs.save_window_state(self, settings)
@@ -1818,7 +1898,8 @@ class MainWindow(QMainWindow):
         file_menu.addSeparator()
         self.add_to_menu("File", "file.settings")
         self.add_to_menu("File", "file.exit")
-        for command_id in ("help.docs", "help.shortcuts", "help.updates", "help.report", "app.palette", "help.about"):
+        for command_id in ("help.docs", "help.shortcuts", "help.updates", "help.report", "help.logs",
+                           "app.palette", "help.about"):
             self.add_to_menu("Help", command_id)
 
     def _build_toolbar(self):

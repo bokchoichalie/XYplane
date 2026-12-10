@@ -36,7 +36,7 @@
 - 그래프 분석에서 새 결과 시트를 만들면 원본 그래프 바로 오른쪽에 Book 탭을 열어 결과를 표시한다. 기존 Book 탭은 재사용하며 결과 시트 이름과 분석 이름을 탭 제목과 도움말에 표시한다. 원본이나 Book이 독립 창에 있으면 기존 창 배치를 사용한다.
 - 분석이 처음 만든 결과 그래프는 프로젝트 트리에 추가한 뒤 새 탭으로 연다. 같은 분석을 다시 Apply하면 기존 결과 그래프를 갱신하며 현재 탭을 유지한다.
 - Properties의 Plot type에서 통계 그래프를 고르면 원본 시트의 열로 현재 탭을 변환한다. 여러 계열과 축 설정을 Undo 한 번으로 되돌릴 수 있다.
-- 끝난 웨이브: 1, 1b, 2, 3, 4, 5. 1단계(통합 `Settings`·`Open Recent`·창 상태 기억)까지 마친 최종 offscreen 전체 테스트 737개 통과.
+- 끝난 웨이브: 1, 1b, 2, 3, 4, 5. 2단계(크래시 로그·자동 저장/복구)까지 마친 최종 offscreen 전체 테스트 744개 통과.
 - 안티그래비티 인수 후 `7d3f253`에서 offscreen 전체 테스트 711개 통과를 다시 확인했다. Store판 Python은 샌드박스 안에서 실행되지 않아 샌드박스 밖에서 돌렸다.
 - 같은 커밋에서 `packaging\build.ps1 -Clean`으로 exe와 zip(약 100 MB)을 만들었다. exe는 10초 뒤에도 살아 있었다. 에이전트 환경에서는 창 제목을 읽지 못해 "Untitled - XYplane" 확인은 사용자 화면에서 한다.
 - 라이선스는 GPL-3.0-or-later, 저작권자는 `bokchoichalie`다. 루트에 `LICENSE`(gnu.org 원문), `THIRD_PARTY_NOTICES.txt`, `README.md`를 둔다. 고지 파일은 `tools\third_party_notices.py`가 `requirements.txt`의 실행 의존성에서 만든다. 의존성을 바꾸면 다시 실행한다. `build.ps1`도 빌드 때마다 다시 만들고 `LICENSE.txt`와 함께 exe 옆에 복사한다. About 창에 저작권, GPL 고지, 무보증 문구를 둔다.
@@ -48,6 +48,7 @@
 - 목업 2묶음을 반영했다(`xyplane/plot/settings.py`, `scale.py`, `render.py`, `xyplane/ui/properties.py`): Plot frame 비율 `W:H`·±2 mm 크기 조절·1 mm 이동·정렬·여백 편집/초기화, 축 `Reverse`·눈금 방향(`In`/`Out`/`Both`)·눈금 색·라벨 형식(`Decimal`/`Scientific`/`Engineering`/`Thousands`·소수 자리·회전·색·굵게/기울임)·주/보조 격자선(`Grid` 섹션), 범례 `Items` 표시/숨김·순서 이동·초기화를 구현했다.
 - 목업 3묶음을 반영했다(`xyplane/ui/board.py`, `mainwindow.py`, `picker.py`, `graph.py`): Board 탭에서도 Overview처럼 카드 안 그래프를 직접 선택·편집하고 `LAYOUT` + 그래프 `Properties`를 표시하며, Plot 선택판에 열 매핑 안내와 하단 `Plot into`·`Cancel`·`Plot` 바를 추가했다.
 - 1단계(설정 기반·통합 `Settings`·최근 파일·창 상태 기억)를 반영했다(`xyplane/prefs.py`, `xyplane/ui/settings_dialog.py`, `mainwindow.py`, `graph.py`, `board.py`, `app.py`): 공통 `QSettings` 저장소, `File ▸ Settings` 통합 대화상자(General / Autosave / Assistant 탭, 새 그래프 글꼴·내보내기 기본 형식/DPI 적용), `File ▸ Open Recent`(최대 10개·없는 파일 자동 정리·마지막 폴더 기억), 창 크기·위치·최대화·패널 폭 저장/복원, `tests/conftest.py` 테스트 격리 및 단위 테스트 7개(`tests/test_settings_and_recent.py`)를 추가해 전체 offscreen 테스트 737개 통과.
+- 2단계(안정성·데이터 보호: 크래시 로그 + 자동 저장/비정상 종료 복구)를 반영했다(`xyplane/crashlog.py`, `xyplane/recovery.py`, `xyplane/ui/mainwindow.py`, `xyplane/app.py`): 전역 예외 훅(`sys.excepthook`·`threading.excepthook`)과 시작 오류 시 `AppData\Local\XYplane\logs`에 로그 저장(최대 20개 유지), `Help ▸ Open Logs Folder` 메뉴 추가, 수정된 프로젝트의 주기적 임시 백업(`AppData\Local\XYplane\recovery`)·정상 저장/새 프로젝트/정상 종료 시 백업 정리·재실행 시 복구 대화상자(`Recover`/`Discard`/`Later`) 구현 및 단위 테스트 7개(`tests/test_recovery_and_crashlog.py`)를 추가해 전체 offscreen 테스트 744개 통과.
 
 ### 이어서 할 일
 
@@ -147,6 +148,7 @@
 | 라이선스 | GPL-3.0 LICENSE, 서드파티 고지, README, About 고지, 빌드 포함 | `LICENSE`, `THIRD_PARTY_NOTICES.txt`, `tools/third_party_notices.py`, `packaging/build.ps1`, `ui/mainwindow.py` | 완료. 저장소 공개 전환은 사용자 요청 후 |
 | Windows | 실제 DPI·창 동작, 자격 증명 관리자, exe 빌드·실행 시험 | `ui/mainwindow.py`, `ui/assistant.py`, `packaging/` | exe 빌드와 프로세스 유지 확인. 창 제목, 실제 DPI·창 동작, 자격 증명 관리자는 대기 |
 | 1단계 | 공통 설정·통합 `Settings`·`Open Recent`·창 상태 기억 | `prefs.py`, `ui/settings_dialog.py`, `ui/mainwindow.py`, `ui/graph.py`, `ui/board.py`, `app.py`, `tests/test_settings_and_recent.py` | 완료. General/Autosave/Assistant 통합 설정, 최근 프로젝트 10개, 마지막 폴더, 창·패널 폭 저장/복원 구현 및 737개 테스트 통과 |
+| 2단계 | 크래시 로그·자동 저장/비정상 종료 복구 | `crashlog.py`, `recovery.py`, `ui/mainwindow.py`, `app.py`, `tests/test_recovery_and_crashlog.py` | 완료. 전역 예외 로그·`Open Logs Folder`, 주기적 복구 백업 및 재실행 복구 안내 구현, 744개 테스트 통과 |
 
 각 작업의 상세 요구는 `DESIGN.md`의 해당 절에 있다.
 

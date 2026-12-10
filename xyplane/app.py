@@ -5,6 +5,7 @@ import traceback
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
+from xyplane import crashlog
 from xyplane.model import Book, Column, Folder, Project, Sheet
 from xyplane.ui import theme
 from xyplane.ui.splash import SplashScreen
@@ -51,6 +52,7 @@ def main():
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("XYplane.App")
 
     app = QApplication(sys.argv)
+    crashlog.install_hooks()
     app.setApplicationName(APP_NAME)
     app.setWindowIcon(QIcon(str(ICON_PATH)))
     theme.apply(app)
@@ -72,10 +74,13 @@ def main():
         step("Opening the window…", 90)
         window.show()
     except Exception:
+        crashlog.write_crash_log(*sys.exc_info(), context="startup")
         splash.show_error("XYplane could not start.", traceback.format_exc())
         splash.closed.connect(app.quit)
         return app.exec()
 
     step("Ready", 100)
     splash.finish(window)
+    window.start_autosave()
+    window.check_recovery()
     return app.exec()
