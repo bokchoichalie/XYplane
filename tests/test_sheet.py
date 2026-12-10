@@ -4,14 +4,15 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QItemSelection, QItemSelectionModel, Qt
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QPoint, QItemSelection, QItemSelectionModel, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QInputDialog
 
 from xyplane import xypfile
 from xyplane.model import Book, Column, Sheet
 from xyplane.ui.commands import CommandButton
 from xyplane.ui.mainwindow import MainWindow
-from xyplane.ui.sheet import HEADER_ROWS, SheetEditor, install
+from xyplane.ui.sheet import HEADER_ROWS, UNIT_ROW, SheetEditor, install
 
 
 @pytest.fixture(scope="session")
@@ -400,6 +401,67 @@ def test_zoom_keeps_user_column_widths(editor):
     assert header.sectionSize(1) > header.sectionSize(0) == header.defaultSectionSize()
     editor.set_zoom(1.0)
     assert header.sectionSize(1) == 300
+
+
+def test_unit_menu_converts_temperature_in_detached_sheet(editor, window, qapp, monkeypatch, tmp_path):
+    column = editor.sheet.columns[0]
+    column.unit = "°C"
+    column.values = np.array([-40.0, 0.0, 100.0, np.nan])
+    editor.after_restore()
+    window.detach_tab(editor)
+    index = editor.model.index(UNIT_ROW, 0)
+    qapp.processEvents()
+    rect = editor.frozen.visualRect(index)
+    QTest.mouseClick(editor.frozen.viewport(), Qt.LeftButton, pos=QPoint(rect.right() - 4, rect.center().y()))
+    menu = qapp.activePopupWidget()
+    assert menu is not None
+    temperature = next(action.menu() for action in menu.actions() if action.text() == "Temperature")
+    monkeypatch.setattr(editor, "_confirm_unit_conversion", lambda *_: "convert")
+    next(action for action in temperature.actions() if action.text() == "K").trigger()
+    menu.close()
+    assert column.unit == "K"
+    assert column.values == pytest.approx([233.15, 273.15, 373.15, np.nan], nan_ok=True)
+    window.undo_stack.undo()
+    assert column.unit == "°C" and column.values[0] == -40
+    window.undo_stack.redo()
+    assert column.unit == "K" and column.values[0] == pytest.approx(233.15)
+    path = tmp_path / "converted.xyp"
+    assert window.save_project(path)
+    assert window.open_project(path)
+    reopened = window.project.root.children[0].sheets[0].columns[0]
+    assert reopened.unit == "K" and reopened.values[1] == pytest.approx(273.15)
+
+
+def test_unit_conversion_preserves_formula_and_supports_label_only(editor, window, monkeypatch):
+    column = editor.sheet.columns[1]
+    column.unit = "N"
+    editor.model.setData(editor.model.index(3, 1), "A * 2000")
+    index = editor.model.index(UNIT_ROW, 1)
+    monkeypatch.setattr(editor, "_confirm_unit_conversion", lambda *_: "convert")
+    assert editor.model.setData(index, "kN")
+    assert column.values == pytest.approx([2, 4, 6, 8, 10])
+    editor.model.setData(editor.model.index(data_row(0), 0), "8")
+    assert column.values[0] == pytest.approx(16)
+    monkeypatch.setattr(editor, "_confirm_unit_conversion", lambda *_: "label")
+    assert editor.model.setData(index, "N")
+    assert column.unit == "N" and column.values[0] == pytest.approx(16)
+    window.undo_stack.undo()
+    assert column.unit == "kN"
+
+
+def test_different_quantity_requires_a_formula_for_a_new_column(editor, window, monkeypatch):
+    source = editor.sheet.columns[0]
+    source.unit = "N"
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_: ("A / 2", True))
+    assert editor.change_unit(0, "MPa")
+    assert source.unit == "N" and source.values == pytest.approx([1, 2, 3, 4, 5])
+    target = editor.sheet.columns[-1]
+    assert target.unit == "MPa" and target.formula == "A / 2"
+    assert target.values == pytest.approx([0.5, 1, 1.5, 2, 2.5])
+    window.undo_stack.undo()
+    assert len(editor.sheet.columns) == 3
+    window.undo_stack.redo()
+    assert editor.sheet.columns[-1] is target
 
 
 def test_selected_columns(editor):

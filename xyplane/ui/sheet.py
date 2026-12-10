@@ -9,20 +9,23 @@ refresh_book_editors(window, book, skip=None)           Update every SheetEditor
 """
 
 import numpy as np
-from PySide6.QtCore import QAbstractTableModel, QItemSelection, QItemSelectionModel, QModelIndex, Qt, QTimer, Signal
+from PySide6.QtCore import QAbstractTableModel, QEvent, QItemSelection, QItemSelectionModel, QModelIndex, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QKeySequence, QPainter, QUndoCommand
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu, QPushButton,
-    QSpinBox, QTabBar, QTableView, QToolButton, QVBoxLayout, QWidget,
+    QAbstractItemView, QComboBox, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QMenu,
+    QMessageBox, QPushButton, QSpinBox, QStyle, QStyledItemDelegate, QStyleOption, QStyleOptionViewItem,
+    QTabBar, QTableView, QToolButton, QVBoxLayout, QWidget,
 )
 from shiboken6 import isValid
 
-from xyplane.formula import recalculate
+from xyplane.formula import FormulaError, evaluate, recalculate
 from xyplane.model import ROLES, Column, Sheet
 from xyplane.ui import theme
 from xyplane.ui.commands import Command
+from xyplane.units import UNITS, conversion
 
 HEADER_ROWS = 4
+UNIT_ROW = 1
 ZOOM_RANGE = (0.25, 4.0)
 ROW_HEIGHT, HEADER_HEIGHT, COLUMN_WIDTH = 24, 28, 96
 # Above this many selected cells the statistics wait for the selection to settle, so dragging stays smooth.
@@ -292,6 +295,8 @@ class SheetModel(QAbstractTableModel):
     def setData(self, index, value, role=Qt.EditRole):
         if role != Qt.EditRole or not index.isValid():
             return False
+        if index.row() == UNIT_ROW:
+            return self.editor.change_unit(index.column(), str(value))
         return self.editor.edit_cells([(index.row(), index.column(), str(value))], "Edit cell")
 
     def refresh(self):
@@ -332,6 +337,35 @@ class _ColumnHeader(QHeaderView):
         painter.restore()
 
 
+class _UnitDelegate(QStyledItemDelegate):
+    @staticmethod
+    def button_rect(rect):
+        return rect.adjusted(rect.width() - min(20, rect.width() // 3), 0, 0, 0)
+
+    def paint(self, painter, option, index):
+        cell = QStyleOptionViewItem(option)
+        button = self.button_rect(cell.rect)
+        cell.rect.setRight(button.left() - 1)
+        super().paint(painter, cell, index)
+        background = option.palette.highlight() if option.state & QStyle.State_Selected else index.data(Qt.BackgroundRole)
+        painter.fillRect(button, background)
+        painter.setPen(QColor(theme.LINE))
+        painter.drawLine(button.topLeft(), button.bottomLeft())
+        arrow = QStyleOption()
+        arrow.initFrom(option.widget)
+        arrow.rect = button.adjusted(2, 2, -2, -2)
+        option.widget.style().drawPrimitive(QStyle.PE_IndicatorArrowDown, arrow, painter, option.widget)
+
+    def editorEvent(self, event, model, option, index):
+        if (event.type() == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton
+                and self.button_rect(option.rect).contains(event.position().toPoint())):
+            view = self.parent()
+            view.setCurrentIndex(index)
+            view.editor.choose_unit(index.column(), view.viewport().mapToGlobal(option.rect.bottomLeft()))
+            return True
+        return super().editorEvent(event, model, option, index)
+
+
 class _SheetView(QTableView):
     def __init__(self, editor, frozen=False):
         super().__init__(editor)
@@ -346,6 +380,8 @@ class _SheetView(QTableView):
         self.horizontalHeader().setFixedHeight(HEADER_HEIGHT)
         self.verticalHeader().setDefaultSectionSize(ROW_HEIGHT)
         self.verticalHeader().setSectionResizeMode(QHeaderView.Fixed)
+        if frozen:
+            self.setItemDelegateForRow(UNIT_ROW, _UnitDelegate(self))
 
     def scrollTo(self, index, hint=QAbstractItemView.EnsureVisible):
         if self.frozen and index.row() < HEADER_ROWS:
@@ -422,6 +458,17 @@ class ColumnPanel(QWidget):
         self.role.addItems(ROLES)
         self.long_name = QLineEdit()
         self.unit = QLineEdit()
+        self.choose_unit = QToolButton()
+        self.choose_unit.setText("▾")
+        self.choose_unit.setToolTip("Choose unit")
+        self.choose_unit.setAccessibleName("Choose unit")
+        self.choose_unit.setFixedWidth(24)
+        unit_field = QWidget()
+        unit_row = QHBoxLayout(unit_field)
+        unit_row.setContentsMargins(0, 0, 0, 0)
+        unit_row.setSpacing(4)
+        unit_row.addWidget(self.unit, 1)
+        unit_row.addWidget(self.choose_unit)
         self.format = QComboBox()
         self.format.addItems(["Numeric", "Text"])
         self.decimals = QSpinBox()
@@ -431,7 +478,7 @@ class ColumnPanel(QWidget):
         form.addRow("Name", self.name)
         form.addRow("Role", self.role)
         form.addRow("Long name", self.long_name)
-        form.addRow("Unit", self.unit)
+        form.addRow("Unit", unit_field)
         form.addRow("Format", self.format)
         form.addRow("Decimals", self.decimals)
         layout.addLayout(form)
@@ -446,6 +493,8 @@ class ColumnPanel(QWidget):
         self.name.editingFinished.connect(lambda: self._set("name", self.name.text()))
         self.long_name.editingFinished.connect(lambda: self._set("long_name", self.long_name.text()))
         self.unit.editingFinished.connect(lambda: self._set("unit", self.unit.text()))
+        self.choose_unit.clicked.connect(lambda: self._run(
+            lambda i: editor.choose_unit(i, self.choose_unit.mapToGlobal(self.choose_unit.rect().bottomLeft()))))
         self.role.activated.connect(lambda _: self._set("role", self.role.currentText()))
         self.format.activated.connect(lambda _: self._run(
             lambda i: editor.set_column_type(i, self.format.currentText().lower())))
@@ -479,7 +528,7 @@ class ColumnPanel(QWidget):
         try:
             self.sheet_name.setText(ed.sheet.name)
             has = 0 <= index < len(columns)
-            for w in (self.name, self.role, self.long_name, self.unit, self.format, self.decimals):
+            for w in (self.name, self.role, self.long_name, self.unit, self.choose_unit, self.format, self.decimals):
                 w.setEnabled(has)
             self.title.setText(f"COLUMN {columns[index].name}" if has else "SHEET")
             if has:
@@ -937,6 +986,8 @@ class SheetEditor(QWidget):
         if attr not in ("name", "long_name", "unit", "role"):
             raise ValueError(f"cannot set column attribute {attr!r}")
         c = self.sheet.columns[index]
+        if attr == "unit":
+            return self.change_unit(index, value)
         if attr == "name":
             value = value.strip()
             if not value or any(o is not c and o.name == value for o in self.sheet.columns):
@@ -945,6 +996,83 @@ class SheetEditor(QWidget):
         if attr == "role" and value not in ROLES:
             raise ValueError(f"unknown column role: {value!r}")
         return self._commit(f"Change column {attr.replace('_', ' ')}", lambda: setattr(c, attr, value))
+
+    def choose_unit(self, index, pos):
+        sheet, column = self.sheet, self.sheet.columns[index]
+        menu = QMenu(self)
+        groups = {}
+
+        def use(unit):
+            if self.sheet is sheet:
+                for i, current in enumerate(sheet.columns):
+                    if current is column:
+                        self.change_unit(i, unit)
+                        break
+
+        for name, unit in UNITS.items():
+            if unit.group not in groups:
+                groups[unit.group] = menu.addMenu(unit.group)
+            action = groups[unit.group].addAction(name)
+            action.setCheckable(True)
+            action.setChecked(name == column.unit)
+            action.triggered.connect(lambda _=False, value=name: use(value))
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.popup(pos)
+
+    def change_unit(self, index, name):
+        column = self.sheet.columns[index]
+        name = name.strip()
+        if name == column.unit:
+            return False
+        source, target = UNITS.get(column.unit), UNITS.get(name)
+        if source is None or target is None or not column.is_numeric:
+            return self._commit("Change unit label", lambda: setattr(column, "unit", name))
+        if source.group != target.group:
+            return self._unit_formula_column(name)
+        if not column.formula and np.isnan(column.values).all():
+            return self._commit("Change unit label", lambda: setattr(column, "unit", name))
+
+        scale, shift = conversion(source, target)
+        choice = self._confirm_unit_conversion(column, name, scale, shift)
+        if choice == "label":
+            return self._commit("Change unit label", lambda: setattr(column, "unit", name))
+        if choice != "convert":
+            return False
+
+        def convert():
+            column.unit = name
+            if column.formula:
+                column.formula = f"({column.formula}) * {scale!r} + ({shift!r})"
+            else:
+                column.values = column.values * scale + shift
+
+        return self._commit("Convert column units", convert)
+
+    def _confirm_unit_conversion(self, column, name, scale, shift):
+        dialog = QMessageBox(QMessageBox.Question, "Change unit", f"{column.name}: {column.unit} → {name}",
+                             QMessageBox.NoButton, self)
+        dialog.setInformativeText(f"Multiply each value by {scale:g} and add {shift:g}.")
+        convert = dialog.addButton("Convert values", QMessageBox.AcceptRole)
+        label = dialog.addButton("Label only", QMessageBox.ActionRole)
+        cancel = dialog.addButton(QMessageBox.Cancel)
+        dialog.setDefaultButton(cancel)
+        dialog.exec()
+        return {convert: "convert", label: "label"}.get(dialog.clickedButton())
+
+    def _unit_formula_column(self, name):
+        text, ok = QInputDialog.getText(self, "Create formula column",
+                                        f"Formula for the new column ({name})")
+        if not ok:
+            return False
+        text = text.strip().removeprefix("=").strip()
+        try:
+            evaluate(text, self.sheet)
+        except FormulaError as error:
+            self.window.status_message(str(error))
+            return False
+        column = _new_column(self.sheet)
+        column.unit, column.formula = name, text
+        return self._commit("Create formula column", lambda: self.sheet.columns.append(column))
 
     def set_column_type(self, index, kind):
         c = self.sheet.columns[index]
