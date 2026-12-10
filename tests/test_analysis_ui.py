@@ -91,8 +91,8 @@ def test_install_fills_menus(window):
     assert doe_menu["Optimize"] == ["Optimum Settings…", "Desirability…"]
     rel_menu = {a.text(): [i.text() for i in a.menu().actions()] if a.menu() else None
                 for a in window.menu("Reliability").actions()}
-    assert list(rel_menu) == ["Recent", "Life Data", "Fatigue", "Probability Plot…",
-                              "Reliability and Hazard Plots…", "Accelerated Life…",
+    assert list(rel_menu) == ["Recent", "Life Data", "Probability Plot…",
+                              "Reliability and Hazard Plots…", "Accelerated Life…", "Fatigue",
                               "Degradation Analysis…", "Reliability Growth…", "System Reliability…"]
     assert rel_menu["Life Data"] == ["Weibull Analysis…", "Distribution Comparison…"]
     assert len(rel_menu["Fatigue"]) == 3

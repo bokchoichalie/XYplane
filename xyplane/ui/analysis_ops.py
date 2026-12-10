@@ -1401,4 +1401,4 @@ OPS = {op_id: _BY_ID[op_id] for op_id in _ORDER}
 SUBMENUS = {"Analyze": ("Recent", "Fitting", "Signal", "Calculus", "Peaks", "Curves", "Data Reduction"),
             "Statistics": ("Recent", "Descriptive", "Tests", "ANOVA", "Multivariate"),
             "DOE": ("Recent", "Create Design", "Modify Design", "Analyze", "Plots", "Optimize"),
-            "Reliability": ("Recent", "Life Data", "Fatigue")}
+            "Reliability": ("Recent",)}

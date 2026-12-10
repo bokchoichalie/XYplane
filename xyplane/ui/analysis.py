@@ -459,8 +459,12 @@ def install(window):
         command_id = f"analysis.{op.id}"
         reg(Command(command_id, f"{op.title}…", "", "", op.tip,
                     lambda o=op: run_command(window, o), lambda o=op: _available(window, o)))
-        # A group of None puts the item straight into the menu, after its submenus.
-        target = submenus[op.menu] if op.menu[1] is not None else window.menu(op.menu[0])
+        menu_name, group = op.menu
+        target = window.menu(menu_name)
+        if group is not None:
+            if op.menu not in submenus:
+                submenus[op.menu] = target.addMenu(group)
+            target = submenus[op.menu]
         target.addAction(window.commands.action(command_id))
     doe_ops.install_modify(window, submenus["DOE", "Modify Design"])
 

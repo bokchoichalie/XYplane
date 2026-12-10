@@ -22,6 +22,7 @@
 - Overview에서 선택한 그래프에 포인터, 축 이동·확대, 글자와 도형 도구를 쓴다. Fit page는 Free에서 해당 카드를 화면에 맞추고 Grid에서는 카드가 보이도록 스크롤한다. 그래프 편집은 프로젝트 Undo에 기록한다.
 - PCA 분석은 점수·적재·바이플롯·스크리 중 하나를 그린다. 선택판에서도 네 종류를 고를 수 있다.
 - 빈 프로젝트에서 DOE 계획의 미리보기를 열 수 있다. 계획 Book은 Apply에서만 생성한다. 기존 계획을 다시 적용할 때 새 인자 이름이 사용자 열과 겹치면 오류를 표시하고 기존 데이터와 Undo/Redo 기록을 보존한다.
+- Reliability 메뉴에서 Probability Plot, Reliability and Hazard Plots, Accelerated Life 뒤에 Fatigue 하위 메뉴를 둔다. 독립 창과 Overview에서 같은 순서를 확인했다.
 - Properties의 Plot type에서 통계 그래프를 고르면 원본 시트의 열로 현재 탭을 변환한다. 여러 계열과 축 설정을 Undo 한 번으로 되돌릴 수 있다.
 - 끝난 웨이브: 1, 1b, 2, 3, 4, 5. 최종 offscreen 전체 테스트 697개 통과.
 
@@ -106,7 +107,7 @@
 | B3 | 탭 떼어 내기(별도 창) | `ui/mainwindow.py` `_DetachedWindow` | 독립 창 후속 수정 완료 |
 | B4 | 트리에서 항목 삭제를 undo로 되돌리기, Delete 키, Book 삭제 시 그래프 목록 | `ui/mainwindow.py` `RemoveNodesCommand` | 완료 |
 | C1 | DOE 메뉴: 계획, 다구치, 반응표면, 최적화 | `calc/doe.py`, `ui/doe_ops.py`, `ui/analysis.py`, `ui/analysis_panel.py` | 완료. 빈 프로젝트의 계획 미리보기, Apply Undo/Redo, .xyp 재열기 및 기존 열과의 인자 이름 충돌 검증 |
-| C2 | Reliability 메뉴: Weibull, 확률지, 가속 수명, 피로 S–N, 열화, 신뢰성 성장, 시스템 | `calc/reliability.py`, `ui/reliability_ops.py` | 완료 |
+| C2 | Reliability 메뉴: Weibull, 확률지, 가속 수명, 피로 S–N, 열화, 신뢰성 성장, 시스템 | `calc/reliability.py`, `ui/reliability_ops.py`, `ui/analysis.py`, `ui/analysis_ops.py` | 완료. 설계 순서대로 메뉴를 배치하고 독립 창·Overview에서 확인 |
 | C3 | Statistics ▸ Multivariate: PCA, 계층 군집, K-means, LDA, PLS, 상관 행렬 | `calc/multivariate.py`, `ui/analysis_ops.py` | 완료 |
 | C4 | Weibull 확률지, 등고선·반응표면, 파레토 2종, PCA 점수·적재·바이플롯·스크리, 덴드로그램, 산점도 행렬, 주효과·교호작용 | `plot/statistical.py`, `plot/render.py`, `ui/picker.py`, `ui/properties.py`, 분석 모듈 | 완료. Properties에서 현재 그래프 전환과 한 단계 Undo/Redo 검증 |
 | D1 | 좁은 창과 배율(100/125/150%) 글자 잘림 테스트와 수정 | `ui/graph.py`, `ui/mainwindow.py`, `tests/test_window_scaling.py` | 페이지 막대·패널 축약과 24개 조합 검증 완료. 실제 Windows 모니터 간 전환 검증 대기 |
@@ -124,7 +125,6 @@
 ## 8. 알려진 작은 문제
 
 - Taguchi L8, L16, L27에서 다섯째 이후 인자의 열 순서는 선형 그래프 관례로 정했고 표 출처로 확인하지 않았다(`calc/doe.py` `_TAGUCHI_ORDER`).
-- Reliability 메뉴에서 하위 메뉴 없는 항목이 하위 메뉴 뒤에 나온다.
 - 분석이 만든 그래프는 트리에만 더하고 탭을 열지 않는다.
 - Overview에서 여러 그래프를 고르면 마지막으로 고른 그래프가 Properties 대상이다.
 - 떨어진 창에는 ANALYSIS 패널과 상태 줄이 없다. 메인 창의 것을 쓴다.
