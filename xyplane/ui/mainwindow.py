@@ -338,7 +338,6 @@ class ProjectPanel(_Panel):
 
 
 class AssistantPanel(_Panel):
-    """Placeholder for the assistant. It starts collapsed and holds no chat yet."""
 
     collapsed_changed = Signal(bool)
 
@@ -350,12 +349,21 @@ class AssistantPanel(_Panel):
         self._toggle.setAccessibleName("Show or hide Assistant")
         self._toggle.clicked.connect(lambda: self.set_collapsed(not self._collapsed))
         self.header_layout.addWidget(self._toggle)
-        self._hint = QLabel("Coming later")
+        self._hint = QLabel("Configure a provider in Settings to start.")
         self._hint.setObjectName("EmptyHint")
         self._hint.setAlignment(Qt.AlignCenter)
         self.body.addWidget(self._hint, 1)
+        self.content = self._hint
+        self.header.installEventFilter(self)
+        self.title.setAttribute(Qt.WA_TransparentForMouseEvents)
         self._collapsed = False
         self.set_collapsed(True)
+
+    def eventFilter(self, obj, event):
+        if obj is self.header and event.type() == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton:
+            self.set_collapsed(not self.collapsed)
+            return True
+        return super().eventFilter(obj, event)
 
     @property
     def collapsed(self):
@@ -365,7 +373,7 @@ class AssistantPanel(_Panel):
         changed = collapsed != self._collapsed
         self._collapsed = collapsed
         self._toggle.setText("\u25b8" if collapsed else "\u25be")
-        self._hint.setVisible(not collapsed)
+        self.content.setVisible(not collapsed)
         self.setMaximumHeight(self.header.height() if collapsed else 16777215)
         self.setMinimumHeight(self.header.height() if collapsed else 120)
         if changed:
@@ -566,6 +574,7 @@ class MainWindow(QMainWindow):
 
     project_changed = Signal(object)
     current_editor_changed = Signal(object)
+    closing = Signal()
 
     def __init__(self, project=None):
         super().__init__()
@@ -1355,6 +1364,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         if self.confirm_discard():
+            self.closing.emit()
             for win in list(self._detached.values()):
                 self._discard_detached(win)
             super().closeEvent(event)

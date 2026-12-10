@@ -20,7 +20,7 @@ def test_graph_window_layout_at_scale(scale):
 def check_layout(scale):
     from PySide6.QtGui import QFont, QFontDatabase, QFontInfo, QRegion
     from PySide6.QtWidgets import QApplication
-    from xyplane.ui import analysis, board, graph, importer, sheet, statusbar, theme
+    from xyplane.ui import analysis, assistant, board, graph, importer, sheet, statusbar, theme
     from xyplane.ui.mainwindow import MainWindow
 
     app = QApplication([])
@@ -36,7 +36,7 @@ def check_layout(scale):
         for module in (graph, sheet):
             module.install(window)
         graph.install_kind_buttons(window)
-        for module in (board, importer, analysis, statusbar):
+        for module in (board, importer, analysis, statusbar, assistant):
             module.install(window)
         editor = window.open_item(window.new_item("graph"))
         bar, props = editor.page_bar, editor.properties

@@ -35,7 +35,7 @@ def main():
         step("Loading interface…", 25)
         from xyplane.ui.mainwindow import MainWindow
 
-        from xyplane.ui import analysis, board, graph, importer, sheet, statusbar
+        from xyplane.ui import analysis, assistant, board, graph, importer, sheet, statusbar
 
         step("Preparing the project…", 60)
         window = MainWindow()
@@ -44,7 +44,7 @@ def main():
         for module in (graph, sheet):
             module.install(window)
         graph.install_kind_buttons(window)
-        for module in (board, importer, analysis, statusbar):
+        for module in (board, importer, analysis, statusbar, assistant):
             module.install(window)
         step("Opening the window…", 90)
         window.show()
