@@ -362,6 +362,36 @@ def test_stats_clear_when_selection_goes_away(editor, window):
     assert editor.last_stats is None and seen[-1] == {}
 
 
+def test_frozen_metadata_stays_editable_and_aligned_after_scrolling(editor, window, qapp):
+    editor.sheet.columns = [Column(str(i), np.arange(200.0)) for i in range(24)]
+    editor.after_restore()
+    window.detach_tab(editor)
+    qapp.processEvents()
+    body, frozen = editor.view, editor.frozen
+    body.scrollToBottom()
+    body.horizontalScrollBar().setValue(350)
+    assert body.rowAt(0) > HEADER_ROWS
+    assert frozen.rowAt(0) == 0
+    assert frozen.rowAt(frozen.viewport().height() - 1) == HEADER_ROWS - 1
+    assert body.columnViewportPosition(8) == frozen.columnViewportPosition(8)
+    assert body.viewport().mapToGlobal(body.visualRect(editor.model.index(199, 8)).topLeft()).x() == (
+        frozen.viewport().mapToGlobal(frozen.visualRect(editor.model.index(0, 8)).topLeft()).x())
+    frozen.setColumnWidth(8, 180)
+    assert body.columnWidth(8) == 180
+    body.setCurrentIndex(editor.model.index(199, 8))
+    assert frozen.rowAt(0) == 0
+    index = editor.model.index(0, 8)
+    frozen.setCurrentIndex(index)
+    assert editor.model.setData(index, "Temperature")
+    assert editor.sheet.columns[8].long_name == "Temperature"
+    window.undo_stack.undo()
+    assert editor.sheet.columns[8].long_name == ""
+    window.undo_stack.redo()
+    assert editor.sheet.columns[8].long_name == "Temperature"
+    editor.set_zoom(1.5)
+    assert frozen.rowAt(frozen.viewport().height() - 1) == HEADER_ROWS - 1
+
+
 def test_zoom_keeps_user_column_widths(editor):
     header = editor.view.horizontalHeader()
     header.resizeSection(1, 300)

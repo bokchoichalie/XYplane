@@ -333,9 +333,11 @@ class _ColumnHeader(QHeaderView):
 
 
 class _SheetView(QTableView):
-    def __init__(self, editor):
+    def __init__(self, editor, frozen=False):
         super().__init__()
         self.editor = editor
+        self.frozen = frozen
+        self.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.setHorizontalHeader(_ColumnHeader(self))
         self.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.setSelectionBehavior(QAbstractItemView.SelectItems)
@@ -345,6 +347,15 @@ class _SheetView(QTableView):
         self.verticalHeader().setDefaultSectionSize(ROW_HEIGHT)
         self.verticalHeader().setSectionResizeMode(QHeaderView.Fixed)
 
+    def scrollTo(self, index, hint=QAbstractItemView.EnsureVisible):
+        if self.frozen and index.row() < HEADER_ROWS:
+            bar = self.editor.view.horizontalScrollBar()
+            left = self.columnViewportPosition(index.column())
+            right = left + self.columnWidth(index.column()) - self.editor.view.viewport().width()
+            bar.setValue(bar.value() + (left if left < 0 else max(right, 0)))
+        elif not self.frozen and index.row() >= HEADER_ROWS:
+            super().scrollTo(index, hint)
+
     def wheelEvent(self, event):
         if event.modifiers() & Qt.ControlModifier:
             steps = event.angleDelta().y() / 120.0
@@ -352,10 +363,25 @@ class _SheetView(QTableView):
                 self.editor.set_zoom(self.editor.zoom_factor() * 1.1 ** steps)
             event.accept()
             return
-        super().wheelEvent(event)
+        if self.frozen:
+            self.editor.view.wheelEvent(event)
+        else:
+            super().wheelEvent(event)
 
     def keyPressEvent(self, event):
         ed = self.editor
+        index = self.currentIndex()
+        if index.isValid() and event.modifiers() == Qt.NoModifier:
+            if self.frozen and index.row() == HEADER_ROWS - 1 and event.key() == Qt.Key_Down:
+                target, row = ed.view, HEADER_ROWS
+            elif not self.frozen and index.row() == HEADER_ROWS and event.key() == Qt.Key_Up:
+                target, row = ed.frozen, HEADER_ROWS - 1
+            else:
+                target = None
+            if target is not None and row < self.model().rowCount():
+                target.setCurrentIndex(self.model().index(row, index.column()))
+                target.setFocus()
+                return
         if event.matches(QKeySequence.Copy):
             ed.copy_selection()
         elif event.matches(QKeySequence.Cut):
@@ -366,6 +392,9 @@ class _SheetView(QTableView):
             ed.clear_selection()
         else:
             super().keyPressEvent(event)
+            if self.frozen and self.currentIndex().row() >= HEADER_ROWS:
+                ed.view.setFocus()
+                ed.view.scrollTo(self.currentIndex())
 
 
 # Properties
@@ -490,6 +519,19 @@ class SheetEditor(QWidget):
         self.model = SheetModel(self)
         self.view = _SheetView(self)
         self.view.setModel(self.model)
+        self.frozen = _SheetView(self, frozen=True)
+        self.frozen.setModel(self.model)
+        self.frozen.setSelectionModel(self.view.selectionModel())
+        self.frozen.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.frozen.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.frozen.setAutoScroll(False)
+        self.view.horizontalHeader().hide()
+        for source, target in ((self.frozen, self.view), (self.view, self.frozen)):
+            source.horizontalHeader().sectionResized.connect(
+                lambda col, old, width, dest=target: dest.setColumnWidth(col, width))
+        self.view.horizontalScrollBar().valueChanged.connect(self.frozen.horizontalHeader().setOffset)
+        self.model.modelReset.connect(self._size_frozen_rows)
+        self._size_frozen_rows()
         self._zoom = 1.0
         self._base_font = QFont(self.view.font())
         self._stats_timer = QTimer(self)
@@ -499,6 +541,7 @@ class SheetEditor(QWidget):
         self._shown = self.sheet
         self.model.shape = (self.model.rowCount(), self.model.columnCount())
         self.view.customContextMenuRequested.connect(self._show_context_menu)
+        self.frozen.customContextMenuRequested.connect(self._show_context_menu)
         self.view.selectionModel().selectionChanged.connect(lambda *_: self._on_selection())
         self.view.selectionModel().currentChanged.connect(lambda *_: self._update_panel())
 
@@ -547,6 +590,7 @@ class SheetEditor(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         layout.addWidget(self.source_bar)
+        layout.addWidget(self.frozen)
         layout.addWidget(self.view, 1)
         layout.addWidget(bar)
 
@@ -923,8 +967,9 @@ class SheetEditor(QWidget):
         col = self.current_column()
         if col >= 0:
             index = self.model.index(3, col)
-            self.view.setCurrentIndex(index)
-            self.view.edit(index)
+            self.frozen.setCurrentIndex(index)
+            self.frozen.setFocus()
+            self.frozen.edit(index)
 
     def recalculate(self):
         return self._commit("Recalculate", lambda: None)
@@ -933,6 +978,16 @@ class SheetEditor(QWidget):
 
     def zoom_factor(self):
         return self._zoom
+
+    def _size_frozen_rows(self):
+        for row in range(HEADER_ROWS):
+            self.view.hideRow(row)
+        header = self.frozen.verticalHeader()
+        width = max(header.sizeHint().width(), self.view.verticalHeader().sizeHint().width())
+        for view in (self.view, self.frozen):
+            view.verticalHeader().setFixedWidth(width)
+        height = sum(self.frozen.rowHeight(row) for row in range(HEADER_ROWS))
+        self.frozen.setFixedHeight(self.frozen.horizontalHeader().height() + height + 2 * self.frozen.frameWidth())
 
     def set_zoom(self, factor):
         """Scale the font and the row, header and default column sizes. Sizes the user dragged stay as they are."""
@@ -946,18 +1001,23 @@ class SheetEditor(QWidget):
         else:
             font.setPixelSize(max(round(self._base_font.pixelSize() * factor), 1))
         header_h, header_v = self.view.horizontalHeader(), self.view.verticalHeader()
-        for widget in (self.view, header_h, header_v):
+        for widget in (self.view, header_h, header_v, self.frozen, self.frozen.horizontalHeader(),
+                       self.frozen.verticalHeader()):
             widget.setFont(font)
         header_v.setDefaultSectionSize(round(ROW_HEIGHT * factor))
         header_h.setFixedHeight(round(HEADER_HEIGHT * factor))
+        self.frozen.horizontalHeader().setFixedHeight(round(HEADER_HEIGHT * factor))
+        self.frozen.verticalHeader().setDefaultSectionSize(round(ROW_HEIGHT * factor))
         # setDefaultSectionSize resets every section, so the widths the user set are put back at the new scale.
         old_default = header_h.defaultSectionSize()
         custom = {i: header_h.sectionSize(i) for i in range(header_h.count())
                   if header_h.sectionSize(i) != old_default}
         ratio = factor / old_zoom
         header_h.setDefaultSectionSize(round(COLUMN_WIDTH * factor))
+        self.frozen.horizontalHeader().setDefaultSectionSize(header_h.defaultSectionSize())
         for i, width in custom.items():
             header_h.resizeSection(i, max(round(width * ratio), 1))
+        self._size_frozen_rows()
         self.zoom_changed.emit(factor)
 
     def zoom_fit(self):
@@ -1052,19 +1112,20 @@ class SheetEditor(QWidget):
 
     def _show_context_menu(self, pos):
         menu = QMenu(self)
-        for text, run in (("Cut", self.cut_selection), ("Copy", self.copy_selection),
+        for item in (("Cut", self.cut_selection), ("Copy", self.copy_selection),
                           ("Paste", lambda: self.paste_text(QGuiApplication.clipboard().text())),
                           ("Delete", self.clear_selection), None,
                           ("Insert rows", self.insert_rows), ("Delete rows", self.delete_rows), None,
                           ("Add column", self.add_column), ("Delete columns", self.delete_columns)):
-            if run is None:
+            if item is None:
                 menu.addSeparator()
             else:
+                text, run = item
                 menu.addAction(text).triggered.connect(lambda _=False, f=run: f())
         roles = menu.addMenu("Set as")
         for role in ROLES:
             roles.addAction(role).triggered.connect(lambda _=False, r=role: self.set_role(r))
-        menu.popup(self.view.viewport().mapToGlobal(pos))
+        menu.popup(self.sender().viewport().mapToGlobal(pos))
 
     # Window
 
