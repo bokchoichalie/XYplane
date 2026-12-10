@@ -146,8 +146,10 @@ class _ProjectTree(QTreeWidget):
 
     def mimeData(self, items):
         data = QMimeData()
-        ids = [item.data(0, Qt.UserRole).id for item in items]
-        data.setData(NODE_MIME, "\n".join(ids).encode("utf-8"))
+        nodes = [item.data(0, Qt.UserRole) for item in items]
+        ids = [node.id for node in nodes if node is not None]
+        if ids:
+            data.setData(NODE_MIME, "\n".join(ids).encode("utf-8"))
         return data
 
     def mimeTypes(self):
@@ -598,6 +600,7 @@ class MainWindow(QMainWindow):
         self._badges = None
         self._overview = None
         self._overview_factory = None
+        self._overview_tree_item = None
         self._overview_on = False
 
         self.commands = CommandRegistry(self)
@@ -744,6 +747,8 @@ class MainWindow(QMainWindow):
     def register_overview(self, factory):
         """Use factory(window) -> QWidget as the Overview workspace. It is built when Overview is first turned on."""
         self._overview_factory = factory
+        if self._overview_tree_item is None:
+            self._add_overview_tree_item()
         self.commands.refresh()
 
     @property
@@ -1206,7 +1211,23 @@ class MainWindow(QMainWindow):
         """Rebuild the tree from the project."""
         self._tree.clear()
         self._tree_items.clear()
+        self._overview_tree_item = None
         self._add_children(None, self._project.root)
+        if self._overview_factory is not None:
+            self._add_overview_tree_item()
+
+    def _add_overview_tree_item(self):
+        item = QTreeWidgetItem(["Overview"])
+        item.setIcon(0, theme.icon("Board"))
+        item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+        self._tree.addTopLevelItem(item)
+        self._overview_tree_item = item
+
+    def _open_tree_item(self, item, _column):
+        if item is self._overview_tree_item:
+            self.set_overview(True)
+        else:
+            self.open_item(item.data(0, Qt.UserRole))
 
     def push_add_nodes(self, nodes, text, folder=None):
         """Add nodes to `folder` (default: target_folder()) as one undo step named `text`, and select the first."""
@@ -1330,7 +1351,8 @@ class MainWindow(QMainWindow):
         return bool(self.push_remove_nodes(nodes))
 
     def delete_selected_items(self):
-        return self.delete_items([i.data(0, Qt.UserRole) for i in self._tree.selectedItems()])
+        return self.delete_items([i.data(0, Qt.UserRole) for i in self._tree.selectedItems()
+                                  if i is not self._overview_tree_item])
 
     def _confirm_delete(self, used):
         """Ask before deleting Books that graphs use. `used` maps a Book name to the names of those graphs."""
@@ -1350,7 +1372,7 @@ class MainWindow(QMainWindow):
 
     def _tree_menu(self, pos):
         item = self._tree.itemAt(pos)
-        if item is None:
+        if item is None or item is self._overview_tree_item:
             return
         if not item.isSelected():
             self._tree.setCurrentItem(item)
@@ -1427,7 +1449,7 @@ class MainWindow(QMainWindow):
     # The commands are registered before the body exists, so these read state that may not be there yet.
     def _has_tree_selection(self):
         tree = getattr(self, "_tree", None)
-        return tree is not None and bool(tree.selectedItems())
+        return tree is not None and any(i is not self._overview_tree_item for i in tree.selectedItems())
 
     def _can_detach_current(self):
         return (self._active_tabs is not None and self._active_detached is None and not self._overview_on
@@ -1512,8 +1534,9 @@ class MainWindow(QMainWindow):
             "file.new_folder", "file.new_book", "file.new_graph", "file.new_note", "file.new_board")]
         self._project_panel = ProjectPanel(add_actions)
         self._tree = self._project_panel.tree
-        self._tree.itemActivated.connect(lambda item, _: self.open_item(item.data(0, Qt.UserRole)))
-        self._tree.itemDoubleClicked.connect(lambda item, _: self.open_item(item.data(0, Qt.UserRole)))
+        self._tree.itemActivated.connect(self._open_tree_item)
+        self._tree.itemDoubleClicked.connect(self._open_tree_item)
+        self._tree.itemClicked.connect(lambda item, _: self.set_overview(True) if item is self._overview_tree_item else None)
         self._tree.delete_requested.connect(self.delete_selected_items)
         self._tree.itemSelectionChanged.connect(self.commands.refresh)
         self._tree.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -1695,9 +1718,9 @@ class MainWindow(QMainWindow):
         item.setData(0, Qt.UserRole, node)
         if parent_item is None:
             if index is None:
-                self._tree.addTopLevelItem(item)
-            else:
-                self._tree.insertTopLevelItem(index, item)
+                index = (self._tree.indexOfTopLevelItem(self._overview_tree_item) if self._overview_tree_item
+                         else self._tree.topLevelItemCount())
+            self._tree.insertTopLevelItem(index, item)
         elif index is None:
             parent_item.addChild(item)
         else:

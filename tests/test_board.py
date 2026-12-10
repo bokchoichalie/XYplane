@@ -19,7 +19,7 @@ from xyplane.ui import properties as props_mod
 from xyplane.ui.board import BoardEditor
 from xyplane.ui.graph import GraphEditor, install as install_graph
 from xyplane.ui.commands import CommandButton
-from xyplane.ui.mainwindow import NODE_MIME, MainWindow
+from xyplane.ui.mainwindow import NODE_MIME, MainWindow, dragged_node_ids
 
 
 @pytest.fixture(scope="session")
@@ -752,6 +752,30 @@ def test_overview_toggle_lists_all_graphs_and_returns_to_the_tab(window):
     action.trigger()
     assert not window.overview_active and not action.isChecked()
     assert window.current_editor() is tab and window._center.currentWidget() is window._tab_split
+
+
+def test_tree_overview_is_a_view_and_survives_project_reload(window, tmp_path):
+    editor = window.open_item(window.board)
+    tree = window._tree
+    item = window._overview_tree_item
+    count = window.undo_stack.count()
+    tree.setCurrentItem(item)
+    tree.itemClicked.emit(item, 0)
+    assert window.overview_active and editor in window.all_editors()
+    assert not window.commands.action("tree.delete").isEnabled()
+    assert not window.delete_selected_items() and window.undo_stack.count() == count
+    graph = window.graphs[0]
+    assert dragged_node_ids(tree.mimeData([item, window._tree_items[graph.id]])) == [graph.id]
+    window.set_overview(False)
+    assert window.current_editor() is editor
+    path = tmp_path / "board.xyp"
+    assert window.save_project(path)
+    assert all(node.name != "Overview" for node in xypfile.load(path).root.children)
+    assert window.open_project(path)
+    item = window._overview_tree_item
+    assert tree.topLevelItem(tree.topLevelItemCount() - 1) is item
+    tree.itemActivated.emit(item, 0)
+    assert window.overview_active and not window.all_editors()
 
 
 def test_overview_works_without_open_tabs_and_open_item_leaves_it(window):
