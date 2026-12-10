@@ -3,7 +3,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QUndoCommand
 from PySide6.QtWidgets import QApplication, QLabel
 
@@ -11,7 +11,7 @@ from xyplane import xypfile
 from xyplane.model import Book, Folder, Project
 from xyplane.ui import theme
 from xyplane.ui.commands import Command, CommandButton
-from xyplane.ui.mainwindow import MainWindow, iter_nodes, kind_of
+from xyplane.ui.mainwindow import MainWindow, graphs_using_book, iter_nodes, kind_of
 from xyplane.ui.splash import SplashScreen, animations_enabled
 
 
@@ -707,3 +707,495 @@ def test_tree_badges_put_a_number_left_of_the_icon(window):
     assert window._tree_items[graph.id].icon(0).actualSize(window._tree.iconSize()).width() == wide
     window.set_tree_badges(None)
     assert window._tree.iconSize().width() == 16
+
+
+# Detached windows
+
+class FakeEditor(QLabel):
+    def __init__(self, kind, text="editor"):
+        super().__init__(text)
+        self.editor_kind = kind
+        self.props = QLabel(f"props {text}")
+
+    def properties_widget(self):
+        return self.props
+
+
+@pytest.fixture
+def kinds_window(window):
+    for kind in ("book", "graph", "note"):
+        window.register_editor(kind, lambda item, win, k=kind: FakeEditor(k, item.name))
+    return window
+
+
+def activate(win):
+    QApplication.sendEvent(win, QEvent(QEvent.WindowActivate))
+
+
+def test_tab_menu_moves_the_tab_to_a_new_window(kinds_window):
+    window = kinds_window
+    a, b = open_books(window, 2)
+    menu = window.tab_menu(window._tabs, 0)
+    next(x for x in menu.actions() if x.text() == "Move to new window").trigger()
+    [win] = window.detached_windows
+    assert win.editor is a and window._tabs.count() == 1 and window._tabs.widget(0) is b
+    assert win.isVisible() and win.windowTitle() == "Book 1 - XYplane"
+    assert sorted(window.open_items()) == sorted(n.id for n in window.project.root.children)
+    assert window.detach_tab(a) is None
+
+
+def test_detached_window_is_current_editor_and_owns_properties(kinds_window):
+    window = kinds_window
+    a, b = open_books(window, 2)
+    assert window._properties.widget is b.props
+    win = window.detach_tab(b)
+    assert window.current_editor() is b
+    assert win.properties.widget is b.props and window._properties.widget is a.props
+    assert win.centralWidget().isAncestorOf(b) and b.isVisible()
+    seen = []
+    window.current_editor_changed.connect(seen.append)
+    window._set_active(window._tabs)
+    assert window.current_editor() is a and seen[-1] is a and window._properties.widget is a.props
+    activate(win)
+    assert window.current_editor() is b and seen[-1] is b
+    assert window.commands.get("window.return").is_enabled()
+    assert not window.commands.get("window.detach").is_enabled()
+
+
+def test_detached_window_toolbar_follows_its_editor_kind(kinds_window):
+    window = kinds_window
+    window.commands.register(Command("test.book", "B", "", "", "", lambda: None))
+    window.commands.register(Command("test.graph", "G", "", "", "", lambda: None))
+    window.add_to_toolbar("test.book", "book")
+    window.add_to_toolbar("test.graph", "graph")
+    book = window.open_item(window.new_item("book"))
+    window.open_item(window.new_item("graph"))
+    win = window.detach_tab(book)
+    buttons = {b.command.text: act.isVisible() for act in win.toolbar.actions()
+               if isinstance(b := win.toolbar.widgetForAction(act), CommandButton)}
+    assert buttons["B"] and not buttons["G"]
+    assert win.return_button.text() == "Return to main window"
+    # The main toolbar follows the current editor, which is the detached one now.
+    assert window._kind_toolbar_actions["book"][0].isVisible()
+    window._set_active(window._tabs)
+    assert window._kind_toolbar_actions["graph"][0].isVisible()
+    assert not window._kind_toolbar_actions["book"][0].isVisible()
+
+
+def test_return_to_main_and_closing_the_window_bring_the_tab_back(kinds_window):
+    window = kinds_window
+    a, b = open_books(window, 2)
+    win = window.detach_tab(a)
+    assert window.return_to_main(win)
+    assert window.detached_windows == [] and window._tabs.count() == 2
+    assert window._tabs.tabText(window._tabs.indexOf(a)) == "Book 1"
+    assert window.current_editor() is a and window._properties.widget is a.props
+    win = window.detach_tab(a)
+    win.close()
+    assert window.detached_windows == [] and window._tabs.indexOf(a) >= 0
+    assert not window.return_to_main()
+    window.detach_tab(b)
+    assert window.return_to_main()
+    assert window._tabs.count() == 2
+
+
+def test_detaching_the_last_tab_leaves_an_empty_center(kinds_window):
+    window = kinds_window
+    [a] = open_books(window, 1)
+    window.detach_tab(a)
+    assert window._tabs.count() == 0 and window._center.currentIndex() == 0
+    assert window.current_editor() is a
+    window.return_to_main(a)
+    assert window._tabs.count() == 1 and window._center.currentIndex() == 1
+
+
+def test_opening_a_detached_item_raises_its_window(kinds_window):
+    window = kinds_window
+    node = window.new_item("book")
+    editor = window.open_item(node)
+    win = window.detach_tab(editor)
+    window._set_active(window._tabs)
+    assert window.open_item(node) is editor
+    assert window.current_editor() is editor and window._tabs.count() == 0
+    other = window.open_item(window.new_item("book"))
+    assert window.current_editor() is other and win.isVisible()
+
+
+def test_drop_outside_the_window_detaches(kinds_window):
+    from PySide6.QtCore import QPoint
+    window = kinds_window
+    a, b = open_books(window, 2)
+    assert window.can_drop_tab(a, None, "window")
+    assert not window.drop_tab_outside(a, window.frameGeometry().center())
+    assert not window.detached_windows
+    assert window.drop_tab_outside(a, QPoint(-3000, -2000))
+    [win] = window.detached_windows
+    assert win.editor is a and win.pos().x() < -2900
+    # A point inside a detached window is not outside.
+    assert not window.drop_tab_outside(b, win.frameGeometry().center())
+    assert not window.can_drop_tab(a, None, "window")
+
+
+def test_detach_works_with_split_areas(kinds_window):
+    window = kinds_window
+    w = open_books(window, 4)
+    window.drop_tab(w[3], window.tab_areas[0], "right")
+    window.drop_tab(w[2], window.tab_areas[0], "bottom")
+    assert len(window.tab_areas) == 3
+    assert window.detach_tab(w[3]) is not None
+    assert len(window.tab_areas) == 2 and sum(a.count() for a in window.tab_areas) == 3
+    assert window.detach_tab(w[2]) is not None
+    window.return_to_main(w[3])
+    window.return_to_main(w[2])
+    assert sum(a.count() for a in window.tab_areas) == 4
+    assert window.drop_tab(w[3], window.tab_areas[0], "right")
+    assert sum(a.count() for a in window.tab_areas) == 4 and window.current_editor() is w[3]
+
+
+def test_new_project_closes_detached_windows(kinds_window):
+    window = kinds_window
+    a, b = open_books(window, 2)
+    wins = [window.detach_tab(a), window.detach_tab(b)]
+    activate(wins[1])
+    window.mark_modified(False)
+    window.new_project()
+    assert window.detached_windows == [] and not any(w.isVisible() for w in wins)
+    assert window.open_items() == [] and window.current_editor() is None
+    assert window._properties.widget is None
+
+
+def test_open_project_closes_detached_windows(kinds_window, tmp_path):
+    window = kinds_window
+    window.save_project(tmp_path / "p.xyp")
+    win = window.detach_tab(open_books(window, 1)[0])
+    window.mark_modified(False)
+    assert window.open_project(tmp_path / "p.xyp")
+    assert window.detached_windows == [] and not win.isVisible()
+
+
+def test_deleting_the_item_closes_its_detached_window(kinds_window):
+    window = kinds_window
+    node = window.new_item("book")
+    win = window.detach_tab(window.open_item(node))
+    assert window.push_remove_nodes([node]) == [node]
+    assert window.detached_windows == [] and not win.isVisible()
+    assert window.open_items() == [] and window.current_editor() is None
+    window.undo_stack.undo()
+    assert [w.editor.editor_kind for w in window.detached_windows] == ["book"]
+    assert window.current_editor() is window.detached_windows[0].editor
+
+
+def test_main_window_close_closes_detached_windows(qapp):
+    w = MainWindow()
+    w.register_editor("book", lambda item, win: FakeEditor("book", item.name))
+    w.show()
+    win = w.detach_tab(w.open_item(w.new_item("book")))
+    w.setWindowModified(False)
+    w.close()
+    assert w.detached_windows == [] and not win.isVisible()
+
+
+# Delete with undo
+
+def names_in(folder):
+    return [n.name for n in folder.children]
+
+
+def test_delete_undo_puts_nodes_back_at_their_place_and_tabs_back(kinds_window):
+    window = kinds_window
+    folder = Folder("F")
+    window.add_nodes(None, [Book("A"), folder, Book("C")])
+    inner = [Book("F1"), Book("F2")]
+    window.add_nodes(folder, inner)
+    a, _, c = window.project.root.children
+    window.open_item(a)
+    window.open_item(inner[1])
+    window.open_item(c)
+    assert window.push_remove_nodes([inner[0]]) == [inner[0]]
+    assert names_in(folder) == ["F2"] and window._tabs.count() == 3
+    window.undo_stack.undo()
+    assert names_in(folder) == ["F1", "F2"]
+    assert window._tree_items[folder.id].child(0) is window._tree_items[inner[0].id]
+    window.undo_stack.clear()
+    seen = []
+    window.project_changed.connect(seen.append)
+    assert window.delete_items([a, folder])
+    assert names_in(window.project.root) == ["C"] and window._tree.topLevelItemCount() == 1
+    assert window.open_items() == [c.id]
+    assert window.undo_stack.count() == 1 and window.undo_stack.undoText() == "Delete 2 items"
+    window.undo_stack.undo()
+    assert names_in(window.project.root) == ["A", "F", "C"] and names_in(folder) == ["F1", "F2"]
+    assert [window._tree.topLevelItem(i).text(0) for i in range(3)] == ["A", "F", "C"]
+    assert window._tree_items[folder.id].childCount() == 2
+    assert sorted(window.open_items()) == sorted([a.id, inner[1].id, c.id])
+    assert sorted(window._tabs.tabText(i) for i in range(window._tabs.count())) == ["A", "C", "F2"]
+    assert seen and seen[-1] is window.project
+    window.undo_stack.redo()
+    assert names_in(window.project.root) == ["C"] and window.open_items() == [c.id]
+    window.undo_stack.undo()
+    assert window._tabs.count() == 3
+
+
+def test_delete_undo_restores_tab_area_and_detached_window(kinds_window):
+    window = kinds_window
+    w = open_books(window, 4)
+    nodes = list(window.project.root.children)
+    window.drop_tab(w[3], window.tab_areas[0], "right")
+    window.detach_tab(w[1])
+    first, second = window.tab_areas
+    assert [first.indexOf(w[0]), first.indexOf(w[2]), second.indexOf(w[3])] == [0, 1, 0]
+    window.delete_items([nodes[0], nodes[1], nodes[3]])
+    assert window.detached_windows == [] and len(window.tab_areas) == 1
+    window.undo_stack.undo()
+    assert [w.node_id for w in window.detached_windows] == [nodes[1].id]
+    # The second area is gone; its tab joins the active area behind the others.
+    [area] = window.tab_areas
+    assert [area.tabText(i) for i in range(area.count())] == ["Book 1", "Book 3", "Book 4"]
+
+
+def overview_factory(win):
+    from PySide6.QtGui import QUndoStack
+    label = QLabel("overview")
+    label.editor_kind = "board"
+    label.undo_stack = QUndoStack(label)
+    label.undo_stack.canUndoChanged.connect(lambda _: win.commands.refresh())
+    label.undo_stack.canRedoChanged.connect(lambda _: win.commands.refresh())
+    return label
+
+
+def test_detached_window_uses_the_project_undo_stack_while_overview_is_on(kinds_window):
+    window = kinds_window
+    a, b = open_books(window, 2)
+    window.register_overview(overview_factory)
+    window.set_overview(True)
+    assert window.active_undo_stack is window._overview.undo_stack
+    win = window.detach_tab(b)
+    assert window.overview_active and window.active_undo_stack is window.undo_stack
+    window.push_add_nodes([Book("Extra")], "Add Extra")
+    assert window.overview_active
+    activate(win)
+    assert window.active_undo_stack is window.undo_stack
+    assert window.commands.get("edit.undo").is_enabled()
+    window.commands.action("edit.undo").trigger()
+    assert not any(n.name == "Extra" for n in window.project.root.children)
+    assert window.commands.get("edit.redo").is_enabled()
+    window._set_active(window._tabs)
+    assert window.active_undo_stack is window._overview.undo_stack
+    assert not window.commands.get("edit.redo").is_enabled()
+
+
+def test_activating_the_main_window_keeps_the_detached_editor_current(kinds_window):
+    from PySide6.QtWidgets import QLineEdit
+    window = kinds_window
+    a, b = open_books(window, 2)
+    win = window.detach_tab(b)
+    field = QLineEdit()
+    window.set_analysis_widget(field)
+    QApplication.sendEvent(window, QEvent(QEvent.ActivationChange))
+    window._on_focus_changed(None, field)
+    assert window.current_editor() is b
+    window._on_focus_changed(None, window.statusBar())
+    assert window.current_editor() is b
+    # The tab bar and the editor of the main window bring the main tabs back.
+    window._on_focus_changed(None, a)
+    assert window.current_editor() is a
+    activate(win)
+    assert window.current_editor() is b
+    window._set_active(window._tabs)
+    assert window.current_editor() is a
+    window.set_analysis_widget(None)
+
+
+def test_showing_main_window_items_raises_the_main_window(kinds_window, monkeypatch):
+    window = kinds_window
+    a, b = open_books(window, 2)
+    window.register_overview(overview_factory)
+    window.detach_tab(b)
+    calls = []
+    monkeypatch.setattr(window, "raise_", lambda: calls.append("raise"))
+    monkeypatch.setattr(window, "activateWindow", lambda: calls.append("activate"))
+    window.set_overview(True)
+    assert calls == ["raise", "activate"]
+    calls.clear()
+    window.set_overview(True)
+    assert calls == []
+    window.open_item(window.project.root.children[0])
+    assert calls[:2] == ["raise", "activate"] and window.current_editor() is a
+    calls.clear()
+    window.open_item(window.project.root.children[1])
+    assert calls == [] and window.current_editor() is b
+
+
+def test_deleting_with_overview_on_can_be_undone_with_undo(kinds_window):
+    window = kinds_window
+    open_books(window, 2)
+    window.register_overview(overview_factory)
+    window.set_overview(True)
+    node = window.project.root.children[1]
+    assert window.delete_items([node])
+    assert not window.overview_active and window.active_undo_stack is window.undo_stack
+    assert window.commands.get("edit.undo").is_enabled()
+    window.commands.action("edit.undo").trigger()
+    assert node in window.project.root.children
+
+
+def test_tab_drag_cancel_is_told_from_a_drop_outside():
+    from xyplane.ui.mainwindow import tab_drag_cancelled
+    assert tab_drag_cancelled(True, Qt.NoButton)
+    assert tab_drag_cancelled(False, Qt.LeftButton)
+    assert not tab_drag_cancelled(False, Qt.NoButton)
+    assert not tab_drag_cancelled(False, Qt.RightButton)
+
+
+@pytest.mark.parametrize("escape, detached", [(True, False), (False, True)])
+def test_escape_in_a_tab_drag_does_not_detach(kinds_window, monkeypatch, escape, detached):
+    from xyplane.ui import mainwindow as mw
+
+    class FakeDrag:
+        def __init__(self, *_):
+            pass
+
+        def setMimeData(self, *_):
+            pass
+
+        def setPixmap(self, *_):
+            pass
+
+        def exec(self, *_):
+            return Qt.IgnoreAction
+
+    window = kinds_window
+    open_books(window, 2)
+    seen = []
+    monkeypatch.setattr(mw, "QDrag", FakeDrag)
+    monkeypatch.setattr(mw, "_escape_pressed", lambda: escape)
+    monkeypatch.setattr(window, "drop_tab_outside", lambda w, pos: seen.append(w))
+    window._drag_tab(window._tabs, 0)
+    assert bool(seen) is detached
+
+
+def test_delete_undo_keeps_the_current_tab_and_the_overview(kinds_window):
+    window = kinds_window
+    w = open_books(window, 3)
+    nodes = list(window.project.root.children)
+    window._tabs.setCurrentWidget(w[0])
+    window.delete_items([nodes[2]])
+    window.undo_stack.undo()
+    assert window._tabs.count() == 3 and window.current_editor() is w[0]
+    window.register_overview(overview_factory)
+    window.delete_items([nodes[1]])
+    window.set_overview(True)
+    window.undo_stack.undo()
+    assert window.overview_active and window.current_editor() is window._overview
+    assert window._tabs.count() == 3
+    window.set_overview(False)
+    win = window.detach_tab(w[0])
+    window.delete_items([nodes[2]])
+    window.undo_stack.undo()
+    assert window.current_editor() is w[0] and window._active_detached is win
+
+
+def test_delete_items_leaves_out_items_inside_a_deleted_folder(kinds_window):
+    window = kinds_window
+    folder, book = Folder("F"), Book("B")
+    window.add_nodes(None, [folder])
+    window.add_nodes(folder, [book])
+    assert window.top_level_nodes([book, folder]) == [folder]
+    assert window.delete_items([book, folder])
+    window.undo_stack.undo()
+    assert folder.children == [book] and window._tree_items[book.id].parent() is window._tree_items[folder.id]
+    assert not window.delete_items([])
+
+
+def test_delete_key_and_context_menu_use_the_undo_stack(kinds_window):
+    from PySide6.QtGui import QKeyEvent
+    window = kinds_window
+    a, b = Book("A"), Book("B")
+    window.add_nodes(None, [a, b])
+    assert not window.commands.get("tree.delete").is_enabled()
+    window._tree.selectAll()
+    assert window.commands.get("tree.delete").is_enabled()
+    QApplication.sendEvent(window._tree, QKeyEvent(QEvent.KeyPress, Qt.Key_Delete, Qt.NoModifier))
+    assert window.project.root.children == [] and window.undo_stack.undoText() == "Delete 2 items"
+    window.undo_stack.undo()
+    assert window.project.root.children == [a, b]
+    window._tree.clearSelection()
+    window._tree_menu(window._tree.visualItemRect(window._tree_items[b.id]).center())
+    window.commands.run("tree.delete")
+    assert window.project.root.children == [a] and window.undo_stack.undoText() == "Delete B"
+
+
+def data_window(*, analyses=False):
+    import numpy as np
+    from xyplane.model import Column, Sheet
+    from xyplane.ui import analysis, graph, sheet
+    x = np.arange(1.0, 11.0)
+    book = Book("Data", [Sheet("S", [Column("A", x, role="X"), Column("D", 5 * np.exp(-x / 4) + 1)])])
+    w = MainWindow(Project(Folder("Project", [book])))
+    sheet.install(w)
+    graph.install(w)
+    if analyses:
+        analysis.install(w)
+    w.show()
+    return w, book
+
+
+def test_deleting_a_book_lists_the_graphs_that_use_it(qapp):
+    from xyplane.model import Graph
+    from xyplane.ui import graph
+    w, book = data_window()
+    try:
+        sh = book.sheets[0]
+        g1 = graph.create_graph(w, book, sh, list(sh.columns), "line")
+        g2 = graph.create_graph(w, book, sh, list(sh.columns), "line")
+        w.add_nodes(None, [Graph("Loose", {"series": [{"y": "D", "book": "other"}]})])
+        assert [g.name for g in graphs_using_book(w.project, book)] == [g1.name, g2.name]
+        assert [g.name for g in graphs_using_book(w.project, book, ignore=[g1])] == [g2.name]
+        asked = []
+        w._confirm_delete = lambda used: asked.append(used) or False
+        assert not w.delete_items([book])
+        assert asked == [{"Data": [g1.name, g2.name]}] and book in w.project.root.children
+        w._confirm_delete = lambda used: asked.append(used) or True
+        count = w.undo_stack.count()
+        assert w.delete_items([book])
+        assert book not in w.project.root.children and w.undo_stack.count() == count + 1
+        w.undo_stack.undo()
+        assert book in w.project.root.children
+        # Deleting the graphs together with the book needs no question.
+        asked.clear()
+        assert w.delete_items([book, g1, g2])
+        assert asked == []
+        w.undo_stack.undo()
+        assert names_in(w.project.root)[:3] == ["Data", g1.name, g2.name]
+    finally:
+        w.setWindowModified(False)
+        w.close()
+
+
+def test_delete_undo_brings_back_the_source_line_of_a_result(qapp):
+    from xyplane.ui import analysis, graph
+    w, book = data_window(analyses=True)
+    try:
+        sh = book.sheets[0]
+        g = graph.create_graph(w, book, sh, list(sh.columns), "line")
+        out = analysis.execute(w, "fit.nl", analysis.source_from_window(w), params={"model": "ExpDec1"})
+        assert out.sheet.origin["owner"] == g.id
+        editor = w.open_item(book)
+        editor.sheet_index = book.sheets.index(out.sheet)
+        editor.after_restore()
+        w.open_item(g)
+        assert editor.source_label.text().startswith("From ")
+        index = w.project.root.children.index(g)
+        assert w.delete_items([g])
+        assert editor.source_label.text() == "Source deleted" and out.sheet in book.sheets
+        assert g.id not in w.open_items()
+        w.undo_stack.undo()
+        assert w.project.root.children.index(g) == index and g.id in w.open_items()
+        assert editor.source_label.text().startswith("From ") and editor.source_button.isEnabled()
+        w.undo_stack.redo()
+        assert editor.source_label.text() == "Source deleted"
+        w.undo_stack.undo()
+        assert editor.source_label.text().startswith("From ")
+    finally:
+        w.setWindowModified(False)
+        w.close()

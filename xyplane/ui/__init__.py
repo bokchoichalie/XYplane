@@ -39,6 +39,20 @@ window.open_item(node),window.close_item(node), window.current_editor(), window.
 window.register_overview(factory)       factory(window) -> QWidget, the Overview workspace; built when Overview is first
                                          turned on. The toolbar button Overview (command view.overview) is enabled once a
                                          factory is registered.
+window.remove_nodes(nodes) is not undoable. window.push_remove_nodes(nodes, text=None) deletes as one undo step: undo
+                                         puts every node back in its folder at its old place and opens the tabs again that
+                                         were open. window.delete_items(nodes) is the user path (Delete key and menu of the
+                                         tree, command tree.delete): a Book that graphs use is deleted only after a question
+                                         that lists those graphs (graphs_using_book(project, book)).
+Detached windows                        window.detach_tab(editor, pos=None) shows a tab in a window of its own (tab menu
+                                         "Move to new window", or drag the tab out of the main window; drop_tab(editor, None,
+                                         "window", pos)). The window shares the project and has its own Properties panel,
+                                         menu bar and toolbar. While it is the active window, window.current_editor() is its
+                                         editor, so commands, toolbar groups and Properties follow it; activating the main
+                                         window gives current_editor() back to the main tabs. window.return_to_main(target=None)
+                                         or closing the window makes the editor a tab again. A new or opened project, and
+                                         deleting the item, close the windows. window.detached_windows lists them. Detached
+                                         editors are children of the main window, so findChildren still finds them.
 window.set_overview(on), window.toggle_overview(), window.overview_active
                                          Overview fills the center and hides the tab areas. While it is on,
                                          window.current_editor() is the Overview editor (editor_kind 'board'), so board
@@ -49,4 +63,14 @@ window.set_overview(on), window.toggle_overview(), window.overview_active
 window.set_tree_badges(map_or_None)     {node id: (number, selected)}: number squares left of the icons of tree rows, e.g.
                                          the place of a graph on a board. None removes them. Board editors call it for
                                          the current editor.
+Zoom API (editors)                      editor.zoom_factor() (1.0 = 100%), editor.set_zoom(f), editor.zoom_fit(),
+                                         editor.zoom_changed Signal(float), optional editor.zoom_enabled().
+                                         xyplane.ui.statusbar.install(window) shows [Fit] [-] NN% [+] in the status bar
+                                         for the current editor and hides it when the editor has no zoom API. Ctrl+=,
+                                         Ctrl+-, Ctrl+0 (Fit) and Ctrl+1 (100%) act on the current editor.
+                                         Sheet: 25-400%, Fit is 100%. Graph: the page size on screen, Fit is the page
+                                         fitted to the window. Board: Free layout only.
+Selection statistics (editors)          editor.stats_changed Signal(dict_or_None) and editor.last_stats: Count, Mean
+                                         and SD of the selected cells, shown by the status bar. None: still computing. {}: no
+                                         selection.
 """

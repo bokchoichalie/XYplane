@@ -1,4 +1,4 @@
-﻿"""The graph tab, the Plot commands and the graph tools. `install(window)` plugs all of it into the main window.
+"""The graph tab, the Plot commands and the graph tools. `install(window)` plugs all of it into the main window.
 
 Every change to a graph goes through GraphEditor.edit(): it snapshots Graph.settings before and after and
 pushes one QUndoCommand on window.undo_stack. Properties and the view never write settings directly."""
@@ -34,6 +34,8 @@ SHAPE_MIN_PT = 5.0
 WHEEL_STEP = 1.15
 RANGE_LIMITS = (1e-3, 100.0)
 VIEW_MARGIN = 16
+PX_PER_PT = 96 / 72
+ZOOM_RANGE = (0.25, 4.0)
 VIEW_BACKGROUND = "#E9EEF5"
 EXPORT_FORMATS = (("png", "PNG"), ("tif", "TIF"), ("jpg", "JPG"), ("pdf", "PDF"), ("svg", "SVG"))
 FILE_FILTERS = {"png": "PNG image (*.png)", "tif": "TIFF image (*.tif)", "jpg": "JPEG image (*.jpg)",
@@ -167,12 +169,29 @@ class GraphView(QWidget):
     def fit_page(self):
         self.zoom, self.offset = 1.0, QPointF(0, 0)
         self.update()
+        self.editor.notify_zoom()
 
     def zoom_at(self, pos, factor):
         pt = self.to_page(pos)
-        self.zoom = min(max(self.zoom * factor, 0.2), 8.0)
+        current = self.zoom_factor()
+        # A fitted page can already lie outside the range; zooming must not pull it back across the current value.
+        target = min(max(current * factor, min(ZOOM_RANGE[0], current)), max(ZOOM_RANGE[1], current))
+        self.zoom *= factor if target == current * factor else target / current
         self.offset += pos - self.to_widget(pt)
         self.update()
+        self.editor.notify_zoom()
+
+    def zoom_factor(self):
+        """Screen size of the page relative to its real size at 96 px per inch; 1.0 is 100%."""
+        return self.page_transform()[0] / PX_PER_PT
+
+    def set_zoom_factor(self, factor):
+        target = min(max(float(factor), ZOOM_RANGE[0]), ZOOM_RANGE[1])
+        self.zoom_at(QPointF(self.width() / 2, self.height() / 2), target / self.zoom_factor())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.editor.notify_zoom()
 
     # Painting
 
@@ -383,6 +402,7 @@ class GraphEditor(QWidget):
     selection_changed = Signal(object)
     changed = Signal()
     tool_changed = Signal(str)
+    zoom_changed = Signal(float)
     editor_kind = "graph"
 
     def __init__(self, graph, window):
@@ -394,6 +414,7 @@ class GraphEditor(QWidget):
         self.show_selection = True
         self.export_format, self.export_dpi = "png", 300
         self._scene = None
+        self._last_zoom = None
         self.overlays = []
 
         layout = QVBoxLayout(self)
@@ -425,9 +446,23 @@ class GraphEditor(QWidget):
         self._scene = None
         self.view.update()
 
+    def zoom_factor(self):
+        return self.view.zoom_factor()
+
+    def notify_zoom(self):
+        self._last_zoom = self.zoom_factor()
+        self.zoom_changed.emit(self._last_zoom)
+
+    def set_zoom(self, factor):
+        self.view.set_zoom_factor(factor)
+
+    def zoom_fit(self):
+        self.view.fit_page()
+
     def refresh(self, *_):
         """Redraw after data or the project changed."""
         self._invalidate()
+        self.notify_zoom()
         self.page_bar.load()
         self.properties.refresh()
 
@@ -445,6 +480,9 @@ class GraphEditor(QWidget):
             self.target = ("frame",)
             self.selection_changed.emit(self.target)
         self.page_bar.load()
+        # A new page size changes the screen scale of the page.
+        if self._last_zoom is None or abs(self.zoom_factor() - self._last_zoom) > 1e-9:
+            self.notify_zoom()
         self.changed.emit()
 
     def targets(self):

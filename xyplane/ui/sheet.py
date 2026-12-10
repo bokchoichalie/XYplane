@@ -9,8 +9,8 @@ refresh_book_editors(window, book, skip=None)           Update every SheetEditor
 """
 
 import numpy as np
-from PySide6.QtCore import QAbstractTableModel, QItemSelection, QItemSelectionModel, QModelIndex, Qt
-from PySide6.QtGui import QColor, QGuiApplication, QKeySequence, QPainter, QUndoCommand
+from PySide6.QtCore import QAbstractTableModel, QItemSelection, QItemSelectionModel, QModelIndex, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QGuiApplication, QKeySequence, QPainter, QUndoCommand
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu, QPushButton,
     QSpinBox, QTabBar, QTableView, QToolButton, QVBoxLayout, QWidget,
@@ -23,6 +23,11 @@ from xyplane.ui import theme
 from xyplane.ui.commands import Command
 
 HEADER_ROWS = 4
+ZOOM_RANGE = (0.25, 4.0)
+ROW_HEIGHT, HEADER_HEIGHT, COLUMN_WIDTH = 24, 28, 96
+# Above this many selected cells the statistics wait for the selection to settle, so dragging stays smooth.
+LAZY_STATS_CELLS = 200_000
+LAZY_STATS_MS = 150
 META_LABELS = ("Long name", "Unit", "Comments", "F(x)=")
 
 ROLE_CODE = {"X": "X", "Y": "Y", "Z": "Z", "YErr": "yEr", "Label": "L"}
@@ -335,10 +340,19 @@ class _SheetView(QTableView):
         self.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.setSelectionBehavior(QAbstractItemView.SelectItems)
         self.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.horizontalHeader().setDefaultSectionSize(96)
-        self.horizontalHeader().setFixedHeight(28)
-        self.verticalHeader().setDefaultSectionSize(24)
+        self.horizontalHeader().setDefaultSectionSize(COLUMN_WIDTH)
+        self.horizontalHeader().setFixedHeight(HEADER_HEIGHT)
+        self.verticalHeader().setDefaultSectionSize(ROW_HEIGHT)
         self.verticalHeader().setSectionResizeMode(QHeaderView.Fixed)
+
+    def wheelEvent(self, event):
+        if event.modifiers() & Qt.ControlModifier:
+            steps = event.angleDelta().y() / 120.0
+            if steps:
+                self.editor.set_zoom(self.editor.zoom_factor() * 1.1 ** steps)
+            event.accept()
+            return
+        super().wheelEvent(event)
 
     def keyPressEvent(self, event):
         ed = self.editor
@@ -459,6 +473,8 @@ class ColumnPanel(QWidget):
 
 class SheetEditor(QWidget):
     editor_kind = "book"
+    zoom_changed = Signal(float)
+    stats_changed = Signal(object)
 
     def __init__(self, book, window):
         super().__init__()
@@ -474,6 +490,12 @@ class SheetEditor(QWidget):
         self.model = SheetModel(self)
         self.view = _SheetView(self)
         self.view.setModel(self.model)
+        self._zoom = 1.0
+        self._base_font = QFont(self.view.font())
+        self._stats_timer = QTimer(self)
+        self._stats_timer.setSingleShot(True)
+        self._stats_timer.setInterval(LAZY_STATS_MS)
+        self._stats_timer.timeout.connect(self._publish_stats)
         self._shown = self.sheet
         self.model.shape = (self.model.rowCount(), self.model.columnCount())
         self.view.customContextMenuRequested.connect(self._show_context_menu)
@@ -618,11 +640,36 @@ class SheetEditor(QWidget):
         sd = "" if np.isnan(s["sd"]) else f"   SD: {s['sd']:.6g}"
         return f"Count: {s['n']}   Mean: {s['mean']:.6g}{sd}"
 
+    def _selected_cell_count(self):
+        last = HEADER_ROWS + self.row_count() - 1
+        return sum(max(min(b, last) - max(t, HEADER_ROWS) + 1, 0) * (r - l + 1) for t, l, b, r in self._ranges())
+
     def _on_selection(self):
         self._update_panel()
-        if self._ranges():
-            self.last_stats = self.selection_stats()
-            self.window.status_message(self.stats_text(), 0)
+        if not self._ranges():
+            self._clear_stats()
+            return
+        if self._selected_cell_count() > LAZY_STATS_CELLS:
+            self.last_stats = None
+            self.stats_changed.emit(None)
+            self._stats_timer.start()
+        else:
+            self._stats_timer.stop()
+            self._publish_stats()
+
+    def _clear_stats(self):
+        """No selection: stop a pending computation and tell listeners to hide the statistics. The empty dict
+        means "nothing selected"; None means "still computing"."""
+        self._stats_timer.stop()
+        self.last_stats = None
+        self.stats_changed.emit({})
+
+    def _publish_stats(self):
+        if not self._ranges():
+            self._clear_stats()
+            return
+        self.last_stats = self.selection_stats()
+        self.stats_changed.emit(self.last_stats)
 
     def _update_stats(self):
         self._on_selection()
@@ -716,6 +763,9 @@ class SheetEditor(QWidget):
         if 0 <= current[0] < rows and 0 <= current[1] < cols:
             sm.setCurrentIndex(self.model.index(*current), QItemSelectionModel.NoUpdate)
         sm.blockSignals(False)
+        # The selection signals were blocked, so a cleared selection must reset the statistics here.
+        if not self._ranges():
+            self._clear_stats()
 
     def edit_cells(self, changes, text="Edit cells"):
         """Apply (row, column, text) changes. Rows below HEADER_ROWS are header rows."""
@@ -878,6 +928,41 @@ class SheetEditor(QWidget):
 
     def recalculate(self):
         return self._commit("Recalculate", lambda: None)
+
+    # Zoom
+
+    def zoom_factor(self):
+        return self._zoom
+
+    def set_zoom(self, factor):
+        """Scale the font and the row, header and default column sizes. Sizes the user dragged stay as they are."""
+        factor = min(max(float(factor), ZOOM_RANGE[0]), ZOOM_RANGE[1])
+        if abs(factor - self._zoom) < 1e-9:
+            return
+        old_zoom, self._zoom = self._zoom, factor
+        font = QFont(self._base_font)
+        if self._base_font.pointSizeF() > 0:
+            font.setPointSizeF(self._base_font.pointSizeF() * factor)
+        else:
+            font.setPixelSize(max(round(self._base_font.pixelSize() * factor), 1))
+        header_h, header_v = self.view.horizontalHeader(), self.view.verticalHeader()
+        for widget in (self.view, header_h, header_v):
+            widget.setFont(font)
+        header_v.setDefaultSectionSize(round(ROW_HEIGHT * factor))
+        header_h.setFixedHeight(round(HEADER_HEIGHT * factor))
+        # setDefaultSectionSize resets every section, so the widths the user set are put back at the new scale.
+        old_default = header_h.defaultSectionSize()
+        custom = {i: header_h.sectionSize(i) for i in range(header_h.count())
+                  if header_h.sectionSize(i) != old_default}
+        ratio = factor / old_zoom
+        header_h.setDefaultSectionSize(round(COLUMN_WIDTH * factor))
+        for i, width in custom.items():
+            header_h.resizeSection(i, max(round(width * ratio), 1))
+        self.zoom_changed.emit(factor)
+
+    def zoom_fit(self):
+        """A sheet has no page to fit, so Fit is 100%."""
+        self.set_zoom(1.0)
 
     # Sheets
 

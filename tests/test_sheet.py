@@ -327,16 +327,46 @@ def test_statistics_in_status_bar(editor, window):
     stats = editor.selection_stats()
     assert stats["n"] == 5 and stats["mean"] == 6.0
     assert stats["sd"] == pytest.approx(np.std([2, 4, 6, 8, 10], ddof=1))
-    assert window.statusBar().currentMessage().startswith("Count: 5   Mean: 6   SD: 3.16228")
+    assert editor.stats_text().startswith("Count: 5   Mean: 6   SD: 3.16228")
+    assert editor.last_stats["n"] == 5
+    # The editor sends no sticky message: the status bar label shows the statistics.
+    assert window.statusBar().currentMessage() == ""
     # Text cells and header rows are not counted.
     select(editor, 0, 0, data_row(1), 2)
     assert editor.selection_stats()["n"] == 4
     select(editor, data_row(0), 2, data_row(0), 2)
     assert editor.selection_stats()["n"] == 0
-    assert window.statusBar().currentMessage() == "Count: 0"
+    assert editor.stats_text() == "Count: 0"
     select(editor, data_row(0), 0, data_row(0), 0)
     assert np.isnan(editor.selection_stats()["sd"])
-    assert window.statusBar().currentMessage() == "Count: 1   Mean: 1"
+    assert editor.stats_text() == "Count: 1   Mean: 1"
+
+
+def test_stats_clear_when_selection_goes_away(editor, window):
+    seen = []
+    editor.stats_changed.connect(seen.append)
+    select(editor, data_row(0), 1, data_row(4), 1)
+    assert editor.last_stats is not None
+    editor.view.selectionModel().clearSelection()
+    assert editor.last_stats is None and seen[-1] == {}
+    # A pending large computation is cancelled by a cleared selection.
+    editor._stats_timer.start()
+    editor.view.selectionModel().clearSelection()
+    editor._on_selection()
+    assert not editor._stats_timer.isActive() and editor.last_stats is None
+    select(editor, data_row(0), 1, data_row(4), 1)
+    editor._reset_model(keep=False)
+    assert editor.last_stats is None and seen[-1] == {}
+
+
+def test_zoom_keeps_user_column_widths(editor):
+    header = editor.view.horizontalHeader()
+    header.resizeSection(1, 300)
+    editor.set_zoom(2.0)
+    assert header.sectionSize(1) == 600
+    assert header.sectionSize(1) > header.sectionSize(0) == header.defaultSectionSize()
+    editor.set_zoom(1.0)
+    assert header.sectionSize(1) == 300
 
 
 def test_selected_columns(editor):

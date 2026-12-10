@@ -118,7 +118,8 @@ def test_lone_tab_does_not_split_and_menu_states(window):
     assert not window.split_tab(widget, "right")
     menu = window.tab_menu(window._tabs, 0)
     states = {a.text(): a.isEnabled() for a in menu.actions() if a.text()}
-    assert states == {"Split right": False, "Split down": False, "Move to other side": False}
+    assert states == {"Split right": False, "Split down": False, "Move to other side": False,
+                      "Move to new window": True}
     window.new_item("book")
     states = {a.text(): a.isEnabled() for a in window.tab_menu(window._tabs, 0).actions() if a.text()}
     assert states["Split right"] and states["Split down"] and not states["Move to other side"]

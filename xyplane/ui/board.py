@@ -217,6 +217,7 @@ class BoardEditor(QWidget):
     selection_changed = Signal()
     changed = Signal()
     view_changed = Signal()
+    zoom_changed = Signal(float)
     editor_kind = "board"
     is_overview = False
 
@@ -391,6 +392,12 @@ class BoardEditor(QWidget):
         self.zoom = zoom
         self._view_moved()
 
+    def zoom_factor(self):
+        return self.zoom
+
+    def zoom_enabled(self):
+        return self.is_free()
+
     def zoom_in(self, anchor=None):
         self.set_zoom(self.zoom * ZOOM_STEP, anchor)
 
@@ -426,6 +433,7 @@ class BoardEditor(QWidget):
     def _view_moved(self):
         self.canvas.invalidate()
         self.view_changed.emit()
+        self.zoom_changed.emit(self.zoom)
 
     def _invalidate(self, *_):
         self._scenes.clear()
@@ -435,6 +443,8 @@ class BoardEditor(QWidget):
         self._invalidate()
         self.panel.load()
         self.push_tree_badges()
+        # The layout mode decides whether zoom applies.
+        self.zoom_changed.emit(self.zoom)
 
     def tree_badges(self):
         """{graph id: (number, selected)} for the Project tree: the number is the place on the board."""

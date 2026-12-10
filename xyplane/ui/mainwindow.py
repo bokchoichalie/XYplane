@@ -1,9 +1,12 @@
 import logging
 import re
+import sys
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QRect, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QDrag, QFont, QIcon, QMouseEvent, QPainter, QPen, QPixmap, QUndoCommand, QUndoStack
+from PySide6.QtGui import (
+    QColor, QCursor, QDrag, QFont, QGuiApplication, QIcon, QMouseEvent, QPainter, QPen, QPixmap, QUndoCommand, QUndoStack,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMenu, QMenuBar, QMessageBox,
     QPushButton, QSplitter, QStackedWidget, QTabBar, QTabWidget, QToolBar, QToolButton, QTreeWidget,
@@ -43,6 +46,21 @@ def kind_of(node):
         if isinstance(node, cls):
             return kind
     raise TypeError(f"not a project item: {type(node).__name__}")
+
+
+def _escape_pressed():
+    """Whether Esc was pressed since the last call. The drag loop of the system takes the key event away from Qt,
+    so the key state is read from the system. Other platforms report False."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    return bool(ctypes.windll.user32.GetAsyncKeyState(0x1B) & 0x8001)
+
+
+def tab_drag_cancelled(escape_pressed, buttons):
+    """Whether a tab drag that ended without a drop was cancelled: Esc was pressed, or the left button is still
+    down (a release ends a drag by a drop)."""
+    return bool(escape_pressed) or bool(buttons & Qt.LeftButton)
 
 
 def iter_nodes(folder):
@@ -112,10 +130,19 @@ class _Panel(QWidget):
 class _ProjectTree(QTreeWidget):
     """The project tree. Items can be dragged out; the mime data lists the ids of the dragged nodes."""
 
+    delete_requested = Signal()
+
     def __init__(self):
         super().__init__()
         self.setDragEnabled(True)
         self.setDragDropMode(QAbstractItemView.DragOnly)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Delete and self.selectedItems():
+            self.delete_requested.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def mimeData(self, items):
         data = QMimeData()
@@ -306,7 +333,7 @@ class ProjectPanel(_Panel):
         self.tree.setIconSize(QSize(16, 16))
         self.tree.setIndentation(16)
         self.tree.setEditTriggers(QTreeWidget.NoEditTriggers)
-        self.tree.setSelectionMode(QTreeWidget.SingleSelection)
+        self.tree.setSelectionMode(QTreeWidget.ExtendedSelection)
         self.body.addWidget(self.tree)
 
 
@@ -429,6 +456,97 @@ class AnalysisPanel(_Panel):
             self._widget.setVisible(not self._collapsed)
 
 
+class _DetachedWindow(QMainWindow):
+    """A tab of the main window in a window of its own. It has a Properties panel of its own, so the main window
+    stays free for its other tabs. The main window owns the window (it is a child, so that code which searches
+    the window for editors still finds this one) and the project."""
+
+    def __init__(self, main, editor, node_id, text, icon):
+        super().__init__(main, Qt.Window)
+        self.main, self.editor, self.node_id = main, editor, node_id
+        self.tab_text, self.tab_icon = text, icon
+        self.toolbar_actions = []
+        self._done = False
+        self.setWindowTitle(f"{text} - {theme.APP_NAME}")
+        self.setWindowIcon(icon)
+        self.resize(960, 640)
+        self.properties = PropertiesPanel()
+        self.properties.setMinimumWidth(240)
+        self.properties.setMaximumWidth(400)
+        split = QSplitter(Qt.Horizontal)
+        split.setChildrenCollapsible(False)
+        split.addWidget(editor)
+        # The tab widget hid the editor with an explicit hide, which a new parent does not undo.
+        editor.show()
+        split.addWidget(self.properties)
+        split.setStretchFactor(0, 1)
+        split.setStretchFactor(1, 0)
+        self.setCentralWidget(split)
+
+    def add_command(self, command):
+        self.addAction(self.main.commands.action(command.id))
+
+    def event(self, event):
+        if event.type() == QEvent.WindowActivate and not self._done:
+            self.main._activate_detached(self)
+        return super().event(event)
+
+    def closeEvent(self, event):
+        if not self._done:
+            self.main.return_to_main(self)
+        event.accept()
+
+    def release(self):
+        """Take the editor out and retire the window. The caller puts the editor somewhere or deletes it."""
+        self._done = True
+        self.properties.set_widget(None)
+        self.editor.setParent(None)
+        self.hide()
+        self.deleteLater()
+
+
+def graphs_using_book(project, book, ignore=()):
+    """The graphs of `project` with a series that reads a column of `book`, in tree order. `ignore` lists graphs
+    to leave out, e.g. those deleted together with the book."""
+    ids = {c.id for sheet in book.sheets for c in sheet.columns}
+    name = book.name.lower()
+    out = []
+    for node in iter_nodes(project.root):
+        if not isinstance(node, Graph) or any(node is g for g in ignore):
+            continue
+        for s in node.settings.get("series", []):
+            if not isinstance(s, dict):
+                continue
+            refs = [s.get(k) for k in ("x_id", "y_id", "y_err_id") if s.get(k)]
+            if (any(r in ids for r in refs)) or (not refs and str(s.get("book") or "").lower() == name):
+                out.append(node)
+                break
+    return out
+
+
+class RemoveNodesCommand(QUndoCommand):
+    """Deletes nodes from the project. Undo puts each node back in its folder at its old place and opens
+    the tabs again that were open. Use MainWindow.push_remove_nodes."""
+
+    def __init__(self, window, nodes, text):
+        super().__init__(text)
+        self._window = window
+        self._nodes = list(nodes)
+        self._places = [(n, window.parent_folder(n), window.parent_folder(n).children.index(n)) for n in self._nodes]
+        self._tabs = []
+
+    def redo(self):
+        self._tabs = self._window.open_tab_places(self._nodes)
+        self._window.remove_nodes(self._nodes)
+
+    def undo(self):
+        # Ascending, so that each index is right once the nodes before it are back.
+        for node, folder, index in sorted(self._places, key=lambda p: p[2]):
+            self._window._insert_node(folder, index, node)
+        self._window.project_changed.emit(self._window.project)
+        self._window.restore_tab_places(self._tabs)
+
+
 class AddNodesCommand(QUndoCommand):
     """Adds nodes to a folder and takes them out again on undo. Use MainWindow.push_add_nodes."""
 
@@ -463,6 +581,9 @@ class MainWindow(QMainWindow):
         self._tree_items = {}
         self._active_tabs = None
         self._kind_toolbar_actions = {}
+        self._toolbar_specs = []
+        self._detached = {}
+        self._active_detached = None
         self._badges = None
         self._overview = None
         self._overview_factory = None
@@ -507,8 +628,9 @@ class MainWindow(QMainWindow):
         self._editors[kind] = factory
 
     def set_properties(self, widget_or_none):
-        """Show a widget in the PROPERTIES panel, or the empty state for None. The caller owns the widget."""
-        self._properties.set_widget(widget_or_none)
+        """Show a widget in the PROPERTIES panel, or the empty state for None. The caller owns the widget.
+        The panel is the one of the window that holds the current editor."""
+        self._properties_for(self.current_editor()).set_widget(widget_or_none)
 
     def refresh_properties(self, editor):
         """Call it when the properties widget of `editor` changed. It takes effect only while `editor` is the
@@ -516,7 +638,12 @@ class MainWindow(QMainWindow):
         if editor is not self.current_editor():
             return
         getter = getattr(editor, "properties_widget", None)
-        self.set_properties(getter() if callable(getter) else None)
+        self._properties_for(editor).set_widget(getter() if callable(getter) else None)
+
+    def _properties_for(self, editor):
+        """The Properties panel that goes with `editor`: the one of its own window when it is detached."""
+        win = next((w for w in self._detached.values() if w.editor is editor), None)
+        return self._properties if win is None else win.properties
 
     def set_analysis_widget(self, widget_or_none):
         """Show a widget in the ANALYSIS panel above PROPERTIES; None shows the empty hint. The caller owns the widget."""
@@ -543,10 +670,12 @@ class MainWindow(QMainWindow):
         current editor has that editor_kind."""
         button = CommandButton(self.commands, command_id)
         self._track_toolbar_action(self._toolbar.addWidget(button), kind)
+        self._toolbar_specs.append((command_id, kind))
         return button
 
     def add_toolbar_separator(self, kind=None):
         self._track_toolbar_action(self._toolbar.addSeparator(), kind)
+        self._toolbar_specs.append((None, kind))
 
     def _track_toolbar_action(self, action, kind):
         if kind is None:
@@ -561,12 +690,17 @@ class MainWindow(QMainWindow):
 
     def _kind_visible(self, kind):
         # The Overview has the graph buttons too: they act on the selected graph.
-        return kind == self._current_kind() or (kind == "graph" and self._overview_on)
+        return kind == self._current_kind() or (
+            kind == "graph" and self._overview_on and self.current_editor() is self._overview)
 
     def _update_toolbar(self):
         for kind, actions in self._kind_toolbar_actions.items():
             for action in actions:
                 action.setVisible(self._kind_visible(kind))
+        # A detached window shows the buttons of its own editor, whichever window is active.
+        for win in self._detached.values():
+            for action, kind in win.toolbar_actions:
+                action.setVisible(kind == getattr(win.editor, "editor_kind", None))
 
     def _on_current_editor_changed(self, editor):
         self._update_toolbar()
@@ -574,7 +708,10 @@ class MainWindow(QMainWindow):
         self.commands.refresh()
 
     def current_editor(self):
-        """The Overview while it is on, otherwise the current tab of the active tab area."""
+        """The editor of the active detached window while there is one. Otherwise the Overview while it is on,
+        and otherwise the current tab of the active tab area."""
+        if self._active_detached is not None:
+            return self._active_detached.editor
         if self._overview_on:
             return self._overview
         return self._tabs.currentWidget()
@@ -591,8 +728,10 @@ class MainWindow(QMainWindow):
     @property
     def active_undo_stack(self):
         """The stack that Undo and Redo use. The Overview has its own stack for edits that are not saved with the
-        project; it is the active one only while the Overview is on."""
-        stack = getattr(self._overview, "undo_stack", None) if self._overview_on else None
+        project; it is the active one only while the Overview is on and no detached window is active, because a
+        detached window shows a project item, not the Overview."""
+        on = self._overview_on and self._active_detached is None
+        stack = getattr(self._overview, "undo_stack", None) if on else None
         return stack if stack is not None else self.undo_stack
 
     def toggle_overview(self):
@@ -603,6 +742,7 @@ class MainWindow(QMainWindow):
         tabs as they were. Returns the new state."""
         on = bool(on) and self._overview_factory is not None
         if on != self._overview_on:
+            self._active_detached = None
             if on:
                 if self._overview is None:
                     self._overview = self._overview_factory(self)
@@ -612,6 +752,9 @@ class MainWindow(QMainWindow):
             else:
                 self._overview_on = False
                 self._center.setCurrentIndex(1 if any(a.count() for a in self.tab_areas) else 0)
+            # A detached window can cover the main window, and the user asked to see what it shows now.
+            self.raise_()
+            self.activateWindow()
             self.current_editor_changed.emit(self.current_editor())
         self.commands.action("view.overview").setChecked(self._overview_on)
         return self._overview_on
@@ -655,6 +798,10 @@ class MainWindow(QMainWindow):
             return None
         self.set_overview(False)
         widget = self._open.get(node.id)
+        detached = self._detached.get(node.id)
+        if detached is not None:
+            self._show_detached(detached)
+            return widget
         if widget is None:
             widget = self._create_editor(node)
             kind = kind_of(node)
@@ -666,9 +813,18 @@ class MainWindow(QMainWindow):
             self._set_active(self._area_of(widget))
         self._tabs.setCurrentWidget(widget)
         self._center.setCurrentIndex(1)
+        self._leave_detached()
+        # A detached window can cover the main window, and the item shows there.
+        self.raise_()
+        self.activateWindow()
         return widget
 
     def close_item(self, node):
+        """Close the tab of the item, or the detached window that shows it."""
+        detached = self._detached.get(node.id)
+        if detached is not None:
+            self._discard_detached(detached)
+            return
         widget = self._open.get(node.id)
         if widget is not None:
             area = self._area_of(widget)
@@ -691,7 +847,11 @@ class MainWindow(QMainWindow):
     def can_drop_tab(self, widget, target, edge):
         """Whether `drop_tab` with the same arguments would move the tab."""
         source = self._area_of(widget)
-        if source is None or target not in self.tab_areas:
+        if source is None:
+            return False
+        if edge == "window":
+            return True
+        if target not in self.tab_areas:
             return False
         if edge == "center":
             return source is not target
@@ -699,12 +859,15 @@ class MainWindow(QMainWindow):
         return edge in SPLIT_EDGES.values() and not (source is target and source.count() < 2) \
             and self._split_kind(target, edge) is not None
 
-    def drop_tab(self, widget, target, edge):
+    def drop_tab(self, widget, target, edge, pos=None):
         """Handle a tab dropped on the area `target`. edge 'center': the tab joins `target`. 'left', 'right',
-        'top' or 'bottom': a new area opens on that side of `target` and takes the tab. Returns False when
-        nothing moved."""
+        'top' or 'bottom': a new area opens on that side of `target` and takes the tab. 'window': the tab leaves
+        the main window for a window of its own at the global point `pos`; `target` is not used. Returns False
+        when nothing moved."""
         if not self.can_drop_tab(widget, target, edge):
             return False
+        if edge == "window":
+            return self.detach_tab(widget, pos) is not None
         source = self._area_of(widget)
         dest = target if edge == "center" else self._split_area(target, edge)
         self._move_tab(widget, source, dest)
@@ -741,6 +904,8 @@ class MainWindow(QMainWindow):
         action = menu.addAction("Move to other side")
         action.setEnabled(self.is_split)
         action.triggered.connect(lambda _=False: self.move_tab_to_other_side(widget))
+        action = menu.addAction(theme.icon("Detach_Tab"), "Move to new window")
+        action.triggered.connect(lambda _=False: self.detach_tab(widget))
         if self.is_split:
             menu.addSeparator()
             menu.addAction("Close split").triggered.connect(lambda _=False: self.close_split())
@@ -748,6 +913,154 @@ class MainWindow(QMainWindow):
 
     def open_items(self):
         return list(self._open)
+
+    # Detached windows
+
+    @property
+    def detached_windows(self):
+        """The windows that tabs were moved to, oldest first."""
+        return list(self._detached.values())
+
+    def detached_window_of(self, node_or_editor):
+        """The detached window that holds the editor (or the editor of the item), or None."""
+        for win in self._detached.values():
+            if node_or_editor is win.editor or getattr(node_or_editor, "id", None) == win.node_id:
+                return win
+        return None
+
+    def detach_tab(self, widget, pos=None):
+        """Move the tab of `widget` into a window of its own. `pos` is the global point of the top left corner of
+        the new window; None puts it near the main window. The window shares the project. Returns the window,
+        or None when `widget` is not in a tab."""
+        source = self._area_of(widget)
+        if source is None:
+            return None
+        index = source.indexOf(widget)
+        icon, text = source.tabIcon(index), source.tabText(index)
+        if widget is self.current_editor():
+            self._properties.set_widget(None)
+        source.removeTab(index)
+        if source.count() == 0 and len(self.tab_areas) > 1:
+            self._collapse(source)
+        node_id = widget.property("xyplane_item_id")
+        win = _DetachedWindow(self, widget, node_id, text, icon)
+        self._detached[node_id] = win
+        self._build_detached_window(win)
+        win.move(pos - QPoint(40, 16) if pos is not None else self.pos() + QPoint(80 + 30 * len(self._detached), 80))
+        if all(a.count() == 0 for a in self.tab_areas) and not self._overview_on:
+            self._center.setCurrentIndex(0)
+        win.show()
+        self._active_detached = win
+        self._update_toolbar()
+        self._sync_main_properties()
+        self.current_editor_changed.emit(widget)
+        return win
+
+    def return_to_main(self, target=None):
+        """Bring a detached editor back as a tab of the active tab area and close its window. `target`: the window,
+        its editor, or its item; None takes the active detached window, or the newest. Returns False when there is
+        no such window."""
+        win = target if isinstance(target, _DetachedWindow) else self.detached_window_of(target)
+        if win is None and target is None:
+            win = self._active_detached or next(reversed(self._detached.values()), None)
+        if win is None or self._detached.get(win.node_id) is not win:
+            return False
+        del self._detached[win.node_id]
+        self._forget_toolbar(win)
+        editor, text, icon = win.editor, win.tab_text, win.tab_icon
+        win.release()
+        self._active_detached = None
+        self.set_overview(False)
+        area = self._active_tabs
+        index = area.addTab(editor, icon, text)
+        area.setTabToolTip(index, text)
+        area.setCurrentWidget(editor)
+        self._center.setCurrentIndex(1)
+        self.current_editor_changed.emit(self.current_editor())
+        self.raise_()
+        self.activateWindow()
+        return True
+
+    def _show_detached(self, win):
+        win.show()
+        win.raise_()
+        win.activateWindow()
+        self._activate_detached(win)
+
+    def _activate_detached(self, win):
+        if self._active_detached is not win and self._detached.get(win.node_id) is win:
+            self._active_detached = win
+            self.current_editor_changed.emit(win.editor)
+
+    def _leave_detached(self):
+        """The main window takes over as the source of current_editor()."""
+        if self._active_detached is not None:
+            self._active_detached = None
+            self.current_editor_changed.emit(self.current_editor())
+
+    def _discard_detached(self, win):
+        """Close a detached window together with its editor, e.g. because its item is gone."""
+        if self._detached.get(win.node_id) is not win:
+            return
+        del self._detached[win.node_id]
+        self._open.pop(win.node_id, None)
+        self._forget_toolbar(win)
+        editor = win.editor
+        win.release()
+        editor.deleteLater()
+        if self._active_detached is win:
+            self._active_detached = None
+            self.current_editor_changed.emit(self.current_editor())
+        self.commands.refresh()
+
+    def _forget_toolbar(self, win):
+        # The buttons die with the window; the kind lists of the main toolbar are not touched.
+        win.toolbar_actions.clear()
+
+    def _sync_main_properties(self):
+        """Show the Properties of what the main window itself has current."""
+        editor = self._overview if self._overview_on else self._tabs.currentWidget()
+        getter = getattr(editor, "properties_widget", None)
+        self._properties.set_widget(getter() if callable(getter) else None)
+
+    def _build_detached_window(self, win):
+        """Give a detached window the menus, commands and toolbar buttons of the main window. The buttons of a
+        kind show while the window's own editor has that kind."""
+        for command in self.commands:
+            win.add_command(command)
+        self.commands.registered.connect(win.add_command)
+        bar = QMenuBar()
+        bar.setNativeMenuBar(False)
+        for menu in self._menus.values():
+            bar.addMenu(menu)
+        win.setMenuBar(bar)
+        tools = QToolBar("Tools")
+        tools.setObjectName("Tools")
+        tools.setMovable(False)
+        tools.setFloatable(False)
+        tools.setIconSize(QSize(24, 24))
+        tools.setFixedHeight(44)
+        win.addToolBar(Qt.TopToolBarArea, tools)
+        back = QToolButton()
+        back.setObjectName("ReturnToMain")
+        back.setText("Return to main window")
+        back.setIcon(theme.icon("Detach_Tab"))
+        back.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        back.setFixedHeight(32)
+        back.setAccessibleName("Return to main window")
+        back.clicked.connect(lambda _=False, w=win: self.return_to_main(w))
+        tools.addWidget(back)
+        win.return_button = back
+        tools.addSeparator()
+        editor_kind = getattr(win.editor, "editor_kind", None)
+        for command_id, kind in self._toolbar_specs:
+            if command_id == "view.overview":
+                continue
+            action = tools.addSeparator() if command_id is None else tools.addWidget(CommandButton(self.commands, command_id))
+            if kind is not None:
+                win.toolbar_actions.append((action, kind))
+                action.setVisible(kind == editor_kind)
+        win.toolbar = tools
 
     # Project
 
@@ -878,6 +1191,148 @@ class MainWindow(QMainWindow):
         if item is not None:
             self._tree.setCurrentItem(item)
 
+    def _insert_node(self, folder, index, node):
+        """Put `node` back at place `index` of `folder`, with its tree row. No signal."""
+        parent_item = None if folder is self._project.root else self._tree_items.get(folder.id)
+        if parent_item is None and folder is not self._project.root:
+            raise ValueError("folder is not in the project")
+        folder.children.insert(index, node)
+        item = self._add_tree_item(parent_item, node, index)
+        if isinstance(node, Folder):
+            self._add_children(item, node)
+            item.setExpanded(True)
+        if parent_item is not None:
+            parent_item.setExpanded(True)
+
+    def top_level_nodes(self, nodes):
+        """`nodes` without those inside another of them (a folder takes its items along), in tree order."""
+        chosen = {n.id for n in nodes}
+        out = []
+        for node in iter_nodes(self._project.root):
+            if node.id not in chosen:
+                continue
+            parent = self.parent_folder(node)
+            inside = False
+            while parent is not None and parent is not self._project.root:
+                if parent.id in chosen:
+                    inside = True
+                    break
+                parent = self.parent_folder(parent)
+            if not inside:
+                out.append(node)
+        return out
+
+    def push_remove_nodes(self, nodes, text=None):
+        """Delete nodes from the project as one undo step. Undo puts them back where they were and opens their
+        tabs again. Nodes inside a deleted folder are left out of `nodes`. Returns the nodes that were deleted."""
+        nodes = self.top_level_nodes(nodes)
+        if not nodes:
+            return []
+        if text is None:
+            text = f"Delete {nodes[0].name}" if len(nodes) == 1 else f"Delete {len(nodes)} items"
+        # Undo and Redo use the Overview stack while the Overview is on, which would hide this step.
+        self.set_overview(False)
+        self.undo_stack.push(RemoveNodesCommand(self, nodes, text))
+        return nodes
+
+    def open_tab_places(self, nodes):
+        """Where the tabs of `nodes` (and of what is inside folders) are: [(node, area number, tab number)];
+        both numbers are None for a detached window."""
+        out = []
+        areas = self.tab_areas
+        for top in nodes:
+            for node in (top, *(iter_nodes(top) if isinstance(top, Folder) else ())):
+                widget = self._open.get(node.id)
+                if widget is None:
+                    continue
+                area = self._area_of(widget)
+                if area is None:
+                    out.append((node, None, None))
+                else:
+                    out.append((node, areas.index(area), area.indexOf(widget)))
+        return out
+
+    def restore_tab_places(self, places):
+        """Open the tabs of `open_tab_places` again, each in its area at its place. An area that is gone since
+        then is replaced by the active one."""
+        before, was_overview = self.current_editor(), self._overview_on
+        order = sorted(places, key=lambda p: (p[1] is None, p[1] or 0, p[2] or 0))
+        self._restore_tab_places(order)
+        # open_item turns the Overview off and makes each reopened tab current; the user's view comes back.
+        if was_overview:
+            self.set_overview(True)
+        elif before is not None and isValid(before):
+            win = self.detached_window_of(before)
+            if win is not None:
+                self._activate_detached(win)
+            elif (area := self._area_of(before)) is not None:
+                self._set_active(area)
+                area.setCurrentWidget(before)
+
+    def _restore_tab_places(self, order):
+        for node, area_number, index in order:
+            widget = self.open_item(node)
+            if widget is None:
+                continue
+            if area_number is None:
+                self.detach_tab(widget)
+                continue
+            areas = self.tab_areas
+            source = self._area_of(widget)
+            if area_number >= len(areas):
+                continue
+            target = areas[area_number]
+            if target is not source:
+                self._move_tab(widget, source, target)
+            target.tabBar().moveTab(target.indexOf(widget), min(index, target.count() - 1))
+
+    def delete_items(self, nodes):
+        """Delete tree items as one undo step. A Book that graphs still use is deleted only after a question that
+        lists those graphs. Returns False when the user said no or nothing was deleted."""
+        nodes = self.top_level_nodes(nodes)
+        if not nodes:
+            return False
+        gone = [n for top in nodes for n in (top, *(iter_nodes(top) if isinstance(top, Folder) else ()))]
+        gone_graphs = [n for n in gone if isinstance(n, Graph)]
+        used = {}
+        for node in gone:
+            if isinstance(node, Book):
+                graphs = graphs_using_book(self._project, node, gone_graphs)
+                if graphs:
+                    used[node.name] = [g.name for g in graphs]
+        if used and not self._confirm_delete(used):
+            return False
+        return bool(self.push_remove_nodes(nodes))
+
+    def delete_selected_items(self):
+        return self.delete_items([i.data(0, Qt.UserRole) for i in self._tree.selectedItems()])
+
+    def _confirm_delete(self, used):
+        """Ask before deleting Books that graphs use. `used` maps a Book name to the names of those graphs."""
+        lines = []
+        for book, graphs in used.items():
+            shown = ", ".join(graphs[:8]) + (f" and {len(graphs) - 8} more" if len(graphs) > 8 else "")
+            lines.append(f"{book}: {shown}")
+        names = ", ".join(used)
+        box = QMessageBox(QMessageBox.Warning, theme.APP_NAME, f"Delete {names}?", QMessageBox.NoButton, self)
+        box.setInformativeText("These graphs read data from it:\n" + "\n".join(lines)
+                               + "\n\nYou can undo the deletion.")
+        box.addButton("Delete", QMessageBox.DestructiveRole)
+        cancel = box.addButton(QMessageBox.Cancel)
+        box.setDefaultButton(cancel)
+        box.exec()
+        return box.clickedButton() is not cancel
+
+    def _tree_menu(self, pos):
+        item = self._tree.itemAt(pos)
+        if item is None:
+            return
+        if not item.isSelected():
+            self._tree.setCurrentItem(item)
+        menu = QMenu(self)
+        menu.addAction(self.commands.action("tree.delete"))
+        menu.popup(self._tree.viewport().mapToGlobal(pos))
+
     def confirm_discard(self):
         if not self.isWindowModified():
             return True
@@ -897,6 +1352,8 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         if self.confirm_discard():
+            for win in list(self._detached.values()):
+                self._discard_detached(win)
             super().closeEvent(event)
         else:
             event.ignore()
@@ -922,6 +1379,13 @@ class MainWindow(QMainWindow):
                   lambda: self.new_item("note")))
         r(Command("view.overview", "Overview", "Board", "", "See all graphs of the project on one screen",
                   self.toggle_overview, lambda: self._overview_factory is not None))
+        r(Command("tree.delete", "Delete", "Delete", "", "Delete the selected items of the Project tree",
+                  self.delete_selected_items, self._has_tree_selection))
+        r(Command("window.detach", "Move to new window", "Detach_Tab", "", "Show the current tab in a window of its own",
+                  lambda: self.detach_tab(self._tabs.currentWidget()), self._can_detach_current))
+        r(Command("window.return", "Return to main window", "Detach_Tab", "",
+                  "Bring the editor of a separate window back as a tab", self.return_to_main,
+                  lambda: bool(self._detached)))
         r(Command("file.settings", "Settings", "Settings", "", "Change XYplane settings",
                   lambda: self.status_message("Settings are not available yet."), enabled=False))
         r(Command("file.exit", "Exit", "", "Ctrl+Q", "Close XYplane", self.close))
@@ -933,6 +1397,15 @@ class MainWindow(QMainWindow):
                   "Find and run any command", self.show_palette))
         r(Command("help.about", "About XYplane", "Help", "", "Show the version",
                   self._show_about))
+
+    # The commands are registered before the body exists, so these read state that may not be there yet.
+    def _has_tree_selection(self):
+        tree = getattr(self, "_tree", None)
+        return tree is not None and bool(tree.selectedItems())
+
+    def _can_detach_current(self):
+        return (self._active_tabs is not None and self._active_detached is None and not self._overview_on
+                and self._active_tabs.currentWidget() is not None)
 
     def show_palette(self):
         self._palette.popup()
@@ -1015,6 +1488,10 @@ class MainWindow(QMainWindow):
         self._tree = self._project_panel.tree
         self._tree.itemActivated.connect(lambda item, _: self.open_item(item.data(0, Qt.UserRole)))
         self._tree.itemDoubleClicked.connect(lambda item, _: self.open_item(item.data(0, Qt.UserRole)))
+        self._tree.delete_requested.connect(self.delete_selected_items)
+        self._tree.itemSelectionChanged.connect(self.commands.refresh)
+        self._tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        self._tree.customContextMenuRequested.connect(self._tree_menu)
         self._assistant = AssistantPanel()
 
         left = QSplitter(Qt.Vertical)
@@ -1095,14 +1572,19 @@ class MainWindow(QMainWindow):
                 self._add_children(item, node)
                 item.setExpanded(True)
 
-    def _add_tree_item(self, parent_item, node):
+    def _add_tree_item(self, parent_item, node, index=None):
         item = QTreeWidgetItem([node.name])
         item.setIcon(0, self._tree_icon(node))
         item.setData(0, Qt.UserRole, node)
         if parent_item is None:
-            self._tree.addTopLevelItem(item)
-        else:
+            if index is None:
+                self._tree.addTopLevelItem(item)
+            else:
+                self._tree.insertTopLevelItem(index, item)
+        elif index is None:
             parent_item.addChild(item)
+        else:
+            parent_item.insertChild(index, item)
         self._tree_items[node.id] = item
         return item
 
@@ -1167,11 +1649,22 @@ class MainWindow(QMainWindow):
         drag.setPixmap(tabs.tabBar().grab(tabs.tabBar().tabRect(index)))
         for area in self.tab_areas:
             area.arm_drop(True)
+        _escape_pressed()
         try:
-            drag.exec(Qt.MoveAction)
+            result = drag.exec(Qt.MoveAction)
         finally:
             for area in self.tab_areas:
                 area.arm_drop(False)
+        # Esc and a drop on no area both end with IgnoreAction; only the release of the button detaches.
+        if result == Qt.IgnoreAction and not tab_drag_cancelled(_escape_pressed(), QGuiApplication.mouseButtons()):
+            self.drop_tab_outside(widget, QCursor.pos())
+
+    def drop_tab_outside(self, widget, pos):
+        """A tab drag ended where no area took it. At the global point `pos` outside the main window and the
+        detached windows, the tab becomes a window of its own there. Returns False when nothing moved."""
+        if self.frameGeometry().contains(pos) or any(w.frameGeometry().contains(pos) for w in self._detached.values()):
+            return False
+        return self.drop_tab(widget, None, "window", pos)
 
     def _area_of(self, widget):
         return next((a for a in self.tab_areas if a.indexOf(widget) >= 0), None)
@@ -1216,9 +1709,10 @@ class MainWindow(QMainWindow):
             self.current_editor_changed.emit(self.current_editor())
 
     def _set_active(self, tabs):
-        if tabs is None or tabs is self._active_tabs or tabs not in self.tab_areas:
+        if tabs is None or tabs not in self.tab_areas or (tabs is self._active_tabs and self._active_detached is None):
             return
         self._active_tabs = tabs
+        self._active_detached = None
         self.current_editor_changed.emit(self.current_editor())
 
     def _on_focus_changed(self, _old, new):
@@ -1227,6 +1721,10 @@ class MainWindow(QMainWindow):
         while new is not None:
             if isinstance(new, _EditorTabs):
                 self._set_active(new)
+                return
+            if isinstance(new, _DetachedWindow):
+                if self._detached.get(new.node_id) is new:
+                    self._activate_detached(new)
                 return
             new = new.parentWidget()
 
@@ -1292,6 +1790,8 @@ class MainWindow(QMainWindow):
             self._overview.setParent(None)
             self._overview.deleteLater()
             self._overview = None
+        for win in list(self._detached.values()):
+            self._discard_detached(win)
         for tabs in self.tab_areas:
             for index in reversed(range(tabs.count())):
                 self._close_tab(index, tabs)
