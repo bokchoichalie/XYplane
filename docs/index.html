@@ -1,0 +1,773 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>XYplane</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta property="og:type" content="website">
+<meta property="og:title" content="XYplane">
+<meta property="og:description" content="A Windows desktop program for publication-ready scientific graphing, live-preview data analysis, DOE, reliability, and AI-driven workflows via built-in Assistant and MCP.">
+<meta property="og:url" content="https://bokchoichalie.github.io/XYplane/">
+<meta property="og:image" content="https://bokchoichalie.github.io/XYplane/img/workspace.png">
+<meta name="description" content="XYplane: a Windows scientific graphing and data analysis program with true-scale page export, live-preview fitting, statistics, DOE, reliability, multi-graph boards, and built-in Assistant plus MCP server.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+:root {
+  --ground: #F2F6FA;
+  --panel: #F8FAFD;
+  --surface: #FFFFFF;
+  --ink: #0B2242;
+  --muted: #3B5578;
+  --subtle: #5D7896;
+  --rule: #CBD8E6;
+  --rule-soft: #DDE6F0;
+  --accent: #0992AA;
+  --accent-soft: #E3F4F6;
+  --on-accent: #FFFFFF;
+  --orange: #FF6D1A;
+  --orange-soft: #FFF1E8;
+  --ok: #1E7A4C;
+  --display: "Barlow Condensed", "Arial Narrow", "Roboto Condensed", sans-serif;
+  --body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", Consolas, "Courier New", monospace;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 16px/1.62 var(--body); }
+.wrap { max-width: 1120px; margin: 0 auto; padding-inline: 20px; }
+a { color: var(--accent); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+h1, h2, h3 { font-family: var(--display); font-weight: 700; line-height: 1.02; text-wrap: balance; margin: 0; }
+h2 { font-size: clamp(2rem, 4.2vw, 2.9rem); letter-spacing: .005em; }
+h3 { font-size: 1.45rem; font-weight: 600; letter-spacing: .01em; }
+p { margin: 0; }
+.mono { font-family: var(--mono); }
+.muted { color: var(--muted); }
+.label { font-family: var(--mono); font-size: .72rem; letter-spacing: .09em; text-transform: uppercase; color: var(--subtle); }
+code { font-family: var(--mono); font-size: .88em; background: var(--accent-soft); color: var(--ink); padding: 1px 5px; border-radius: 2px; }
+
+/* top bar */
+.top { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--panel); border-bottom: 1px solid var(--rule); }
+.top .wrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 10px; }
+.brand { display: flex; align-items: center; gap: 10px; color: var(--ink); text-decoration: none; font-family: var(--display); font-size: 1.45rem; font-weight: 700; letter-spacing: .03em; }
+.brand img { width: 30px; height: 30px; flex: none; display: block; }
+.top nav { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: .92rem; }
+.top nav a { color: var(--muted); text-decoration: none; }
+.top nav a:hover { color: var(--ink); }
+@media (max-width: 720px) { .top nav .opt { display: none; } }
+
+/* hero */
+.hero { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); gap: 48px; align-items: center; padding-block: 52px 36px; }
+@media (max-width: 860px) { .hero { grid-template-columns: minmax(0, 1fr); gap: 32px; padding-block: 36px 24px; } }
+.hero h1 { font-size: clamp(3.6rem, 10vw, 6.4rem); letter-spacing: .01em; line-height: .9; }
+.hero .lead { margin-top: 20px; font-size: 1.22rem; line-height: 1.5; max-width: 34em; }
+.hero .sub { margin-top: 12px; color: var(--muted); max-width: 38em; }
+.cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
+.btn { display: inline-flex; align-items: center; gap: 8px; padding: 11px 18px; border-radius: 3px; font: 600 .98rem var(--body); text-decoration: none; border: 1px solid var(--accent); cursor: pointer; }
+.btn.primary { background: var(--accent); color: var(--on-accent); }
+.btn.primary:hover { filter: brightness(1.06); }
+.btn.ghost { background: var(--surface); color: var(--ink); border-color: var(--rule); }
+.btn.ghost:hover { border-color: var(--muted); }
+.btn[aria-disabled="true"] { background: transparent; color: var(--subtle); border-style: dashed; border-color: var(--rule); cursor: default; filter: none; }
+
+/* spec strip */
+.titleblock { margin-top: 32px; display: grid; grid-template-columns: repeat(5, minmax(0, auto)); border: 1px solid var(--ink); background: var(--surface); width: fit-content; max-width: 100%; }
+.titleblock > div { padding: 6px 12px 7px; border-left: 1px solid var(--ink); display: grid; gap: 2px; }
+.titleblock > div:first-child { border-left: 0; }
+.titleblock .v { font-family: var(--mono); font-size: .92rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 600px), (min-width: 861px) and (max-width: 1140px) {
+  .titleblock { grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+  .titleblock > div { border-left: 0; border-top: 1px solid var(--ink); }
+  .titleblock > div:nth-child(-n+2) { border-top: 0; }
+  .titleblock > div:nth-child(even) { border-left: 1px solid var(--ink); }
+  .titleblock > div:last-child { grid-column: 1 / -1; border-left: 0; }
+}
+
+.hero-fig { margin: 0; }
+.hero-fig canvas { display: block; width: 100%; max-width: 520px; aspect-ratio: 1 / 1; margin-inline: auto; background: var(--surface); border: 1px solid var(--rule); }
+.hero-fig figcaption { max-width: 520px; margin: 10px auto 0; font-size: .86rem; color: var(--muted); }
+
+/* 3-col cards */
+.ways { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin-top: 36px; border-top: 2px solid var(--ink); }
+@media (max-width: 900px) { .ways { grid-template-columns: minmax(0, 1fr); } }
+.ways > div { padding: 18px 24px 22px 0; display: grid; gap: 10px; align-content: start; border-bottom: 1px solid var(--rule); }
+@media (min-width: 901px) { .ways > div + div { padding-left: 24px; border-left: 1px solid var(--rule); } }
+.ways .big { font-family: var(--display); font-size: 2.3rem; font-weight: 700; line-height: 1; color: var(--accent); }
+.ways .for { font-size: .86rem; color: var(--subtle); }
+.ways p { font-size: .95rem; }
+
+/* sections */
+section { padding-block: 64px 8px; }
+.intro { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 40px; align-items: start; }
+.intro p { max-width: 36em; }
+@media (max-width: 860px) { .intro { grid-template-columns: minmax(0, 1fr); gap: 20px; } }
+.intro .body { display: grid; gap: 14px; color: var(--ink); }
+
+#analysis .quant { margin-top: 36px; }
+.quant { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 28px; border-top: 1px solid var(--rule); }
+.quant > div { padding: 18px 18px 18px 0; border-bottom: 1px solid var(--rule); display: grid; gap: 6px; align-content: start; }
+.quant .sym { font-family: var(--display); font-size: 1.95rem; font-weight: 700; color: var(--accent); line-height: 1; }
+.quant .unit { font-family: var(--mono); font-size: .8rem; color: var(--orange); }
+.quant p { font-size: .94rem; }
+
+.steps { list-style: none; padding: 0; margin: 32px 0 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 28px 24px; counter-reset: s; }
+@media (max-width: 900px) { .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 520px) { .steps { grid-template-columns: minmax(0, 1fr); } }
+.steps li { counter-increment: s; display: grid; gap: 4px; align-content: start; border-top: 2px solid var(--ink); padding-top: 10px; }
+.steps li::before { content: counter(s); font-family: var(--mono); font-size: .8rem; color: var(--accent); font-weight: 500; }
+.steps p { font-size: .94rem; color: var(--muted); }
+
+figure.shot { margin: 40px 0 0; }
+figure.shot img { display: block; width: 100%; height: auto; border: 1px solid var(--rule); background: var(--surface); }
+figure.shot figcaption { margin-top: 10px; font-size: .88rem; color: var(--muted); max-width: 60em; }
+
+.feats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px 36px; margin-top: 40px; }
+@media (max-width: 900px) { .feats { grid-template-columns: minmax(0, 1fr); } }
+.feats > div { display: grid; gap: 10px; align-content: start; }
+.feats ul { margin: 0; padding-left: 1.1em; display: grid; gap: 6px; font-size: .95rem; }
+.feats li::marker { color: var(--accent); }
+
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px 40px; margin-top: 28px; }
+.stats div { display: grid; }
+.stats b { font-family: var(--display); font-size: 3rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; color: var(--ink); }
+.stats span { font-size: .88rem; color: var(--muted); }
+.note { margin-top: 14px; font-size: .9rem; color: var(--muted); max-width: 60em; }
+
+/* Assistant & MCP pair */
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px; margin-top: 36px; align-items: start; }
+@media (max-width: 900px) { .pair { grid-template-columns: minmax(0, 1fr); } }
+.chat { margin: 0; }
+.chat .panel { border: 1px solid var(--ink); background: var(--surface); }
+.chat .head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; padding: 8px 14px; border-bottom: 1px solid var(--ink); background: var(--panel); }
+.chat .head .mono { font-size: .76rem; color: var(--muted); overflow-wrap: anywhere; }
+.chat .body { padding: 16px 14px 14px; display: grid; gap: 12px; font-size: .9rem; line-height: 1.5; }
+.chat .you { justify-self: end; max-width: 86%; background: var(--accent-soft); border: 1px solid var(--rule); border-radius: 3px; padding: 7px 12px; }
+.chat .call { font-family: var(--mono); font-size: .76rem; line-height: 1.5; color: var(--muted); border-left: 2px solid var(--accent); padding: 2px 0 2px 10px; overflow-wrap: anywhere; }
+.chat .call .fn { color: var(--ink); font-weight: 500; }
+.chat .call .ok { color: var(--ok); font-weight: 500; }
+.chat .approval { border: 1px solid var(--orange); background: var(--orange-soft); border-radius: 3px; padding: 10px 12px; display: grid; gap: 6px; font-size: .84rem; }
+.chat .approval .title { font-family: var(--mono); font-size: .74rem; text-transform: uppercase; letter-spacing: .06em; color: var(--orange); font-weight: 500; }
+.chat .approval .actions { display: flex; gap: 8px; margin-top: 2px; }
+.chat .approval .tag { font-family: var(--mono); font-size: .74rem; padding: 2px 8px; border-radius: 2px; border: 1px solid var(--rule); background: var(--surface); color: var(--ink); }
+.chat .approval .tag.allow { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+.chat .usage { font-family: var(--mono); font-size: .74rem; color: var(--subtle); border-top: 1px solid var(--rule-soft); padding-top: 8px; }
+.chat figcaption { margin-top: 10px; font-size: .84rem; color: var(--muted); }
+@media (prefers-reduced-motion: no-preference) {
+  .chat .body > * { animation: rise .45s ease-out both; }
+  .chat .body > :nth-child(2) { animation-delay: .45s; }
+  .chat .body > :nth-child(3) { animation-delay: .95s; }
+  .chat .body > :nth-child(4) { animation-delay: 1.5s; }
+  .chat .body > :nth-child(5) { animation-delay: 2.0s; }
+  .chat .body > :nth-child(6) { animation-delay: 2.45s; }
+}
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+.cfg { margin-top: 0; border: 1px solid var(--ink); background: var(--surface); }
+.cfg .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 14px 0; border-bottom: 1px solid var(--rule); background: var(--panel); }
+.cfg [role="tablist"] { display: flex; flex-wrap: wrap; gap: 2px; }
+.cfg [role="tab"] { font: 500 .86rem var(--body); color: var(--muted); background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 6px 10px 8px; cursor: pointer; }
+.cfg [role="tab"][aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
+.cfg .pane { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: start; padding: 14px; }
+.cfg .pane[hidden] { display: none; }
+.cfg pre { margin: 0; font: .83rem/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.cfg .where { grid-column: 1 / -1; font-size: .86rem; color: var(--muted); }
+
+.rails { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 40px; margin: 22px 0 0; padding: 0; list-style: none; }
+@media (max-width: 760px) { .rails { grid-template-columns: minmax(0, 1fr); } }
+.rails li { padding: 12px 0; border-bottom: 1px solid var(--rule); font-size: .95rem; }
+.rails b { font-weight: 600; }
+.sub-h { margin-top: 48px; font-size: 1.6rem; }
+
+/* install & download */
+.get { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 48px; margin-top: 32px; }
+@media (max-width: 860px) { .get { grid-template-columns: minmax(0, 1fr); gap: 36px; } }
+.install { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 16px; counter-reset: i; }
+.install li { counter-increment: i; display: grid; grid-template-columns: 2.2em minmax(0, 1fr); gap: 2px 8px; }
+.install li::before { content: counter(i); grid-row: span 2; font-family: var(--display); font-size: 1.9rem; font-weight: 700; color: var(--accent); line-height: 1; }
+.install b { font-weight: 600; }
+.install span { color: var(--muted); font-size: .94rem; }
+dl.req { margin: 14px 0 0; display: grid; grid-template-columns: minmax(0, 9em) minmax(0, 1fr); gap: 10px 16px; font-size: .95rem; }
+dl.req dt { color: var(--subtle); }
+dl.req dd { margin: 0; }
+
+.dl { margin-top: 40px; border: 1px solid var(--ink); background: var(--surface); }
+.dl header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; padding: 18px 20px; border-bottom: 1px solid var(--ink); background: var(--panel); }
+.dl header h3 { font-size: 1.7rem; }
+.dl .rows { display: grid; }
+.dl .row { display: grid; grid-template-columns: minmax(0, 9.5em) minmax(0, 1fr) auto; gap: 8px 16px; align-items: center; padding: 12px 20px; border-bottom: 1px solid var(--rule-soft); }
+.dl .row:last-child { border-bottom: 0; }
+.dl .row .val { font-family: var(--mono); font-size: .9rem; overflow-wrap: anywhere; }
+@media (max-width: 620px) { .dl .row { grid-template-columns: minmax(0, 1fr) auto; } .dl .row .label { grid-column: 1 / -1; } }
+.copy { font: 500 .8rem var(--body); padding: 5px 10px; border: 1px solid var(--rule); border-radius: 3px; background: var(--surface); color: var(--ink); cursor: pointer; white-space: nowrap; }
+.copy:hover { border-color: var(--muted); }
+
+/* releases */
+.rel { display: grid; gap: 22px; margin-top: 28px; }
+.rel article { display: grid; grid-template-columns: minmax(0, 9em) minmax(0, 1fr); gap: 4px 24px; border-top: 1px solid var(--rule); padding-top: 14px; }
+@media (max-width: 620px) { .rel article { grid-template-columns: minmax(0, 1fr); } }
+.rel .ver { font-family: var(--display); font-size: 1.6rem; font-weight: 700; line-height: 1; }
+.rel .date { font-family: var(--mono); font-size: .8rem; color: var(--subtle); }
+.rel ul { margin: 0; padding-left: 1.1em; display: grid; gap: 4px; font-size: .95rem; }
+
+footer { margin-top: 72px; border-top: 2px solid var(--ink); padding-block: 28px 48px; }
+footer .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px 48px; font-size: .88rem; color: var(--muted); }
+@media (max-width: 760px) { footer .cols { grid-template-columns: minmax(0, 1fr); } }
+footer .cols div { display: grid; gap: 8px; align-content: start; }
+footer h3 { font-size: 1.15rem; color: var(--ink); }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="#top" aria-label="XYplane, to the top">
+      <img src="favicon.svg" width="30" height="30" alt="">
+      XYplane
+    </a>
+    <nav aria-label="Sections">
+      <a href="#graphing">Graphing</a>
+      <a href="#analysis">Analysis</a>
+      <a href="#llm">Assistant &amp; MCP</a>
+      <a class="opt" href="#workspace">Workspace</a>
+      <a href="#get">Install</a>
+      <a class="opt" href="#releases">Releases</a>
+      <a href="https://github.com/bokchoichalie/XYplane">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap" id="top">
+  <div class="hero">
+    <div>
+      <h1>XYplane</h1>
+      <p class="lead">A Windows desktop program for publication-ready scientific graphing and data analysis, with live-preview modeling and an AI interface built on one command registry.</p>
+      <p class="sub">Import spreadsheets or experimental tables, style graphs in real millimetres and points directly in the Properties panel, preview curve fits and statistical analyses before applying them, arrange figures side by side in Overview boards, and drive every command by hand, from the Assistant panel, or through an external MCP client.</p>
+      <div class="cta">
+        <a class="btn primary" href="#get">Get XYplane 0.1.0</a>
+        <a class="btn ghost" href="#graphing">Explore graphing</a>
+      </div>
+      <div class="titleblock" aria-label="Release summary">
+        <div><div class="label">Release</div><div class="v">0.1.0</div></div>
+        <div><div class="label">Platform</div><div class="v">Windows 10 / 11, x64</div></div>
+        <div><div class="label">Tests</div><div class="v">713 passing</div></div>
+        <div><div class="label">Download</div><div class="v">100 MB</div></div>
+        <div><div class="label">License</div><div class="v">GPL-3.0</div></div>
+      </div>
+    </div>
+    <figure class="hero-fig">
+      <canvas id="hero-plot" width="520" height="520" role="img" aria-label="Animated XYplane scientific graph showing coordinate axes with inward ticks, measured scatter points with error bars, an exponential decay fit curve, and an inline legend."></canvas>
+      <figcaption>One rendering engine draws every view: graph tabs, Overview cards, and 300 dpi raster or vector PDF exports share exact millimetre and point geometry.</figcaption>
+    </figure>
+  </div>
+
+  <section id="graphing" aria-labelledby="graphing-h">
+    <div class="intro">
+      <h2 id="graphing-h">Publication-ready graphs, styled in place</h2>
+      <div class="body">
+        <p>XYplane keeps page dimensions, axis box size, margins, tick lengths, and line widths in real physical units (millimetres and points), so what you inspect on screen matches the 300 dpi image or vector PDF you submit to a journal.</p>
+        <p>Instead of modal formatting dialogs, clicking any axis, series, frame, legend, or annotation opens its settings immediately in the right-hand Properties panel. When multiple graphs share a layout, Copy Graph Format transfers either visual style alone or full layout settings in one click.</p>
+      </div>
+    </div>
+    <div class="ways">
+      <div>
+        <span class="big">True mm &amp; pt scale</span>
+        <span class="for">272.29 × 208.45 mm default page at 300 dpi</span>
+        <p>Export directly to PNG, LZW-compressed TIF, JPG, or vector PDF, or copy the rendered graph straight to the clipboard. Margins keep tick numbers and axis titles inside the page automatically.</p>
+      </div>
+      <div>
+        <span class="big">Direct Properties</span>
+        <span class="for">No modal dialogs; instant edits with Undo</span>
+        <p>Edit plot frame aspect ratios, independent four-sided axes, symbols, error bars, and text or shape annotations inline. Multi-selection edits shared values across objects, and Copy/Paste Graph Format standardizes figures fast.</p>
+      </div>
+      <div>
+        <span class="big">19 plot types</span>
+        <span class="for">Searchable 54-entry plot catalog with preview</span>
+        <p>Plot Line, Scatter, Line + Symbol, Area, Column, Categorical and Effects Pareto, Weibull Probability, Contour, 3D Surface / Response Surface, PCA Scores/Loadings/Biplot/Scree, Dendrogram, Scatter Matrix, Main Effects, and Interaction charts.</p>
+      </div>
+    </div>
+    <figure class="shot">
+      <img src="img/workspace.png" width="1440" height="860" alt="The XYplane main window showing a Decay Kinetics scatter plot with error bars and a red ExpDec1 fit curve, the Project tree on the left, the page export bar above the canvas, and the Properties panel on the right." loading="lazy">
+      <figcaption>A graph tab in XYplane: Project tree and collapsed Assistant on the left, page geometry and 300 dpi export bar above the plot, and direct Properties editing on the right.</figcaption>
+    </figure>
+  </section>
+
+  <section id="analysis" aria-labelledby="analysis-h">
+    <div class="intro">
+      <h2 id="analysis-h">Live-preview analysis, statistics, DOE, and reliability</h2>
+      <div class="body">
+        <p>Every analysis command computes immediately with sensible defaults and attaches a non-destructive red preview curve to the active graph. Adjust parameters in the Analysis panel while watching the curve update, then Apply to commit the result sheet and linked output graph—or Revert back to the last applied state.</p>
+        <p>Editing source sheet values recalculates dependent results automatically in the same Undo step. Output tabs keep a source banner linking back to the originating graph and sheet.</p>
+      </div>
+    </div>
+    <div class="quant">
+      <div>
+        <span class="sym">Analyze</span>
+        <span class="unit">Fitting · Signal · Calculus · Peaks · Curves</span>
+        <p>Linear, polynomial, nonlinear (ExpDec1, Gaussian, etc.), multiple and global fitting; Savitzky–Golay smoothing, FFT/IFFT, filtering, baseline, envelope; integration, differentiation, peak finding, and data reduction.</p>
+      </div>
+      <div>
+        <span class="sym">Statistics</span>
+        <span class="unit">Descriptive · Tests · ANOVA · Multivariate</span>
+        <p>Descriptive and row statistics, frequency counts, hypothesis, normality, and outlier tests (Grubbs, Q test), one-way and two-way ANOVA, plus PCA, hierarchical clustering, K-means, LDA, PLS regression, and correlation matrices.</p>
+      </div>
+      <div>
+        <span class="sym">DOE</span>
+        <span class="unit">Factorial · Taguchi · RSM · Optimization</span>
+        <p>Full and fractional factorial designs, Taguchi L4–L27 arrays (with Ross L16 6–8 factor default columns), Central Composite and Box–Behnken designs, randomization, S/N analysis, response surfaces, and desirability optimization.</p>
+      </div>
+      <div>
+        <span class="sym">Reliability</span>
+        <span class="unit">Weibull · ALT · Fatigue · Degradation</span>
+        <p>Censored Weibull parameter estimation and B10 life, distribution comparison, probability plots with confidence bounds, hazard plots, Arrhenius and inverse-power ALT, Basquin S–N fatigue, degradation, growth, and system reliability.</p>
+      </div>
+    </div>
+    <p class="note">Over 80 analysis operations across all four menus, backed by automated numerical tests against reference datasets and textbook examples.</p>
+  </section>
+
+  <section id="llm" aria-labelledby="llm-h">
+    <div class="intro">
+      <h2 id="llm-h">One command registry for you, the Assistant, and MCP</h2>
+      <div class="body">
+        <p>Menus, the <code>Ctrl+K</code> command palette, the built-in Assistant panel, and the local MCP server all dispatch the exact same registered XYplane commands. Nothing executes arbitrary code.</p>
+        <p>Reversible edits such as axis ranges, formatting, or conversions execute immediately as a single Undo step. Destructive or persistence actions—deleting nodes, saving or overwriting files, exporting, or closing the project—pause for an explicit Approval card.</p>
+      </div>
+    </div>
+    <div class="ways">
+      <div>
+        <span class="big">Built-in Assistant</span>
+        <span class="for">Claude, Gemini, OpenAI-compatible, or local models</span>
+        <p>Chat right below the Project tree using Anthropic, Google, OpenAI-compatible endpoints (such as NVIDIA API or OpenRouter), or local Ollama / llama.cpp servers. API keys live in session memory only, and token usage is tracked per request.</p>
+      </div>
+      <div>
+        <span class="big">External MCP server</span>
+        <span class="for">Streamable HTTP with per-session Bearer token</span>
+        <p>Start the local server from <code>Settings ▸ Assistant ▸ External MCP…</code> and connect Claude Desktop, Claude Code, Codex, or MCP Inspector. Every batch sent through <code>run_commands</code> lands in one Undo step across tabs, detached windows, and Overview.</p>
+      </div>
+      <div>
+        <span class="big">Offline-first design</span>
+        <span class="for">100% functional with no AI configured</span>
+        <p>Every graphing, analysis, and board feature works completely offline without keys or network access. Sheet data values are never sent to cloud models or MCP clients unless you explicitly opt in.</p>
+      </div>
+    </div>
+
+    <div class="pair">
+      <figure class="chat" aria-labelledby="chat-cap">
+        <div class="panel">
+          <div class="head"><span class="label">Assistant</span><span class="mono">claude-opus-5-5 · session key</span></div>
+          <div class="body">
+            <p class="you">Set the X axis from 0 to 25 and rescale Y to fit.</p>
+            <p class="call">→ <span class="fn">graph.set_range</span>({"axis": "x", "min": 0, "max": 25}) <span class="ok">✓</span><br>→ <span class="fn">graph.rescale_y</span>() <span class="ok">✓</span></p>
+            <p class="you">Delete the temporary Graph 2.</p>
+            <div class="approval">
+              <div class="title">Approval required · Delete node</div>
+              <div>Remove <code>Graph 2</code> from the project tree? Undo remains available after approval.</div>
+              <div class="actions"><span class="tag allow">Approve</span><span class="tag">Cancel</span></div>
+            </div>
+            <p class="call">→ <span class="fn">project.delete_node</span>({"name": "Graph 2"}) <span class="ok">✓ Approved</span></p>
+            <div class="usage">Tokens: 533 in + 139 out = 672 · Undoable in one step</div>
+          </div>
+        </div>
+        <figcaption id="chat-cap">The Assistant workflow: reversible plot changes apply right away, while destructive actions wait for your click on an Approval card.</figcaption>
+      </figure>
+
+      <div>
+        <div class="cfg" id="connect">
+          <div class="bar">
+            <span class="label">External MCP setup</span>
+            <div role="tablist" aria-label="MCP guide">
+              <button type="button" role="tab" id="tab-url" aria-controls="pane-url" aria-selected="true">Start Server</button>
+              <button type="button" role="tab" id="tab-hdr" aria-controls="pane-hdr" aria-selected="false" tabindex="-1">Auth Header</button>
+              <button type="button" role="tab" id="tab-tools" aria-controls="pane-tools" aria-selected="false" tabindex="-1">MCP Tools</button>
+            </div>
+          </div>
+          <div class="pane" role="tabpanel" id="pane-url" aria-labelledby="tab-url">
+            <pre id="code-url">Settings ▸ Assistant ▸ External MCP…
+1. Click Start local MCP server
+2. Copy the Streamable HTTP URL &amp; Bearer token
+3. Optionally enable "Share data values with MCP clients"</pre>
+            <button class="copy" type="button" data-copy="code-url">Copy</button>
+            <p class="where">Restarting the server rotates both the localhost URL port and the random Bearer token.</p>
+          </div>
+          <div class="pane" role="tabpanel" id="pane-hdr" aria-labelledby="tab-hdr" hidden>
+            <pre id="code-hdr">Authorization: Bearer &lt;session-token&gt;
+Content-Type: application/json</pre>
+            <button class="copy" type="button" data-copy="code-hdr">Copy</button>
+            <p class="where">Bound strictly to localhost with Origin checking so remote websites cannot call the running app.</p>
+          </div>
+          <div class="pane" role="tabpanel" id="pane-tools" aria-labelledby="tab-tools" hidden>
+            <pre id="code-tools">list_commands      # Inspect registered commands &amp; schemas
+project_summary    # Read books, columns, graphs, active selection
+run_commands       # Run a batch in one Undo step (or request approval)
+approval_status    # Poll ticket status after an approval prompt</pre>
+            <button class="copy" type="button" data-copy="code-tools">Copy</button>
+            <p class="where">Verified end-to-end with MCP Inspector CLI and Codex CLI against a live XYplane window.</p>
+          </div>
+        </div>
+        <p class="note">External MCP edits share the same approval queue inside the Assistant panel and respect Overview vs. project Undo stacks.</p>
+      </div>
+    </div>
+
+    <h3 class="sub-h">Built-in safety and guardrails</h3>
+    <ul class="rails">
+      <li><b>Session-only credentials.</b> API keys stay in memory for the current app session and are never written into <code>.xyp</code> project files.</li>
+      <li><b>Opt-in data sharing.</b> Requests include structural summaries (book, column, and graph names) by default; cell values stay private unless enabled.</li>
+      <li><b>Explicit approval gates.</b> Deletion, file saving or overwriting, exports, and project closing pause until you click Approve.</li>
+      <li><b>Single-step Undo &amp; loop guard.</b> Multi-command batches collapse into one Undo entry, and repeated tool failures stop automatically after three tries.</li>
+    </ul>
+  </section>
+
+  <section id="workspace" aria-labelledby="workspace-h">
+    <h2 id="workspace-h">From raw data to multi-graph boards</h2>
+    <p class="muted" style="margin-top:12px;max-width:46em">Work inside a clean single-window layout with split tabs (up to 2×2), detachable windows for multi-monitor setups, and Overview boards that keep every graph live as underlying data changes.</p>
+    <ol class="steps">
+      <li><h3>Import &amp; Sheet</h3><p>Open CSV, Excel, or <code>.opju</code> files. Edit frozen 4-row headers, convert units in place, or compute columns with <code>F(x)=</code> formulas.</p></li>
+      <li><h3>Plot &amp; Style</h3><p>Pick a graph type from the Plot catalog, then refine axes, ticks, frames, and legends in the Properties panel.</p></li>
+      <li><h3>Analyze</h3><p>Run fitting, smoothing, statistics, DOE, or reliability analyses with live red previews and linked output tabs.</p></li>
+      <li><h3>Overview &amp; Export</h3><p>Toggle Overview to compare graphs in Fit, Grid, or Free layouts, save reusable Boards, present Full screen, or export Figures.</p></li>
+    </ol>
+    <figure class="shot">
+      <img src="img/overview.png" width="1440" height="860" alt="XYplane in Overview mode showing four numbered live graphs arranged in a 2 by 2 Fit layout—Decay Kinetics, Wear Loss, Damped Response, and Defect Pareto—with the Layout panel and Properties on the right." loading="lazy">
+      <figcaption>Overview mode arranging four live graphs in a 2×2 Fit layout. Numbered badges match the Project tree, and clicking any graph updates its Properties immediately.</figcaption>
+    </figure>
+
+    <div class="feats">
+      <div>
+        <h3>Data &amp; file format</h3>
+        <ul>
+          <li>Self-contained <code>.xyp</code> project archives (zip + JSON metadata + pickle-free NumPy <code>.npy</code> arrays)</li>
+          <li>Import CSV, TSV, Excel (<code>.xlsx</code>), and legacy <code>.opju</code> data files</li>
+          <li>Frozen Long name, Unit, Comments, and <code>F(x)=</code> header rows while scrolling large sheets</li>
+          <li>In-place physical unit conversion and status-bar selection statistics (count, mean, SD)</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Workspace &amp; boards</h3>
+        <ul>
+          <li>Overview &amp; saved Boards with Fit, Grid (1–8 × 1–8), and Free window layouts</li>
+          <li>Edge-aligned graph boxes across rows/columns, plus read-only Full screen presentation</li>
+          <li>Drag tabs to split up to 2×2 panes or detach into independent windows</li>
+          <li>Responsive layout tested at 100%, 125%, and 150% scaling from 1024 px upward</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Engineering &amp; verification</h3>
+        <ul>
+          <li>713 automated offscreen tests covering math, rendering, Undo/Redo, <code>.xyp</code> round-trips, and UI scaling</li>
+          <li>Adaptive side panels collapse automatically to icon strips on narrow windows</li>
+          <li>Clear <code>xyplane/calc/</code>, <code>xyplane/plot/</code>, and <code>xyplane/ui/</code> module separation</li>
+          <li>Open source under GPL-3.0 with full third-party license attribution</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="get" aria-labelledby="get-h">
+    <h2 id="get-h">Install in four steps</h2>
+    <div class="get">
+      <div>
+        <ol class="install">
+          <li><b>Download and unzip the Windows archive.</b><span>Extract <code>XYplane-0.1.0-win64.zip</code> into a folder such as <code>C:\XYplane</code>.</span></li>
+          <li><b>Launch <code>XYplane.exe</code>.</b><span>If Windows SmartScreen shows an unrecognized-app prompt for an unsigned binary, choose <em>More info</em> and <em>Run anyway</em>.</span></li>
+          <li><b>Load data or open a project.</b><span>Import a CSV or Excel sheet via <code>File</code>, or start entering columns directly in the default Book.</span></li>
+          <li><b>Optionally connect an AI model.</b><span>Open <code>Settings ▸ Assistant</code> to set a provider and session key, or start the local External MCP server.</span></li>
+        </ol>
+      </div>
+      <div>
+        <h3>Requirements</h3>
+        <dl class="req">
+          <dt>System</dt><dd>Windows 10 or 11, 64-bit</dd>
+          <dt>Disk</dt><dd>About 232 MB unpacked</dd>
+          <dt>Included</dt><dd>Standalone Python 3.13 runtime with PySide6 (Qt), NumPy, SciPy, openpyxl, Anthropic SDK, and local MCP server</dd>
+          <dt>AI (optional)</dt><dd>An API key for Anthropic, Google, or an OpenAI-compatible endpoint, a local Ollama/llama.cpp server, or any Streamable HTTP MCP client</dd>
+          <dt>Build from source</dt><dd><code>py -3.13 -m venv .venv</code>, install <code>requirements.txt</code>, and run <code>.venv\Scripts\python.exe -m xyplane</code></dd>
+        </dl>
+      </div>
+    </div>
+
+    <div class="dl" id="download">
+      <header>
+        <div>
+          <div class="label">Download</div>
+          <h3>XYplane 0.1.0 for Windows</h3>
+        </div>
+        <div id="dl-action"></div>
+      </header>
+      <div class="rows">
+        <div class="row"><span class="label">File</span><span class="val">XYplane-0.1.0-win64.zip</span><span></span></div>
+        <div class="row"><span class="label">Size</span><span class="val">104,810,292 bytes (100.0 MB), 559 files</span><span></span></div>
+        <div class="row"><span class="label">SHA-256</span><span class="val" id="sha">DDC2AA9FF7948B8D271189BEF8591770B2F7F302610789E6B6E16C1755BF79AE</span><button class="copy" type="button" data-copy="sha">Copy</button></div>
+        <div class="row"><span class="label">Check it</span><span class="val" id="verify">(Get-FileHash .\XYplane-0.1.0-win64.zip -Algorithm SHA256).Hash</span><button class="copy" type="button" data-copy="verify">Copy</button></div>
+      </div>
+    </div>
+    <p class="note">Run the verification command in PowerShell inside the download folder; the printed hash should match the SHA-256 value above. <code>LICENSE.txt</code> and <code>THIRD_PARTY_NOTICES.txt</code> sit right beside <code>XYplane.exe</code>.</p>
+  </section>
+
+  <section id="releases" aria-labelledby="rel-h">
+    <h2 id="rel-h">Releases</h2>
+    <div class="rel">
+      <article>
+        <div><div class="ver">0.1.0</div><div class="date">2026-12-10</div></div>
+        <ul>
+          <li>Publication-grade 2D, statistical, contour, surface, and multivariate plotting with 300 dpi raster and vector PDF export.</li>
+          <li>Live-preview analysis engine covering Curve Fitting, Signal Processing, Calculus, Peaks, Statistics, DOE (including Taguchi L16 Ross defaults), and Reliability.</li>
+          <li>Overview workspace, saved Boards, Full screen presentation, 2×2 split tabs, detached windows, unit conversions, and <code>.xyp</code> project archives.</li>
+          <li>Built-in Assistant panel and local Streamable HTTP MCP server sharing one Undo-safe, approval-gated command registry, packaged under GPL-3.0.</li>
+        </ul>
+      </article>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap cols">
+    <div>
+      <h3>License</h3>
+      <p>Copyright (C) 2026 bokchoichalie. XYplane is free software under the GNU General Public License v3.0 or later (<code>GPL-3.0-or-later</code>); its source repository is <a href="https://github.com/bokchoichalie/XYplane">github.com/bokchoichalie/XYplane</a>. Bundled components including Python, PySide6/Qt, NumPy, and SciPy keep their respective licenses listed in <code>THIRD_PARTY_NOTICES.txt</code> inside the distribution.</p>
+    </div>
+    <div>
+      <h3>Trademarks</h3>
+      <p>Microsoft and Windows are trademarks of Microsoft Corporation. Qt and PySide are trademarks of The Qt Company Ltd. Anthropic and Claude are trademarks of Anthropic, PBC. Google and Gemini are trademarks of Google LLC. OpenAI and Codex are trademarks of OpenAI. NVIDIA and Nemotron are trademarks of NVIDIA Corporation. Names appear solely to document file formats, runtime environments, and API compatibility; XYplane is not affiliated with or endorsed by any of them.</p>
+    </div>
+  </div>
+</footer>
+
+<script>
+(function () {
+  // Set this to the GitHub Release URL once published; blank shows a pending badge.
+  var DOWNLOAD_URL = '';
+
+  var act = document.getElementById('dl-action');
+  if (DOWNLOAD_URL) {
+    var a = document.createElement('a');
+    a.className = 'btn primary'; a.href = DOWNLOAD_URL; a.target = '_blank'; a.rel = 'noopener';
+    a.textContent = 'Download from GitHub';
+    act.appendChild(a);
+  } else {
+    var s = document.createElement('span');
+    s.className = 'btn'; s.setAttribute('aria-disabled', 'true');
+    s.textContent = 'Download link to follow';
+    act.appendChild(s);
+  }
+
+  document.querySelectorAll('button.copy').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var el = document.getElementById(b.getAttribute('data-copy'));
+      var text = el.textContent.trim();
+      function selectIt() {
+        var r = document.createRange(); r.selectNodeContents(el);
+        var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+        b.textContent = 'Selected: press Ctrl+C';
+      }
+      try {
+        navigator.clipboard.writeText(text).then(function () {
+          b.textContent = 'Copied';
+          setTimeout(function () { b.textContent = 'Copy'; }, 1600);
+        }, selectIt);
+      } catch (e) { selectIt(); }
+    });
+  });
+
+  // MCP setup tabs with arrow-key navigation
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.cfg [role="tab"]'));
+  function pick(t, focus) {
+    tabs.forEach(function (o) {
+      var on = o === t;
+      o.setAttribute('aria-selected', on ? 'true' : 'false');
+      o.tabIndex = on ? 0 : -1;
+      document.getElementById(o.getAttribute('aria-controls')).hidden = !on;
+    });
+    if (focus) t.focus();
+  }
+  tabs.forEach(function (t, i) {
+    t.addEventListener('click', function () { pick(t, false); });
+    t.addEventListener('keydown', function (e) {
+      var j = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : null;
+      if (j === null) return;
+      e.preventDefault();
+      pick(tabs[(j + tabs.length) % tabs.length], true);
+    });
+  });
+
+  // Hero plot animation: draws frame + inward ticks -> data points + error bars -> ExpDec1 curve -> legend
+  var cv = document.getElementById('hero-plot');
+  var ctx = cv.getContext('2d');
+  var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var prog = 0;
+
+  function tok(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+  function clamp(v) { return Math.max(0, Math.min(1, v)); }
+
+  var pts = [
+    [0, 104.2], [1, 87.6], [2, 77.4], [3, 66.8], [4, 54.5], [5, 47.9], [6, 43.2],
+    [7, 37.8], [8, 33.4], [9, 29.6], [10, 28.4], [11, 25.9], [12, 23.1], [13, 22.6],
+    [14, 19.8], [15, 17.5], [16, 17.9], [17, 15.6], [18, 17.1], [19, 15.2], [20, 14.6]
+  ];
+
+  function draw() {
+    var S = cv.clientWidth || 520;
+    var dpr = window.devicePixelRatio || 1;
+    if (cv.width !== Math.round(S * dpr)) { cv.width = Math.round(S * dpr); cv.height = Math.round(S * dpr); }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    var ink = tok('--ink'), muted = tok('--muted'), accent = tok('--accent'),
+        orange = tok('--orange'), rule = tok('--rule-soft'), surface = tok('--surface');
+
+    ctx.clearRect(0, 0, S, S);
+    ctx.fillStyle = surface;
+    ctx.fillRect(0, 0, S, S);
+
+    var ml = S * 0.16, mr = S * 0.08, mt = S * 0.10, mb = S * 0.16;
+    var pw = S - ml - mr, ph = S - mt - mb;
+    function px(x) { return ml + (x / 20) * pw; }
+    function py(y) { return mt + (1 - y / 120) * ph; }
+
+    // Subtle background grid
+    ctx.strokeStyle = rule;
+    ctx.lineWidth = 1;
+    ctx.globalAlpha = 0.65 * clamp(prog / 0.5);
+    [5, 10, 15].forEach(function (xv) {
+      ctx.beginPath(); ctx.moveTo(px(xv), mt); ctx.lineTo(px(xv), mt + ph); ctx.stroke();
+    });
+    [20, 40, 60, 80, 100].forEach(function (yv) {
+      ctx.beginPath(); ctx.moveTo(ml, py(yv)); ctx.lineTo(ml + pw, py(yv)); ctx.stroke();
+    });
+
+    // Plot frame + inward ticks + labels
+    var boxAlpha = clamp(prog / 0.7);
+    ctx.globalAlpha = boxAlpha;
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(ml, mt, pw, ph);
+
+    ctx.font = '500 ' + Math.round(S * 0.024) + 'px "IBM Plex Mono", monospace';
+    ctx.fillStyle = ink;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    [0, 5, 10, 15, 20].forEach(function (xv) {
+      var x = px(xv);
+      ctx.beginPath(); ctx.moveTo(x, mt + ph); ctx.lineTo(x, mt + ph - 6); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x, mt); ctx.lineTo(x, mt + 6); ctx.stroke();
+      ctx.fillText(String(xv), x, mt + ph + 8);
+    });
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    [0, 20, 40, 60, 80, 100, 120].forEach(function (yv) {
+      var y = py(yv);
+      ctx.beginPath(); ctx.moveTo(ml, y); ctx.lineTo(ml + 6, y); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(ml + pw, y); ctx.lineTo(ml + pw - 6, y); ctx.stroke();
+      ctx.fillText(String(yv), ml - 8, y);
+    });
+
+    ctx.font = '600 ' + Math.round(S * 0.028) + 'px "IBM Plex Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText('Time (min)', ml + pw / 2, mt + ph + S * 0.068);
+
+    ctx.save();
+    ctx.translate(S * 0.042, mt + ph / 2);
+    ctx.rotate(-Math.PI / 2);
+    ctx.textBaseline = 'middle';
+    ctx.fillText('Concentration (mmol/L)', 0, 0);
+    ctx.restore();
+
+    // Scatter points + error bars
+    if (prog > 0.7) {
+      var nShow = Math.floor(clamp((prog - 0.7) / 1.1) * pts.length);
+      for (var i = 0; i < nShow; i++) {
+        var cx = px(pts[i][0]), cy = py(pts[i][1]), err = (2.6 / 120) * ph;
+        ctx.strokeStyle = muted;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - err); ctx.lineTo(cx, cy + err);
+        ctx.moveTo(cx - 3, cy - err); ctx.lineTo(cx + 3, cy - err);
+        ctx.moveTo(cx - 3, cy + err); ctx.lineTo(cx + 3, cy + err);
+        ctx.stroke();
+
+        ctx.fillStyle = '#515151';
+        ctx.fillRect(cx - 3.5, cy - 3.5, 7, 7);
+      }
+    }
+
+    // ExpDec1 fitted curve
+    if (prog > 1.8) {
+      var f = clamp((prog - 1.8) / 1.1);
+      var steps = 120, maxStep = Math.max(1, Math.floor(f * steps));
+      ctx.strokeStyle = orange;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      for (var k = 0; k <= maxStep; k++) {
+        var xv = (k / steps) * 20;
+        var yv = 92 * Math.exp(-0.18 * xv) + 12;
+        if (k === 0) ctx.moveTo(px(xv), py(yv));
+        else ctx.lineTo(px(xv), py(yv));
+      }
+      ctx.stroke();
+    }
+
+    // Legend box + fit tag
+    if (prog > 2.9) {
+      var la = clamp((prog - 2.9) / 0.7);
+      ctx.globalAlpha = la;
+      var lx = ml + pw * 0.44, ly = mt + ph * 0.08, lw = pw * 0.50, lh = ph * 0.19;
+      ctx.fillStyle = surface;
+      ctx.fillRect(lx, ly, lw, lh);
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(lx, ly, lw, lh);
+
+      var r1 = ly + lh * 0.34, r2 = ly + lh * 0.70;
+      ctx.fillStyle = '#515151';
+      ctx.fillRect(lx + 14, r1 - 4, 8, 8);
+      ctx.strokeStyle = orange;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.moveTo(lx + 10, r2); ctx.lineTo(lx + 26, r2); ctx.stroke();
+
+      ctx.fillStyle = ink;
+      ctx.font = '500 ' + Math.round(S * 0.025) + 'px "IBM Plex Sans", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('Measured data', lx + 34, r1);
+      ctx.fillText('ExpDec1 fit', lx + 34, r2);
+
+      // Selected accent corner handles matching XYplane's Plot frame selection
+      ctx.fillStyle = surface;
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1.4;
+      [[ml, mt], [ml + pw / 2, mt], [ml + pw, mt], [ml, mt + ph / 2],
+       [ml + pw, mt + ph / 2], [ml, mt + ph], [ml + pw / 2, mt + ph], [ml + pw, mt + ph]].forEach(function (h) {
+        ctx.fillRect(h[0] - 3, h[1] - 3, 6, 6);
+        ctx.strokeRect(h[0] - 3, h[1] - 3, 6, 6);
+      });
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function run() {
+    if (reduce) { prog = 4; draw(); return; }
+    var t0 = null;
+    function frame(ts) {
+      if (t0 === null) t0 = ts;
+      prog = Math.min(4, (ts - t0) / 850);
+      draw();
+      if (prog < 4) requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  }
+  window.addEventListener('resize', draw);
+  function start() {
+    prog = reduce ? 4 : 0;
+    draw();
+    if (!('IntersectionObserver' in window)) { run(); return; }
+    var io = new IntersectionObserver(function (es) {
+      if (es.some(function (e) { return e.isIntersecting; })) { io.disconnect(); setTimeout(run, 300); }
+    }, { threshold: 0.35 });
+    io.observe(cv);
+  }
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(start); else start();
+})();
+</script>
+</body>
+</html>
