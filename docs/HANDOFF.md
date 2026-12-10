@@ -11,7 +11,8 @@
 - E1 Assistant 패널을 연결했다. GitHub 목업에 맞춰 모델 표시, 설정 팝업, 승인 카드, 사용량 줄과 입력창을 배치했다. 키는 앱 세션에만 둔다. 제공자 응답을 모의해 검증했다.
 - C4 완료. 범주별 빈도·누적 백분율 파레토와 DOE 효과 파레토를 추가했다. Weibull 확률지, 등고선·반응표면, PCA 점수·바이플롯, 덴드로그램, 산점도 행렬, 주효과와 교호작용을 선택판에 연결했다.
 - Plot 선택판은 검색, 분류 탐색, 선택한 열의 미리보기를 제공한다. Plot 하위 메뉴에서 사용 가능한 종류를 고르면 즉시 그린다.
-- 끝난 웨이브: 1, 1b, 2, 3, 4, 5. 최종 offscreen 전체 테스트 681개 통과.
+- Overview와 보드의 Full screen은 현재 배열을 읽기 전용으로 보여 준다. Free에서는 Fit 배열을 쓴다. Save as board는 Overview 뒤, 그래프 도구 앞에 있다.
+- 끝난 웨이브: 1, 1b, 2, 3, 4, 5. 최종 offscreen 전체 테스트 683개 통과.
 
 ### 이어서 할 일
 
@@ -19,7 +20,7 @@
 2. **Windows 수동 검증**. 실제 화면의 125%·150% DPI와 모니터 이동, 탭 드래그와 Esc 취소, 독립 창의 최소화와 앞뒤 순서를 확인한다.
 3. **Assistant 후속**. 실제 클라우드·로컬 모델의 도구 호출과 사용량을 확인한다. 외부 MCP 서버와 Windows 자격 증명 관리자 연동이 남았다.
 4. **그래프 후속**. 기존 계열의 Properties에서 통계 그래프로 전환하는 UI와 PCA 적재·스크리의 전용 그래프가 남았다.
-5. **목업 보완**. Overview의 Full screen과 도구 막대 순서, 좁은 메인 창의 Project 아이콘 줄과 Properties 겹침을 구현한다.
+5. **목업 보완**. 좁은 메인 창의 Project 아이콘 줄과 Properties 겹침을 구현한다.
 
 ## 1. 먼저 읽을 것
 
@@ -91,7 +92,7 @@
 |---|---|---|---|
 | A1 | 분석 미리보기 곡선(빨강), 선택 곡선 3 pt, Output의 Show on graph | `plot/render.py`, `ui/graph.py`, `ui/analysis_panel.py` | 완료 |
 | A2 | 결과 시트 맨 위 출처 줄, Show graph, "Source deleted" | `ui/sheet.py`, `ui/analysis_core.py` | 완료(결과 탭을 원본 오른쪽에 여는 것은 못 함: 탭 위치 API 없음) |
-| B1 | 보드: Overview 토글, Save as board, 트리 번호 표시, 카드 크기 조절 | `ui/board.py`, `ui/mainwindow.py` | 완료(트리의 Overview 항목 없음. Overview에서 포인터·글자 같은 도구 단추와 Fit page는 꺼짐) |
+| B1 | 보드: Overview 토글, Save as board, 트리 번호 표시, 카드 크기 조절, Full screen | `ui/board.py`, `ui/mainwindow.py` | 전체 화면과 Save as board 순서 검증. 트리의 Overview 항목과 일부 그래프 도구는 남음 |
 | B2 | 상태 줄: 화면 배율, 고른 셀 통계(개수, 평균, 표준편차) | `ui/statusbar.py`, `ui/sheet.py`, `ui/graph.py`, `ui/board.py` | 완료 |
 | B3 | 탭 떼어 내기(별도 창) | `ui/mainwindow.py` `_DetachedWindow` | 독립 창 후속 수정 완료 |
 | B4 | 트리에서 항목 삭제를 undo로 되돌리기, Delete 키, Book 삭제 시 그래프 목록 | `ui/mainwindow.py` `RemoveNodesCommand` | 완료 |
@@ -117,7 +118,6 @@
 - 계획표를 다시 Apply할 때 사용자 열 이름이 새 인자 이름과 같으면 충돌한다.
 - Reliability 메뉴에서 하위 메뉴 없는 항목이 하위 메뉴 뒤에 나온다.
 - 분석이 만든 그래프는 트리에만 더하고 탭을 열지 않는다.
-- Overview 도구 막대에서 그래프 단추가 보드 단추보다 앞에 온다(DESIGN 117과 반대). 순서는 `app.py`의 install 순서가 정한다.
 - Overview에서 여러 그래프를 고르면 마지막으로 고른 그래프가 Properties 대상이다.
 - 떨어진 창에는 ANALYSIS 패널과 상태 줄이 없다. 메인 창의 것을 쓴다.
 - 삭제를 undo하면 편집기를 새로 만든다. 시트 선택 같은 편집기 안 상태는 사라진다. 비어서 닫힌 분할 영역은 다시 만들지 않는다.

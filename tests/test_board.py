@@ -5,10 +5,10 @@ os.environ.setdefault("QT_QPA_FONTDIR", "C:/Windows/Fonts")
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QMimeData, QPointF, Qt
-from PySide6.QtGui import QDropEvent, QImage
+from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt
+from PySide6.QtGui import QDropEvent, QImage, QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLabel
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
 from xyplane import xypfile
 from xyplane.model import Board, Book, Column, Folder, Graph, Project, Sheet
@@ -886,8 +886,58 @@ def test_graph_buttons_are_hidden_on_a_board_tab_and_shown_in_the_overview(windo
     assert not any(a.isVisible() for a in graph_actions)
     window.set_overview(True)
     assert all(a.isVisible() for a in graph_actions)
+    buttons = [w.command.id for action in window._toolbar.actions() if action.isVisible()
+               and isinstance(w := window._toolbar.widgetForAction(action), CommandButton)]
+    assert buttons.index("view.overview") < buttons.index("board.save_as") < buttons.index("graph.pointer")
     window.set_overview(False)
     assert not any(a.isVisible() for a in graph_actions)
+
+
+def test_overview_full_screen_keeps_grid_arrangement_and_discards_view_changes(window):
+    window.set_overview(True)
+    overview = window.current_editor()
+    overview.set_layout(mode="grid", cols=3, rows=2)
+    overview.select([window.graphs[1].id])
+    undo_count = overview.undo_stack.count()
+    view = overview.show_full_screen()
+    QApplication.processEvents()
+    assert view.isFullScreen()
+    layout = overview.figure_layout()
+    assert (view.arrangement.cols, view.arrangement.rows, view.arrangement.by_column) == (3, 2, True)
+    assert [(p.graph_id, p.col, p.row) for p in view.arrangement.placements] == [
+        (p.graph_id, p.col, p.row) for p in layout.placements]
+    assert len(view.findChildren(QPushButton)) == 2
+    initial = view._scale()
+    anchor = QPoint(200, 200)
+    wheel = QWheelEvent(QPointF(anchor), QPointF(view.mapToGlobal(anchor)), QPoint(), QPoint(0, 120),
+                        Qt.NoButton, Qt.NoModifier, Qt.ScrollUpdate, False)
+    QApplication.sendEvent(view, wheel)
+    assert view._scale() == pytest.approx(initial * 1.1)
+    QTest.mousePress(view, Qt.LeftButton, pos=anchor)
+    QTest.mouseMove(view, anchor + QPoint(70, 75))
+    QTest.mouseRelease(view, Qt.LeftButton, pos=anchor + QPoint(70, 75))
+    assert not view.pan.isNull()
+    QTest.keyClick(view, Qt.Key_0)
+    assert view.zoom == 1 and view.pan.isNull()
+    QTest.keyClick(view, Qt.Key_Escape)
+    assert not view.isVisible()
+    assert window.overview_active and window.current_editor() is overview
+    assert overview.selected == [window.graphs[1].id] and overview.undo_stack.count() == undo_count
+
+
+def test_full_screen_detached_free_board_uses_fit_without_changing_the_board(window):
+    editor = open_board(window)
+    assert editor.show_full_screen() is None
+    fill(editor, window)
+    editor.set_layout(mode="free")
+    editor.set_zoom(2)
+    detached = window.detach_tab(editor)
+    layout = editor.figure_layout()
+    view = editor.show_full_screen()
+    assert view.arrangement.cols == layout.cols and view.zoom == 1
+    exit_button = next(button for button in view.findChildren(QPushButton) if button.text() == "Exit full screen")
+    exit_button.click()
+    assert detached.isVisible() and editor.is_free() and editor.zoom == 2
 
 
 def test_new_project_drops_the_overview_state(window):

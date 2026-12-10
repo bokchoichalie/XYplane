@@ -676,12 +676,19 @@ class MainWindow(QMainWindow):
     def add_to_menu(self, menu_name, command_id):
         self._menus[menu_name].addAction(self.commands.action(command_id))
 
-    def add_to_toolbar(self, command_id, kind=None):
+    def add_to_toolbar(self, command_id, kind=None, *, before=None):
         """Add a button. kind None: always shown. kind 'book', 'graph', 'board' or 'note': shown only while the
         current editor has that editor_kind."""
         button = CommandButton(self.commands, command_id)
-        self._track_toolbar_action(self._toolbar.addWidget(button), kind)
-        self._toolbar_specs.append((command_id, kind))
+        for index, (other_id, _) in enumerate(self._toolbar_specs):
+            if before is not None and other_id == before:
+                anchor = self._toolbar.actions()[index]
+                self._track_toolbar_action(self._toolbar.insertWidget(anchor, button), kind)
+                self._toolbar_specs.insert(index, (command_id, kind))
+                break
+        else:
+            self._track_toolbar_action(self._toolbar.addWidget(button), kind)
+            self._toolbar_specs.append((command_id, kind))
         return button
 
     def add_toolbar_separator(self, kind=None):

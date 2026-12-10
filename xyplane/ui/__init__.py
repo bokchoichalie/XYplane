@@ -16,6 +16,7 @@ window.commands                         CommandRegistry. Register a Command once
                                          and window.add_to_toolbar(id, kind=None) to show it. kind None: always shown.
                                          kind 'book' | 'graph' | 'board' | 'note': shown only while the current editor
                                          (the active tab area when split) has that editor_kind.
+                                         add_to_toolbar accepts before=command_id to position a button before an existing one.
                                          window.add_toolbar_separator(kind=None) follows the same rule.
                                          MainWindow calls commands.refresh() on every current_editor_changed; call it
                                          yourself only when other state that a command's `enabled` reads changes.

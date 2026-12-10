@@ -34,7 +34,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen, QUndoCommand, QUndoStack
 from PySide6.QtWidgets import (
-    QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel,
+    QButtonGroup, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel,
     QPushButton, QScrollArea, QSpinBox, QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -296,6 +296,13 @@ class BoardEditor(QWidget):
         A Free board gives its Fit arrangement: that is what the Figure export draws."""
         w, h = self.view_size()
         return figure.make_layout(self.entries(graphs), self.layout_settings(), w, max(h - TAB_H, 1))[0]
+
+    def show_full_screen(self):
+        if not self.graphs():
+            return None
+        view = BoardFullScreen(self)
+        view.showFullScreen()
+        return view
 
     # Free layout, zoom and notes
 
@@ -908,6 +915,104 @@ class OverviewPanel(QWidget):
         self.graph_title.show()
 
 
+class BoardFullScreen(QDialog):
+    """Read-only view of the board's arrangement with independent zoom and pan."""
+
+    def __init__(self, editor):
+        super().__init__(editor)
+        self.setWindowTitle("Board - Full screen")
+        self.setWindowModality(Qt.WindowModal)
+        self.setAttribute(Qt.WA_DeleteOnClose)
+        self.arrangement = editor.figure_layout()
+        self.scenes = editor.scenes()
+        self.bounds = figure.figure_bounds(self.arrangement)
+        self.zoom = 1.0
+        self.pan = QPointF()
+        self.press = None
+        self.dragging = False
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(14, 14, 14, 14)
+        controls = QHBoxLayout()
+        controls.addStretch(1)
+        for label, callback in (("Fit to screen", self.reset_view), ("Exit full screen", self.reject)):
+            button = QPushButton(label)
+            button.setFixedHeight(28)
+            button.clicked.connect(callback)
+            controls.addWidget(button)
+        outer.addLayout(controls)
+        outer.addStretch(1)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_0:
+            self.reset_view()
+            event.accept()
+        else:
+            super().keyPressEvent(event)
+
+    def reset_view(self):
+        self.zoom = 1.0
+        self.pan = QPointF()
+        self.update()
+
+    def _scale(self):
+        return self.zoom * min(self.width() / self.bounds.width(), self.height() / self.bounds.height())
+
+    def _limit_pan(self):
+        scale = self._scale()
+        content = self.bounds.size() * scale
+        width, height = content.width(), content.height()
+        limit_x = (self.width() + width) / 2 - min(80, width, self.width())
+        limit_y = (self.height() + height) / 2 - min(80, height, self.height())
+        self.pan.setX(max(-limit_x, min(limit_x, self.pan.x())))
+        self.pan.setY(max(-limit_y, min(limit_y, self.pan.y())))
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor(VIEW_BACKGROUND))
+        scale = self._scale()
+        origin = QRectF(self.rect()).center() + self.pan - self.bounds.center() * scale
+        for placement in self.arrangement.placements:
+            rect = self.arrangement.expanded(placement.cell)
+            rect = QRectF(origin + rect.topLeft() * scale, rect.size() * scale)
+            painter.fillRect(rect, QColor("#FFFFFF"))
+        figure.draw_layout(painter, self.arrangement, self.scenes, scale, origin)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._limit_pan()
+
+    def wheelEvent(self, event):
+        steps = event.angleDelta().y() / 120
+        zoom = min(8.0, max(0.5, self.zoom * 1.1 ** steps))
+        anchor = event.position() - QRectF(self.rect()).center()
+        self.pan = anchor - (anchor - self.pan) * (zoom / self.zoom)
+        self.zoom = zoom
+        self._limit_pan()
+        self.update()
+        event.accept()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.press = event.position()
+            self.start_pan = QPointF(self.pan)
+            event.accept()
+
+    def mouseMoveEvent(self, event):
+        if self.press is None:
+            return
+        delta = event.position() - self.press
+        if self.dragging or delta.manhattanLength() > 5:
+            self.dragging = True
+            self.pan = self.start_pan + delta
+            self._limit_pan()
+            self.update()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.press = None
+            self.dragging = False
+
+
 class BoardCanvas(QWidget):
     """Draws the cards and handles selection, handle drags, Free moves, pan, zoom and drops."""
 
@@ -1335,6 +1440,9 @@ class BoardPanel(QWidget):
         form.addRow("Horizontal offset", self.h_offset)
         form.addRow("Vertical offset", self.v_offset)
         outer.addLayout(form)
+        self.full_screen_button = QPushButton("Full screen")
+        self.full_screen_button.clicked.connect(editor.show_full_screen)
+        outer.addWidget(self.full_screen_button)
 
         outer.addWidget(self._title("View and notes"))
         view_row = QWidget()
@@ -1488,6 +1596,7 @@ class BoardPanel(QWidget):
             self.paste_button.setToolTip(tip)
             self.export_button.setEnabled(bool(editor.graphs()))
             self.save_board_button.setEnabled(bool(editor.graphs()))
+            self.full_screen_button.setEnabled(bool(editor.graphs()))
             self._update_size()
         finally:
             self._loading = False
@@ -1561,13 +1670,18 @@ def install(window):
                 call(lambda ed: ed.remove_selected()), has_selection))
     reg(Command("board.export_figure", "Export Figure", "Figure", "", "Export the board as one figure (PNG, TIF, JPG, PDF, SVG)",
                 call(lambda ed: ed.export_dialog()), has_graphs))
+    reg(Command("board.full_screen", "Full screen", "", "", "View the board in full screen",
+                call(lambda ed: ed.show_full_screen()), has_graphs))
 
     sub = window.menu("Plot").addMenu("Board")
     for cid in ("board.save_as", "board.fit", "board.grid", "board.free", "board.zoom_in", "board.zoom_out",
                 "board.zoom_fit", "board.add_note", "board.duplicate", "board.paste_format", "board.remove",
-                "board.export_figure"):
+                "board.export_figure", "board.full_screen"):
         sub.addAction(window.commands.action(cid))
-    for cid in ("board.save_as", "board.fit", "board.grid", "board.free", "board.zoom_in", "board.zoom_out",
+    save_as = window.add_to_toolbar("board.save_as", "board", before="graph.pointer")
+    save_as.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+    save_as.setFixedWidth(save_as.fontMetrics().horizontalAdvance(save_as.text()) + 44)
+    for cid in ("board.fit", "board.grid", "board.free", "board.zoom_in", "board.zoom_out",
                 "board.zoom_fit", "board.add_note", "board.duplicate", "board.paste_format", "board.export_figure"):
         window.add_to_toolbar(cid, "board")
 
