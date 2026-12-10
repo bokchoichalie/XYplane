@@ -41,7 +41,7 @@
 - 같은 커밋에서 `packaging\build.ps1 -Clean`으로 exe와 zip(약 100 MB)을 만들었다. exe는 10초 뒤에도 살아 있었다. 에이전트 환경에서는 창 제목을 읽지 못해 "Untitled - XYplane" 확인은 사용자 화면에서 한다.
 - 라이선스는 GPL-3.0-or-later, 저작권자는 `bokchoichalie`다. 루트에 `LICENSE`(gnu.org 원문), `THIRD_PARTY_NOTICES.txt`, `README.md`를 둔다. 고지 파일은 `tools\third_party_notices.py`가 `requirements.txt`의 실행 의존성에서 만든다. 의존성을 바꾸면 다시 실행한다. `build.ps1`도 빌드 때마다 다시 만들고 `LICENSE.txt`와 함께 exe 옆에 복사한다. About 창에 저작권, GPL 고지, 무보증 문구를 둔다.
 - 공개 전 점검에서 추적 파일과 전체 기록에 API 키·토큰 형식 문자열과 상용 프로그램 이름은 없었다. `CLAUDE.md`의 개발 위키 주소와 `wiki/`는 공개 전에 둘지 정한다.
-- GitHub Pages용 소개 웹페이지 초안을 `docs/index.html`, `docs/favicon.svg`, `docs/img/workspace.png`, `docs/img/overview.png`로 만들었다. GitHub Release 링크(`DOWNLOAD_URL`)는 아직 비워 두어 "Download link to follow"로 표시된다.
+- GitHub Pages용 소개 웹페이지를 `docs/index.html`, `docs/favicon.svg`, `docs/img/workspace.png`, `docs/img/overview.png`로 만들고 공개 저장소의 `/docs`로 게시했다(`https://bokchoichalie.github.io/XYplane/`). `v0.1.0` Release를 생성해 `XYplane-0.1.0-win64.zip`을 올렸고 `docs/index.html`의 `DOWNLOAD_URL`을 직접 다운로드 주소에 연결했다.
 
 ### 이어서 할 일
 

@@ -536,14 +536,14 @@ approval_status    # Poll ticket status after an approval prompt</pre>
 
 <script>
 (function () {
-  // Set this to the GitHub Release URL once published; blank shows a pending badge.
-  var DOWNLOAD_URL = '';
+  // Direct download URL for the published Windows release archive.
+  var DOWNLOAD_URL = 'https://github.com/bokchoichalie/XYplane/releases/download/v0.1.0/XYplane-0.1.0-win64.zip';
 
   var act = document.getElementById('dl-action');
   if (DOWNLOAD_URL) {
     var a = document.createElement('a');
-    a.className = 'btn primary'; a.href = DOWNLOAD_URL; a.target = '_blank'; a.rel = 'noopener';
-    a.textContent = 'Download from GitHub';
+    a.className = 'btn primary'; a.href = DOWNLOAD_URL; a.rel = 'noopener';
+    a.textContent = 'Download ZIP (100 MB)';
     act.appendChild(a);
   } else {
     var s = document.createElement('span');
