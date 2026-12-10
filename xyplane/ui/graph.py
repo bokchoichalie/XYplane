@@ -23,7 +23,7 @@ from xyplane.plot import settings as st
 from xyplane.ui import theme
 from xyplane.ui.commands import Command
 from xyplane.ui.mainwindow import iter_nodes
-from xyplane.ui.picker import BY_ID, CATEGORIES, PLOT_TYPES, PlotPicker, icon_for, recent, remember
+from xyplane.ui.picker import BY_ID, CATEGORIES, PLOT_TYPES, PlotPicker, icon_for, plot_settings, recent, remember
 from xyplane.ui.properties import (
     FlowLayout, PropertiesPanel, annotation_path, clipboard, copy_series_style, paste_series_style,
 )
@@ -741,13 +741,13 @@ def selected_columns(window):
 def create_graph(window, book, sheet, columns, kind="line+symbol"):
     """Add a Graph item to the project, plot the columns in it and open it. X is the X-role column,
     the other numeric Y columns are Y. Raises ValueError when there is no Y column."""
-    series = st.make_series(book, sheet, columns, kind)
-    graph = Graph(window.next_name("Graph"),{"series": series, "layers": [{}]})
+    settings = plot_settings(book, sheet, columns, kind)
+    graph = Graph(window.next_name("Graph"), settings)
     window.push_add_nodes([graph], f"Plot {graph.name}")
     window.open_item(graph)
     if kind in KIND_TO_PICKER:
         remember(KIND_TO_PICKER[kind])
-    window.status_message(f"Plotted {len(series)} series in {graph.name}")
+    window.status_message(f"Created {graph.name}")
     return graph
 
 
@@ -770,6 +770,8 @@ def project_graphs(window):
 def add_data_to_graph(window, graph, book, sheet, columns):
     """Append the plotted columns to `graph` as new series, as one undo step. The new series take the plot
     type of the graph's last series. Raises ValueError when there is no Y column."""
+    if graph.settings.get("stat_plot"):
+        raise ValueError("Use the Plot picker to create a statistical graph from these columns.")
     old = [s for s in graph.settings.get("series", []) if isinstance(s, dict)]
     kind = old[-1].get("kind") if old else "line+symbol"
     series = st.make_series(book, sheet, columns, kind)

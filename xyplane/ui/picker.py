@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 from xyplane import plot
 from xyplane.model import Graph
 from xyplane.plot import settings as st
+from xyplane.plot import statistical
 from xyplane.ui import theme
 
 PLOT48_DIR = theme.ROOT / "icons" / "plot48"
@@ -36,8 +37,8 @@ class PlotType:
         return self.kind is not None
 
 
-def _t(label, icon, category, kind=None, needs=""):
-    return PlotType(icon, label, icon, category, kind, needs)
+def _t(label, icon, category, kind=None, needs="", plot_id=None):
+    return PlotType(plot_id or icon, label, icon, category, kind, needs)
 
 
 PLOT_TYPES = (
@@ -63,17 +64,24 @@ PLOT_TYPES = (
     _t("Histogram", "Histogram", "Statistics & Quality", None, "y"),
     _t("Strip", "Strip", "Statistics & Quality", None, "y"),
     _t("Interval Plot", "Interval_Plot", "Statistics & Quality", None, "y"),
-    _t("Pareto", "Pareto", "Statistics & Quality", None, "label"),
+    _t("Pareto", "Pareto", "Statistics & Quality", "pareto"),
+    _t("Effects Pareto", "Pareto", "Statistics & Quality", "effects-pareto", plot_id="Effects_Pareto"),
     _t("Control Chart", "Control_Chart", "Statistics & Quality", None, "y"),
-    _t("Probability Plot", "Probability_Plot", "Statistics & Quality", None, "y"),
+    _t("Weibull Plot", "Probability_Plot", "Statistics & Quality", "probability"),
     _t("Q-Q Plot", "Q-Q_Plot", "Statistics & Quality", None, "y"),
     _t("2D Kernel Density", "2D_Kernel_Density", "Statistics & Quality", None, "y2"),
     _t("Marginal Plot", "Marginal_Plot", "Statistics & Quality", None, "y"),
-    _t("Scatter Matrix", "Scatter_Matrix", "Statistics & Quality", None, "num3"),
+    _t("Scatter Matrix", "Scatter_Matrix", "Statistics & Quality", "scatter-matrix"),
+    _t("PCA Scores", "Scatter", "Statistics & Quality", "pca-scores", plot_id="PCA_Scores"),
+    _t("PCA Biplot", "Vector", "Statistics & Quality", "biplot", plot_id="Biplot"),
+    _t("Dendrogram", "Line", "Statistics & Quality", "dendrogram", plot_id="Dendrogram"),
+    _t("Main Effects", "Line_and_Symbol", "Statistics & Quality", "main-effects", plot_id="Main_Effects"),
+    _t("Interaction", "Line_Series", "Statistics & Quality", "interaction", plot_id="Interaction"),
+    _t("Response Surface", "3D_Surface", "Statistics & Quality", "surface", plot_id="Response_Surface"),
     _t("Parallel Plot", "Parallel_Plot", "Statistics & Quality", None, "num3"),
-    _t("Contour", "Contour", "Contour & 3D", None, "z"),
+    _t("Contour", "Contour", "Contour & 3D", "contour"),
     _t("Heatmap", "Heatmap", "Contour & 3D", None, "z"),
-    _t("3D Surface", "3D_Surface", "Contour & 3D", None, "z"),
+    _t("3D Surface", "3D_Surface", "Contour & 3D", "surface"),
     _t("3D Scatter", "3D_Scatter", "Contour & 3D", None, "z"),
     _t("3D Bars", "3D_Bars", "Contour & 3D", None, "z"),
     _t("3D Trajectory", "3D_Trajectory", "Contour & 3D", None, "z"),
@@ -95,6 +103,10 @@ _NEED_TEXT = {"y": "Needs a Y column.", "y2": "Needs two Y columns.", "y3": "Nee
 def unavailable_reason(ptype, columns):
     """Why the type cannot be drawn from these columns, or '' when it can."""
     cols = columns or []
+    if ptype.kind in statistical.PLOT_KINDS:
+        if not cols:
+            return "Select columns in a sheet first."
+        return "" if statistical.selected_inputs(ptype.kind, cols) else statistical.NEEDS[ptype.kind]
     numeric = [c for c in cols if c.is_numeric]
     ys = [c for c in cols if c.role == "Y" and c.is_numeric]
     count = {"y": len(ys) >= 1, "y2": len(ys) >= 2, "y3": len(ys) >= 3,
@@ -121,7 +133,7 @@ def remember(ptype_id):
 def preview_image(book, sheet, columns, kind, size=QSize(300, 225), project=None):
     """The graph drawn from the selected columns, for the picker preview."""
     from xyplane.model import Folder, Project
-    graph = Graph("preview", {"series": st.make_series(book, sheet, columns, kind)})
+    graph = Graph("preview", plot_settings(book, sheet, columns, kind))
     proj = project or Project(Folder("Project", [book]))
     image = QImage(size, QImage.Format_ARGB32)
     image.fill(0xFFFFFFFF)
@@ -131,6 +143,15 @@ def preview_image(book, sheet, columns, kind, size=QSize(300, 225), project=None
     finally:
         p.end()
     return image
+
+
+def plot_settings(book, sheet, columns, kind):
+    if kind in statistical.PLOT_KINDS:
+        settings = statistical.settings_for(kind, columns)
+        if kind not in ("interaction", "probability", "effects-pareto"):
+            settings["legend"] = {"show": False}
+        return settings
+    return {"series": st.make_series(book, sheet, columns, kind), "layers": [{}]}
 
 
 class _Cell(QWidget):

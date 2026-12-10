@@ -1,0 +1,200 @@
+"""Resolve the live sheet columns and compute coordinates for statistical graphs."""
+
+from collections import Counter
+from dataclasses import dataclass, field
+
+import numpy as np
+from scipy.spatial import Delaunay, QhullError
+
+from xyplane.calc import multivariate, reliability
+from xyplane.plot.data import SeriesData
+
+
+PLOT_KINDS = {"pareto", "effects-pareto", "probability", "contour", "surface", "biplot", "pca-scores",
+              "dendrogram", "scatter-matrix", "main-effects", "interaction"}
+
+
+def selected_inputs(kind, columns):
+    numeric = [c for c in columns if c.is_numeric]
+    if kind == "pareto":
+        return [c for c in columns if c.role == "Label"][:1]
+    if kind == "effects-pareto":
+        label = next((c for c in columns if c.role == "Label"), None)
+        value = next((c for c in numeric if c.role == "Y"), None)
+        return [label, value] if label is not None and value is not None else []
+    if kind in ("contour", "surface", "main-effects", "interaction"):
+        roles = ("X", "Y", "Z") if kind in ("contour", "surface") else ("X", "Y")
+        selected = [next((c for c in numeric if c.role == role), None) for role in roles]
+        if kind == "interaction":
+            selected.insert(1, next((c for c in numeric if c.role == "X" and c is not selected[0]), None))
+        return selected if all(c is not None for c in selected) else []
+    if kind == "probability":
+        return [c for c in numeric if c.role == "Y"][:1]
+    if kind in ("pca-scores", "biplot") and len(numeric) < 2:
+        return []
+    if kind == "scatter-matrix" and len(numeric) < 3:
+        return []
+    return numeric
+
+
+NEEDS = {
+    "pareto": "Needs a Label column.", "effects-pareto": "Needs Label and Y columns.",
+    "probability": "Needs a Y column.", "contour": "Needs numeric X, Y and Z columns.",
+    "surface": "Needs numeric X, Y and Z columns.", "main-effects": "Needs numeric X and Y columns.",
+    "interaction": "Needs two X columns and one Y column.", "pca-scores": "Needs two numeric columns.",
+    "biplot": "Needs two numeric columns.", "scatter-matrix": "Needs three numeric columns.",
+    "dendrogram": "Needs a numeric column.",
+}
+
+
+def settings_for(kind, columns):
+    inputs = selected_inputs(kind, columns)
+    if not inputs:
+        raise ValueError(NEEDS[kind])
+    spec = {"kind": kind, "columns": [c.id for c in inputs]}
+    prepare(spec, inputs)
+    return {"stat_plot": spec}
+
+
+def _paired(columns):
+    n = min(len(c.values) for c in columns)
+    return np.column_stack([c.values[:n] for c in columns])
+
+
+def _complete(columns):
+    a = _paired(columns)
+    return a[np.isfinite(a).all(axis=1)]
+
+
+@dataclass
+class PlotData:
+    series: list = field(default_factory=list)
+    titles: tuple = ("", "")
+    x_labels: tuple = ()
+    probability: bool = False
+    cumulative: object = None
+    labels: list = field(default_factory=list)
+    geometry: object = None
+    # Positive extents for panels with no ordinary series.
+    extents: tuple = ((), ())
+
+    def add(self, name, x, y, kind, style=None):
+        data = SeriesData(np.asarray(x, float), np.asarray(y, float), None, None, None)
+        self.series.append((None, {"name": name, "style": style or {}}, kind, data))
+
+
+def prepare(spec, columns):
+    kind, report = spec["kind"], spec.get("report")
+    data = PlotData()
+    if kind in ("pareto", "effects-pareto"):
+        _pareto(data, columns, kind == "effects-pareto", report)
+    elif kind == "probability":
+        data.probability = True
+        data.titles = ("Time", "Unreliability (%)")
+        if not report:
+            t = columns[0].values
+            t = t[np.isfinite(t)]
+            fit = reliability.probability_plot(t)
+            data.add("Failures", fit["x"], fit["y"], "scatter")
+            data.add("Fit", fit["line"]["x"], fit["line"]["y"], "line")
+    elif kind in ("contour", "surface"):
+        xyz = _complete(columns)
+        xy, inverse, counts = np.unique(xyz[:, :2], axis=0, return_inverse=True, return_counts=True)
+        if len(xy) < 3 or np.any(np.ptp(xy, axis=0) == 0):
+            raise ValueError("Needs at least three noncollinear X and Y points.")
+        try:
+            triangles = Delaunay((xy - xy.min(axis=0)) / np.ptp(xy, axis=0)).simplices
+        except QhullError:
+            raise ValueError("Needs at least three noncollinear X and Y points.") from None
+        z = np.bincount(inverse.ravel(), weights=xyz[:, 2]) / counts
+        data.extents = (xy[:, 0], xy[:, 1])
+        data.titles = tuple(c.name for c in columns[:2])
+        data.geometry = (kind, (xy, z, triangles, columns[2].name))
+    elif kind == "scatter-matrix":
+        if len(columns) < 2 or any(not c.is_numeric for c in columns):
+            raise ValueError(NEEDS[kind])
+        data.geometry = (kind, (columns,))
+    elif kind in ("biplot", "pca-scores"):
+        _pca(data, columns, kind, report)
+    elif kind == "dendrogram":
+        _dendrogram(data, columns, report)
+    elif kind in ("main-effects", "interaction"):
+        _effects(data, columns, kind == "interaction")
+    return data
+
+
+def _pareto(data, columns, effects, report):
+    labels = columns[0].values
+    if effects:
+        n = min(len(labels), len(columns[1].values))
+        pairs = [(str(label), abs(float(v))) for label, v in zip(labels[:n], columns[1].values[:n])
+                 if str(label).strip() and np.isfinite(v)]
+    else:
+        pairs = Counter(str(label) for label in labels if str(label).strip()).items()
+    ranked = sorted(pairs, key=lambda pair: (-pair[1], pair[0]))
+    if not ranked:
+        raise ValueError("No nonempty categories or finite effects to plot.")
+    labels, values = zip(*ranked)
+    x = np.arange(1, len(labels) + 1)
+    data.x_labels = (x, labels)
+    title = "Absolute effect" if effects else "Count"
+    data.titles = ("Term" if effects else columns[0].name, title)
+    data.add(title, x, values, "column", {"color": "#26738B"})
+    if not effects:
+        data.cumulative = (x, np.cumsum(values) * (100.0 / sum(values)))
+    elif report and len(columns) >= 3:
+        for i, name in ((1, "ME"), (2, "SME")):
+            refs = columns[2].values
+            if i < len(refs) and np.isfinite(refs[i]):
+                data.add(name, [0.5, len(x) + 0.5], [refs[i], refs[i]], "line", {"dash": "dash", "linewidth": 1.25})
+
+
+def _pca(data, columns, kind, report):
+    data.titles = ("PC1", "PC2")
+    if report:
+        scores = _complete(columns[:2])
+        loadings = _paired(columns[2:4])
+        names = columns[4].values
+    else:
+        a = _complete(columns)
+        # Centered PCA also accepts measured variables with zero variance.
+        fit = multivariate.pca(a, standardize=False, n_components=2)
+        scores = fit["biplot_scores"] if kind == "biplot" else fit["scores"]
+        loadings = fit["biplot_loadings"]
+        names = [c.name for c in columns]
+    data.add("Scores", scores[:, 0], scores[:, 1], "scatter", {"markersize": 5.0})
+    if kind == "biplot":
+        for (x, y), name in zip(loadings, names):
+            if np.isfinite(x) and np.isfinite(y) and str(name).strip():
+                data.labels.append((x, y, str(name)))
+        data.extents = ([0] + [p[0] for p in data.labels], [0] + [p[1] for p in data.labels])
+
+
+def _dendrogram(data, columns, report):
+    if report:
+        x, y = _paired(columns[:2]).T
+        labels = columns[2].values
+        labels = [int(v) for v in labels if np.isfinite(v)]
+    else:
+        a = _paired(columns)
+        rows = np.flatnonzero(np.isfinite(a).all(axis=1))
+        fit = multivariate.hcluster(a[rows], n_clusters=min(3, len(rows)))
+        x, y = fit["dendrogram_x"], fit["dendrogram_y"]
+        labels = rows[fit["leaves"]] + 1
+    data.add("Clusters", x, y, "line", {"linewidth": 1.2})
+    data.x_labels = (5 + 10 * np.arange(len(labels)), [str(v) for v in labels])
+    data.titles = ("Sheet row", "Linkage distance")
+
+
+def _effects(data, columns, interaction):
+    a = _complete(columns)
+    if not len(a):
+        raise ValueError("No complete observations to plot.")
+    levels = np.unique(a[:, 0])
+    groups = np.unique(a[:, 1]) if interaction else [None]
+    for group in groups:
+        observations = a if group is None else a[a[:, 1] == group]
+        means = {v: observations[observations[:, 0] == v, -1].mean() for v in np.unique(observations[:, 0])}
+        name = columns[-1].name if group is None else f"{columns[1].name} = {group:g}"
+        data.add(name, levels, [means.get(v, np.nan) for v in levels], "line+symbol")
+    data.titles = (columns[0].name, f"Mean {columns[-1].name}")

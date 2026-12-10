@@ -114,6 +114,8 @@ def _run_probability(inp, p):
                         {"x": "Line X", "y": "Line Y", "kind": "line", "name": "Fit"},
                         {"x": "Line X", "y": "Lower Y", "kind": "line", "name": "Lower bound", "style": dash},
                         {"x": "Line X", "y": "Upper Y", "kind": "line", "name": "Upper bound", "style": dash}]}
+    if p["dist"] == "weibull":
+        graph.update(x_title="Time", y_title="Unreliability (%)", stat_plot={"kind": "probability", "report": True})
     return Result(tables, note=f"{dict(_DIST)[p['dist']]} probability plot of {inp['t'].name}; coordinates are "
                                f"probability-paper values ({x_title} against {y_title})", graph=graph)
 

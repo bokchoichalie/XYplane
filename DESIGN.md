@@ -236,6 +236,10 @@
 - DOE 메뉴(새로 만든다): Create Design(Full Factorial, Fractional Factorial, Taguchi Array L4–L27, Central Composite, Box–Behnken), Modify Design(중심점 추가, 실행 순서 무작위화), Analyze(Factorial, Taguchi S/N 비: 망대·망소·망목, Response Surface 2차 모델), Plots(주효과, 교호작용, 효과 파레토, 등고선과 곡면), Optimize(최적 조건, desirability). 계획표는 인자와 수준 정보를 가진 Book으로 저장하고 분석 명령이 읽는다.
 - Reliability 메뉴(새로 만든다): Life Data(Weibull Analysis: 모수 추정, 중도절단, B10 수명; Distribution Comparison: Weibull, Lognormal, Exponential), Probability Plot(신뢰구간), Reliability and Hazard Plots, Accelerated Life(Arrhenius, 역거듭제곱), Fatigue(S–N 곡선 Basquin, 피로 한도), Degradation Analysis, Reliability Growth, System Reliability(직렬, 병렬).
 - DOE, Reliability, Multivariate 그래프(Weibull 확률지, 주효과, 교호작용, 파레토, 반응표면, PCA 점수·바이플롯, 덴드로그램)는 그래프 선택판의 Statistics & Quality 분류에도 넣는다.
+  - 범주 파레토는 Label 값의 빈도를 내림차순으로 그리고 오른쪽 축에 누적 백분율을 표시한다. 효과 파레토는 절대 효과를 그린다. DOE 분석 결과에는 Lenth의 ME와 SME 기준선을 표시한다.
+  - Weibull 확률지는 가로축에 시간, 세로축에 누적 고장 확률(%)을 표시한다. Reliability 분석에서 중도절단과 신뢰구간을 지정할 수 있다.
+  - 등고선과 반응표면에는 X, Y, Z를 사용한다. 동일한 (X, Y)에 있는 유한 Z값을 평균한 뒤 삼각분할로 보간한다. DOE 격자 분석에서 표면과 등고선을 고를 수 있다.
+  - 선택판의 PCA는 중심화한 열을 사용한다. 표준화는 PCA 분석에서 선택한다. 덴드로그램의 잎은 시트 행 번호다. 산점도 행렬은 대각선에 히스토그램을 놓고 나머지 칸에 열 쌍의 산점도를 그린다.
 - 새 통계 계산은 공개 기준 자료나 교과서 예제 값과 비교하는 테스트를 쓴다.
 - 계산 동작은 이전 프로그램과 같게 한다.
   - 결과는 입력 시트 끝에 새 열로 넣고, 방법 설명 줄을 남긴다. 예: "5 pts SG smooth of B".

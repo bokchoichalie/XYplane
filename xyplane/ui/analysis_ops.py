@@ -869,7 +869,13 @@ def _run_pca(inp, p):
     text = f"PCA of {_names(cols)}, {'standardized' if p['standardize'] else 'centered'}, {len(a)} observations"
     curves = [Curve(f"PCA_{pc}", _spread(mask, r["scores"][:, j]), long_name=f"{pc} score", comment=text, plot=False)
               for j, pc in enumerate(pcs)]
-    return Result(tables, curves, text)
+    graph = None
+    if k >= 2:
+        graph = {"name": "PCA Biplot", "legend": False,
+                 "stat_plot": {"kind": "biplot", "report": True,
+                               "columns": ["Biplot Score PC1", "Biplot Score PC2",
+                                           "Biplot Loading PC1", "Biplot Loading PC2", "Biplot Variable"]}}
+    return Result(tables, curves, text, graph=graph)
 
 
 _LINKAGE_LABEL = (("single", "Single"), ("complete", "Complete"), ("average", "Average"), ("ward", "Ward"))
@@ -899,8 +905,11 @@ def _run_hcluster(inp, p):
     tables += _kv([("Clusters", p["nclusters"]), ("Cophenetic Correlation", r["cophenetic"])], "Item", "Value")
     label = dict(_LINKAGE_LABEL)[p["method"]].lower()
     text = f"{label} linkage clustering of {_names(cols)}, {dict(_METRIC_LABEL)[metric].lower()} distance"
+    graph = {"name": "Dendrogram", "legend": False,
+             "stat_plot": {"kind": "dendrogram", "report": True,
+                           "columns": ["Dendrogram X", "Dendrogram Y", "Leaf Row"]}}
     return Result(tables, [Curve("HClust_Cluster", _spread(mask, r["labels"].astype(float)),
-                                 long_name="Cluster number", comment=text, plot=False)], text)
+                                 long_name="Cluster number", comment=text, plot=False)], text, graph=graph)
 
 
 def _run_kmeans(inp, p):
@@ -993,7 +1002,9 @@ def _run_corr_matrix(inp, p):
                ("Pair p-value", [q["p"] for q in pairs]), ("Pair Slope", [q["slope"] for q in pairs]),
                ("Pair Intercept", [q["intercept"] for q in pairs])]
     label = dict(_COEFFICIENTS)[p["method"]]
-    return Result(tables, note=f"{label} correlation matrix of {_names(cols)}")
+    graph = {"name": "Scatter Matrix", "legend": False,
+             "stat_plot": {"kind": "scatter-matrix", "column_ids": [c.id for c in cols]}}
+    return Result(tables, note=f"{label} correlation matrix of {_names(cols)}", graph=graph)
 
 
 # Registry

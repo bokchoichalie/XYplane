@@ -520,6 +520,10 @@ def graphs_using_book(project, book, ignore=()):
     for node in iter_nodes(project.root):
         if not isinstance(node, Graph) or any(node is g for g in ignore):
             continue
+        spec = node.settings.get("stat_plot")
+        if isinstance(spec, dict) and ids.intersection(spec.get("columns", [])):
+            out.append(node)
+            continue
         for s in node.settings.get("series", []):
             if not isinstance(s, dict):
                 continue

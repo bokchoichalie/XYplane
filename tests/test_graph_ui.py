@@ -429,11 +429,13 @@ def test_picker_tiles_reasons_and_recent(window):
     window.commands.run("plot.picker")
     picker = window.plot_picker
     assert picker.isVisible()
-    assert len(picker_mod.PLOT_TYPES) == 44
+    assert len(picker_mod.PLOT_TYPES) == 51
     assert {t.icon for t in picker_mod.PLOT_TYPES} == {p.stem for p in (theme.ROOT / "icons" / "plot48").glob("*.svg")}
-    assert all(picker.cell(t.id).tile.isEnabled() == (t.id in ("Line", "Scatter", "Line_and_Symbol", "Column", "Area"))
+    available = {"Line", "Scatter", "Line_and_Symbol", "Column", "Area", "Probability_Plot", "Main_Effects",
+                 "PCA_Scores", "Biplot", "Dendrogram"}
+    assert all(picker.cell(t.id).tile.isEnabled() == (t.id in available)
                for t in picker_mod.PLOT_TYPES)
-    assert picker.cell("Contour").note.text() == "Needs a Z column."
+    assert picker.cell("Contour").note.text() == "Needs numeric X, Y and Z columns."
     assert picker.cell("Line_Series").note.text() == "Needs a Label column."
     assert picker.cell("Fill_Between").note.text() == "Needs two Y columns."
     assert picker.cell("Heatmap").note.text() == "Needs a Z column."

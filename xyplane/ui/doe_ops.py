@@ -284,8 +284,10 @@ def _run_pareto(inp, p):
     tables = [("Term", d["labels"]), ("Effect", d["effects"]), ("Absolute Effect", d["abs_effects"])]
     tables += [("Item", ["Pseudo Standard Error", "Margin of Error", "Simultaneous Margin of Error"]),
                ("Value", [d["pse"], d["me"], d["sme"]])]
+    graph = {"name": "Effects Pareto", "stat_plot": {"kind": "effects-pareto", "report": True,
+                                                     "columns": ["Term", "Absolute Effect", "Value"]}}
     return Result(tables, note=f"Effects of {inp['y'].name} ranked by size, Lenth reference lines at "
-                               f"{(1 - p['alpha']) * 100:g}%")
+                               f"{(1 - p['alpha']) * 100:g}%", graph=graph)
 
 
 def _run_surface(inp, p):
@@ -301,7 +303,12 @@ def _run_surface(inp, p):
     tables += [(f"{xn}={x:.6g}", g["Z"][:, c]) for c, x in enumerate(g["x"])]
     tables += [(f"Grid {xn}", g["X"].ravel()), (f"Grid {yn}", g["Y"].ravel()), ("Predicted", g["Z"].ravel())]
     others = ", ".join(n for m, n in enumerate(design.names) if m not in (i, j)) or "none"
-    return Result(tables, note=f"Predicted {inp['y'].name} over {xn} and {yn}, other factors ({others}) at their center")
+    kind = p["view"]
+    graph = {"name": "Response Surface" if kind == "surface" else "Response Contour",
+             "x_title": xn, "y_title": yn,
+             "stat_plot": {"kind": kind, "columns": [f"Grid {xn}", f"Grid {yn}", "Predicted"]}}
+    return Result(tables, note=f"Predicted {inp['y'].name} over {xn} and {yn}, other factors ({others}) at their center",
+                  graph=graph)
 
 
 # Optimize
@@ -389,7 +396,8 @@ DOE_OPS = _CREATE + (
         "Effects ranked by size with Lenth reference lines"),
     _op("doe.surface", "Response Surface Grid", "Plots", "SurfaceGrid", _run_surface, _Y,
         (Field("fx", "X factor (number)", "int", 1, lo=1, hi=26), Field("fy", "Y factor (number)", "int", 2, lo=1, hi=26),
-         Field("n", "Grid points per side", "int", 21, lo=3, hi=201)),
+         Field("n", "Grid points per side", "int", 21, lo=3, hi=201),
+         Field("view", "Plot", "choice", "surface", (("surface", "Surface"), ("contour", "Contour")))),
         "Predicted response on a grid of two factors"),
     _op("doe.optimum", "Optimum Settings", "Optimize", "Optimum", _run_optimum, _Y,
         (Field("goal", "Goal", "choice", "max", (("max", "Maximize"), ("min", "Minimize"))), _LIMIT),

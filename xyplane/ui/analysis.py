@@ -33,7 +33,7 @@ from xyplane.plot.data import ColumnIndex
 from xyplane.ui import doe_ops
 from xyplane.ui.analysis_core import (
     AnalysisError, Outcome, Source, check_inputs, commit, default_inputs, edit_records, find_record, fingerprint,
-    find_sheet, graph_exists, graph_source, name_record, new_record, record_source, records, resolve_inputs, run_op,
+    find_sheet, graph_source, name_record, new_record, record_source, records, resolve_inputs, result_graph, run_op,
     set_show, store, write,
 )
 from xyplane.ui.analysis_ops import OPS, SUBMENUS
@@ -109,7 +109,10 @@ def apply_record(window, owner, record, chosen=None, form=None, follow=True, cas
     check_inputs(op, chosen)
     result = run_op(window.project, op, chosen, op.resolve(view.get("params")), index)
     source = record_source(window.project, owner, view, chosen)
-    plot = None if graph_exists(window.project, record) else result.graph
+    previous = result_graph(window.project, record)
+    plot = result.graph
+    if previous is not None and plot is not None and "stat_plot" not in plot and "stat_plot" not in previous.settings:
+        plot = None
     applied = {"fingerprint": fingerprint(op, view, index), "inputs": copy.deepcopy(view["inputs"]),
                "params": copy.deepcopy(view["params"])}
     # Only a record that wrote columns before can have readers. The macro starts after the calculation, so a

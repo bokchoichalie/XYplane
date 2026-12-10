@@ -8,6 +8,7 @@ Keys (all optional, missing keys take the defaults below):
   series [{book, sheet, x, y, y_err, x_id, y_id, y_err_id, kind, style{}, name, layer}]
   layers [{x_range, x_scale, x_step, x_title, x_minor, x_ticks, x_labels, x_line, y_*, top_*, right_*}]
   annotations [{id, type, name, ...}]
+  stat_plot {kind, columns: [column id, ...], report}  Statistical graph inputs. Report plots use analysis output.
 Only layers[0] is drawn.
 """
 

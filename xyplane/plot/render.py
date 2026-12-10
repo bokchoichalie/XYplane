@@ -10,8 +10,10 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPainterPathStroker, QPen, QPolygonF, QTransform
 
 from xyplane.plot import scale as sc
+from xyplane.calc.reliability import prob_transform
 from xyplane.plot.data import ColumnIndex, resolve_series
 from xyplane.plot.settings import PT_PER_MM, axis_option, canon_kind, effective, series_style
+from xyplane.plot.statistical import PLOT_KINDS, prepare
 
 _FONT_PX = 100
 HIT_PT = 4.0
@@ -152,6 +154,7 @@ class Scene:
     series: list
     legend: object
     annotations: list
+    statistical: object = None
 
     @property
     def page_rect(self):
@@ -171,7 +174,7 @@ class Scene:
             if a.hit.contains(pt):
                 return ("annot", a.ann["id"])
         for ss in reversed(self.series):
-            if _series_hit(ss, pt, self.frame):
+            if ss.index is not None and _series_hit(ss, pt, self.frame):
                 return ("series", ss.index)
         for name in ("x", "y", "top", "right"):
             if self.axes[name].bounds.contains(pt):
@@ -235,6 +238,17 @@ def build_scene(graph, project):
     layer = eff["layer"]
     index = ColumnIndex(project)
 
+    spec = graph.settings.get("stat_plot")
+    statistical = None
+    if isinstance(spec, dict) and spec.get("kind") in PLOT_KINDS:
+        cols = [index.by_id.get(col_id) for col_id in spec.get("columns", [])]
+        if all(c is not None for c in cols) and (cols or spec.get("kind") == "probability"):
+            try:
+                statistical = prepare(spec, cols)
+            except (ValueError, TypeError, IndexError):
+                # A project can outlive the selection or valid data that produced the graph.
+                pass
+
     items = []
     for i, s in enumerate(eff["series"]):
         if int(s.get("layer", 0) or 0) != 0:
@@ -245,6 +259,13 @@ def build_scene(graph, project):
 
     xscale, yscale = sc.canon_scale(layer.get("x_scale")), sc.canon_scale(layer.get("y_scale"))
     xs, ys = [], []
+    if statistical:
+        if statistical.probability:
+            xscale = yscale = "linear"
+        items.extend(statistical.series)
+        x_extent, y_extent = statistical.extents
+        xs.append(x_extent)
+        ys.append(y_extent)
     for _, _, kind, d in items:
         h, v = (d.y, d.x) if kind == "bar" else (d.x, d.y)
         xs.append(h)
@@ -260,6 +281,8 @@ def build_scene(graph, project):
             sp = _min_spacing(cat)
             if sp:
                 (ys if kind == "bar" else xs).append([np.nanmin(cat) - sp / 2, np.nanmax(cat) + sp / 2])
+            elif len(cat) == 1 and np.isfinite(cat[0]):
+                (ys if kind == "bar" else xs).append([cat[0] - 0.5, cat[0] + 0.5])
 
     axes = {}
     for name, arrays, scale_name in (("x", xs, xscale), ("y", ys, yscale)):
@@ -278,18 +301,69 @@ def build_scene(graph, project):
         xcol, ycol = (d.ycol, d.xcol) if kind == "bar" else (d.xcol, d.ycol)
         auto_titles["x"] = _col_title(xcol) if xcol is not None else "Row number"
         auto_titles["y"] = _col_title(ycol) if ycol is not None else "Row number"
+    if statistical:
+        auto_titles["x"], auto_titles["y"] = statistical.titles
     for name, ax in axes.items():
         t = layer.get(f"{name}_title")
         ax.title = t if isinstance(t, str) else auto_titles[name]
+    if statistical:
+        _stat_axes(statistical, axes, frame, layer, eff)
     _place_axis_texts(axes, frame, eff)
 
     series = []
-    for i, s, kind, d in items:
-        series.append(_series_scene(i, s, kind, series_style(s, i, kind), d, axes, frame, yscale, xscale))
+    for j, (i, s, kind, d) in enumerate(items):
+        series.append(_series_scene(i, s, kind, series_style(s, i if i is not None else j, kind),
+                                    d, axes, frame, yscale, xscale))
     legend = _make_legend(eff, series, items, frame) if eff["legend"]["show"] else None
-    scene = Scene(pw, ph, eff, frame, axes, series, legend, [])
+    scene = Scene(pw, ph, eff, frame, axes, series, legend, [], statistical)
     scene.annotations = [_annotation_scene(a, scene) for a in eff["annotations"]]
     return scene
+
+
+def _stat_axes(data, axes, frame, layer, eff):
+    x, y = axes["x"], axes["y"]
+    if data.probability:
+        span = (x.hi - x.lo) / math.log(10)
+        if 0.5 <= span <= 4:
+            lo, hi = max(-323, math.floor(x.lo / math.log(10))), min(308, math.ceil(x.hi / math.log(10)))
+            decades = [d + math.log10(m) for d in range(lo, hi + 1) for m in (1, 2, 5)]
+        else:
+            decades = sc.make_ticks(x.lo / math.log(10), x.hi / math.log(10)).major
+        times = [v for v in decades if -323 <= v <= 308 and x.lo <= v * math.log(10) <= x.hi]
+        for name in ("x", "top"):
+            ax = axes[name]
+            ax.ticks = sc.Ticks(np.asarray(times) * math.log(10))
+            ax.labels = [f"{10.0 ** float(v):.4g}" for v in times]
+        probabilities = np.array([0.01, 0.1, 0.5, 1, 2, 5, 10, 20, 30, 50, 63.2, 80, 90, 95, 99, 99.9, 99.99])
+        points = prob_transform("weibull", probabilities / 100)
+        inside = (y.lo <= points) & (points <= y.hi)
+        gap = eff["text"]["tick_pt"] * 1.2
+        ticks, labels = [], []
+        for point, probability in zip(points[inside], probabilities[inside]):
+            if not ticks or abs(y.pos(point) - y.pos(ticks[-1])) >= gap:
+                ticks.append(point)
+                labels.append(f"{probability:g}")
+        for name in ("y", "right"):
+            axes[name].ticks = sc.Ticks(ticks)
+            axes[name].labels = labels
+    if data.x_labels:
+        positions, labels = data.x_labels
+        visible = [(v, label) for v, label in zip(positions, labels) if x.lo <= v <= x.hi]
+        family, pt = eff["text"]["family"], eff["text"]["tick_pt"]
+        max_width = max((text_size(label, pt, family)[0] for _, label in visible), default=0)
+        stride = max(1, math.ceil(len(visible) * (max_width + 6) / frame.width()))
+        for name in ("x", "top"):
+            axes[name].ticks = sc.Ticks([v for v, _ in visible[::stride]])
+            axes[name].labels = [label for _, label in visible[::stride]]
+    if data.cumulative is not None:
+        axes["right"] = _make_axis("right", False, "linear", 0, 100, (0, 100), frame,
+                                   {**layer, "right_labels": True, "right_step": 20}, eff)
+        axes["right"].title = "Cumulative (%)"
+    if data.geometry and data.geometry[0] in ("surface", "scatter-matrix"):
+        data.titles = (x.title, y.title)
+        for ax in axes.values():
+            ax.title = ""
+            ax.show_labels = ax.show_line = ax.show_ticks = False
 
 
 def _make_axis(name, horizontal, scale_name, lo, hi, auto, frame, layer, eff):
@@ -325,7 +399,6 @@ def _place_axis_texts(axes, frame, eff):
                 label_w, label_h = max(label_w, w), max(label_h, h)
                 ax.texts.append(item)
         if ax.title:
-            _, th = text_size(ax.title, tpt, family)
             cx, cy = frame.center().x(), frame.center().y()
             if name == "x":
                 item = TextItem(ax.title, cx, frame.bottom() + gap + label_h + TITLE_GAP, tpt, "tc", family=family, color=color)
@@ -334,7 +407,7 @@ def _place_axis_texts(axes, frame, eff):
             elif name == "y":
                 item = TextItem(ax.title, frame.left() - gap - label_w - TITLE_GAP, cy, tpt, "bc", -90.0, family, color)
             else:
-                item = TextItem(ax.title, frame.right() + gap + label_w + TITLE_GAP + th, cy, tpt, "bc", 90.0, family, color)
+                item = TextItem(ax.title, frame.right() + gap + label_w + TITLE_GAP, cy, tpt, "bc", 90.0, family, color)
             ax.texts.append(item)
         line = {"x": QRectF(frame.left(), frame.bottom() - HIT_PT, frame.width(), 2 * HIT_PT),
                 "top": QRectF(frame.left(), frame.top() - HIT_PT, frame.width(), 2 * HIT_PT),
@@ -735,6 +808,141 @@ def _draw_overlays(p, scene, overlays):
                 p.drawPolyline(_polyline(px, py, run))
 
 
+def _draw_statistical(p, scene):
+    data = scene.statistical
+    x, y = scene.axes["x"], scene.axes["y"]
+    if data.cumulative is not None:
+        positions, percentages = data.cumulative
+        xx, yy = x.pos(positions), scene.axes["right"].pos(percentages)
+        color = "#BE5030"
+        p.setBrush(Qt.NoBrush)
+        p.setPen(_pen(color, 1.8))
+        p.drawPolyline(_polyline(xx, yy, range(len(xx))))
+        _draw_markers(p, xx, yy, "circle", 6, color)
+    for vx, vy, label in data.labels:
+        origin, end = QPointF(x.pos(0), y.pos(0)), QPointF(x.pos(vx), y.pos(vy))
+        p.setPen(_pen("#BE5030", 1.5))
+        p.drawLine(origin, end)
+        _arrow_head(p, end, origin, 7, "#BE5030")
+        TextItem(label, end.x() + (4 if vx >= 0 else -4), end.y(), 12,
+                 "ml" if vx >= 0 else "mr", color="#87341D").draw(p)
+    if data.geometry:
+        kind, args = data.geometry
+        {"contour": _draw_contour, "surface": _draw_surface, "scatter-matrix": _draw_matrix}[kind](p, scene, *args)
+
+
+def _height_color(frac):
+    return QColor.fromHsvF(0.64 * (1 - float(np.clip(frac, 0, 1))), 0.72, 0.72)
+
+
+def _draw_contour(p, scene, xy, z, triangles, title):
+    x, y = scene.axes["x"], scene.axes["y"]
+    vertices = np.column_stack((x.pos(xy[:, 0]), y.pos(xy[:, 1])))[triangles]
+    heights = z[triangles]
+    low, high = z.min(), z.max()
+    if high == low:
+        TextItem(f"{title} = {low:.4g}", scene.frame.center().x(), scene.frame.center().y(), 14, "mc").draw(p)
+        return
+    p.setBrush(Qt.NoBrush)
+    for frac in np.linspace(0.1, 0.9, 9):
+        level = low + (high - low) * frac
+        edges = []
+        for a, b in ((0, 1), (1, 2), (2, 0)):
+            za, zb = heights[:, a], heights[:, b]
+            mask = (za < level) != (zb < level)
+            points = np.full((len(triangles), 2), np.nan)
+            t = (level - za[mask]) / (zb[mask] - za[mask])
+            points[mask] = vertices[mask, a] + t[:, None] * (vertices[mask, b] - vertices[mask, a])
+            edges.append(points)
+        p.setPen(QPen(_height_color(frac), 1.5))
+        segments = np.stack(edges, axis=1)
+        valid = np.isfinite(segments).all(axis=2)
+        for ends in segments[valid.sum(axis=1) == 2]:
+            a, b = ends[np.isfinite(ends).all(axis=1)]
+            p.drawLine(QPointF(*a), QPointF(*b))
+    _draw_height_key(p, scene, low, high, title)
+
+
+def _draw_height_key(p, scene, low, high, title):
+    f = scene.frame
+    x, y = f.right() - 12, f.top() + 20
+    height = min(90, f.height() * 0.45)
+    for i in range(30):
+        p.fillRect(QRectF(x - 10, y + i * height / 30, 10, height / 30 + 0.2), _height_color(1 - i / 29))
+    for value, pos in ((high, y), (low, y + height)):
+        TextItem(f"{value:.4g}", x - 14, pos, 10, "mr").draw(p)
+    TextItem(title, x, y - 7, 10, "br").draw(p)
+
+
+def _draw_surface(p, scene, xy, z, triangles, title):
+    f = scene.frame
+    u, v = ((xy - xy.min(axis=0)) / np.ptp(xy, axis=0)).T
+    w = (z - z.min()) / (np.ptp(z) or 1)
+
+    def project(u, v, w):
+        return (f.left() + f.width() * (0.08 + 0.56 * u + 0.25 * v),
+                f.bottom() - f.height() * (0.23 - 0.11 * u + 0.23 * v + 0.43 * w))
+
+    sx, sy = project(u, v, w)
+    p.setPen(_pen("#617181", 0.75))
+    origin = QPointF(*project(0, 0, 0))
+    for u1, v1, w1 in ((1, 0, 0), (0, 0, 1)):
+        p.drawLine(origin, QPointF(*project(u1, v1, w1)))
+    # The projection looks toward increasing v and decreasing u, so far faces paint first.
+    for tri in triangles[np.argsort(-np.mean(v[triangles] - u[triangles], axis=1))]:
+        p.setBrush(_height_color(w[tri].mean()))
+        p.drawPolygon(QPolygonF([QPointF(sx[i], sy[i]) for i in tri]))
+    p.drawLine(QPointF(*project(1, 0, 0)), QPointF(*project(1, 1, 0)))
+    start, end = xy.min(axis=0), xy.max(axis=0)
+    for i, (a, b) in enumerate(((1, 0), (0, 1))):
+        # Draw the Y axis at the right foot of the surface where its labels remain visible.
+        u0, v0 = (0, 0) if i == 0 else (1, 0)
+        for frac in (0, 0.5, 1):
+            value = start[i] + (end[i] - start[i]) * frac
+            px, py = project(u0 + a * frac, v0 + b * frac, 0)
+            TextItem(f"{value:.4g}", px + (5 if b else 0), py + (0 if b else 4), 10,
+                     "ml" if b else "tc").draw(p)
+        px, py = project(u0 + a * 0.5, v0 + b * 0.5, 0)
+        TextItem(scene.statistical.titles[i], px + (18 if b else 0), py + (12 if b else 17), 12, "tc").draw(p)
+    _draw_height_key(p, scene, z.min(), z.max(), title)
+
+
+def _draw_matrix(p, scene, columns):
+    f = scene.frame
+    n = len(columns)
+    width, height = f.width() / n, f.height() / n
+    pt = min(13, height / 5)
+    ranges = [sc.auto_range(*(sc.data_extent([c.values]) or (None, None))) for c in columns]
+    for row, cy in enumerate(columns):
+        for col, cx in enumerate(columns):
+            cell = QRectF(f.left() + col * width, f.top() + row * height, width, height)
+            p.setPen(_pen("#B8C5D2", 0.75))
+            p.setBrush(Qt.NoBrush)
+            p.drawRect(cell)
+            area = cell.adjusted(4, 4, -4, -4)
+            if not area.isValid():
+                continue
+            p.save()
+            p.setClipRect(area, Qt.IntersectClip)
+            if row == col:
+                values = cx.values[np.isfinite(cx.values)]
+                if len(values):
+                    freq, _ = np.histogram(values, bins=10, range=ranges[col])
+                    bar = area.width() / len(freq)
+                    for i, count in enumerate(freq):
+                        h = count / max(freq) * area.height() * 0.62
+                        p.fillRect(QRectF(area.left() + i * bar, area.bottom() - h, bar, h), QColor("#26738B"))
+                TextItem(cx.name, area.center().x(), area.top(), pt, "tc").draw(p)
+            else:
+                size = min(len(cx.values), len(cy.values))
+                xx, yy = cx.values[:size], cy.values[:size]
+                valid = np.isfinite(xx) & np.isfinite(yy)
+                px = area.left() + sc.to_unit(xx[valid], *ranges[col]) * area.width()
+                py = area.bottom() - sc.to_unit(yy[valid], *ranges[row]) * area.height()
+                _draw_markers(p, px, py, "circle", min(3.5, pt / 2), "#26738B")
+            p.restore()
+
+
 def draw_scene(scene, p, rect, overlays=()):
     """Paint the scene on `p`, scaled to fit `rect` and centered in it. `rect` is in device units.
     `overlays` are temporary curves for the screen; export never passes them."""
@@ -748,6 +956,8 @@ def draw_scene(scene, p, rect, overlays=()):
     p.setClipRect(scene.frame)
     for ss in scene.series:
         _draw_series(p, ss)
+    if scene.statistical:
+        _draw_statistical(p, scene)
     _draw_overlays(p, scene, overlays)
     p.restore()
     _draw_axes(p, scene)

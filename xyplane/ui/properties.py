@@ -551,6 +551,14 @@ class PropertiesPanel(QWidget):
 
     def _axis_scale(self, s, ax):
         ed = self.editor
+        statistical = ed.scene.statistical
+        if statistical and (statistical.probability or statistical.cumulative is not None and ax == "right"):
+            if statistical.probability:
+                s.note("Weibull probability paper uses logarithmic time and cumulative probability.")
+            else:
+                s.note("The cumulative percentage runs from 0 to 100.")
+            s.button("Rescale", lambda: ed.rescale(ax if ax in ("x", "y") else "both"))
+            return
         if ax in ("top", "right"):
             s.note(f"This axis follows the {'X' if ax == 'top' else 'Y'} axis.")
             return

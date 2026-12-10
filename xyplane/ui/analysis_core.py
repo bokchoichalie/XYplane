@@ -151,7 +151,8 @@ class Curve:
 class Result:
     """What an analysis calculated. `tables` are (column name, values) pairs; they become a new sheet.
     `graph` asks for a new Graph of table columns: {name, x_title, y_title, x_scale, y_scale, series: [{x, y,
-    kind, name, style}]} where x and y are table column names. A graph source ignores it."""
+    kind, name, style}]} where x and y are table column names. Statistical graphs can also refer to table
+    columns by name through stat_plot.columns or to source columns by id through stat_plot.column_ids."""
 
     tables: list = field(default_factory=list)
     curves: list = field(default_factory=list)
@@ -577,7 +578,7 @@ def _plot_graph(window, book, sheet, spec):
     """A new Graph of columns of the result sheet, as the `graph` of a Result describes."""
     by_name = {c.name: c for c in sheet.columns}
     series = []
-    for item in spec["series"]:
+    for item in spec.get("series", []):
         xcol, ycol = by_name.get(item["x"]), by_name.get(item["y"])
         if xcol is None or ycol is None:
             continue
@@ -585,11 +586,18 @@ def _plot_graph(window, book, sheet, spec):
                        "y_id": ycol.id, "kind": item.get("kind", "line"), "style": dict(item.get("style") or {}),
                        "layer": 0, "name": item.get("name", ycol.name)})
     layer = {k: spec[k] for k in ("x_title", "y_title", "x_scale", "y_scale") if spec.get(k)}
-    return Graph(window.next_name(spec.get("name") or "Graph"), {"series": series, "layers": [layer]})
+    settings = {"series": series, "layers": [layer]}
+    if spec.get("stat_plot"):
+        details = copy.deepcopy(spec["stat_plot"])
+        details["columns"] = details.pop("column_ids", []) or [by_name[name].id for name in details.get("columns", [])]
+        settings["stat_plot"] = details
+    if spec.get("legend") is not None:
+        settings["legend"] = {"show": spec["legend"]}
+    return Graph(window.next_name(spec.get("name") or "Graph"), settings)
 
 
-def graph_exists(project, record):
-    """True when the Graph that an earlier Apply of this record made is still in the project."""
+def result_graph(project, record):
+    """The result graph from an earlier Apply, if it is still in the project."""
     graph_id = ((record or {}).get("outputs") or {}).get("graph")
     stack = [project.root]
     while graph_id and stack:
@@ -597,8 +605,8 @@ def graph_exists(project, record):
             if isinstance(node, Folder):
                 stack.append(node)
             elif isinstance(node, Graph) and node.id == graph_id:
-                return True
-    return False
+                return node
+    return None
 
 
 def write(window, title, source, result, place="columns", sheet_name=None, prefix="Result", x_col=None,
@@ -617,7 +625,9 @@ def write(window, title, source, result, place="columns", sheet_name=None, prefi
     if place not in ("columns", "sheet"):
         raise AnalysisError(f"Unknown output place: {place!r}")
     book, sheet, graph = source.book, source.sheet, source.graph
+    existing = result_graph(window.project, record) if graph is None else None
     want_plot = plot is not None and graph is None and bool(result.tables)
+    replace_plot = want_plot and existing is not None
     first = ((record or {}).get("outputs") or {}).get("sheet") is None
     if want_plot and sheet_name and first and sheet_name in {s.name for s in book.sheets}:
         raise AnalysisError(f"The book already has a sheet named {sheet_name}.")
@@ -646,6 +656,10 @@ def write(window, title, source, result, place="columns", sheet_name=None, prefi
                 new_sheet.columns = cols
             else:
                 live = set(old_cols.values())
+                if existing is not None:
+                    previous = {c.name: c.id for c in new_sheet.columns if c.id not in live}
+                    for c in cols:
+                        c.id = previous.get(c.name, c.id)
                 new_sheet.columns = cols + [c for c in new_sheet.columns if c.id in live]
         if new_sheet is not None and owner is not None and record is not None and not new_sheet.origin:
             # Ids, not names, so the link survives a rename and the .xyp round trip.
@@ -706,6 +720,24 @@ def write(window, title, source, result, place="columns", sheet_name=None, prefi
                 graph.settings["series"] = [s for s in graph.settings.get("series", [])
                                             if not (isinstance(s, dict) and s.get("y_id") in stale)]
         node = _plot_graph(window, book, new_sheet, plot) if want_plot and new_sheet is not None else None
+        if replace_plot:
+            # Keep the graph object and its layout when changing the statistical inputs or distribution.
+            settings = node.settings
+            old_layer = existing.settings.get("layers") or [{}]
+            old_layer = old_layer[0]
+            labels = ("x_title", "y_title")
+            layer = {k: v for k, v in old_layer.items() if k not in labels}
+            layer.update(settings["layers"][0])
+            previous_series = {s.get("name"): s.get("style") for s in existing.settings.get("series", [])}
+            for series_item in settings["series"]:
+                style = previous_series.get(series_item.get("name"))
+                if style is not None:
+                    series_item["style"] = style
+            existing.settings.update(series=settings["series"], layers=[layer, *(existing.settings.get("layers") or [])[1:]])
+            existing.settings.pop("stat_plot", None)
+            if "stat_plot" in settings:
+                existing.settings["stat_plot"] = settings["stat_plot"]
+            node = None
         if record is not None:
             record["outputs"] = {"sheet": new_sheet.id if new_sheet is not None else None,
                                  "target": target.id if target is not None else None, "cols": new_cols,
@@ -723,7 +755,7 @@ def write(window, title, source, result, place="columns", sheet_name=None, prefi
     if want_plot:
         stack.beginMacro(title)
     try:
-        out = commit(window, title, book, graph, change, follow)
+        out = commit(window, title, book, existing if replace_plot else graph, change, follow)
         if out.plot is not None:
             window.push_add_nodes([out.plot], f"Plot {out.plot.name}")
     finally:

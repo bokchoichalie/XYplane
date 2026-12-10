@@ -998,6 +998,7 @@ def test_pca_writes_a_result_sheet_and_scores(window):
     assert column(out.sheet, "Explained Variance").values.sum() == pytest.approx(1.0)
     assert list(column(out.sheet, "Variable").values[:3]) == ["P1", "P2", "P3"]
     assert {"PC1", "PC2", "PC3", "Biplot Score PC1", "Biplot Arrow X"} <= {c.name for c in out.sheet.columns}
+    assert out.plot.settings["stat_plot"]["kind"] == "biplot"
     s1 = column(window.sheet, "PCA_PC1")
     assert len(s1.values) == 12 and np.abs(s1.values) == pytest.approx(np.abs(z @ np.linalg.svd(z)[2][0]))
 
@@ -1016,6 +1017,7 @@ def test_other_multivariate_items_write_results(window):
     cols = ("P1", "P2", "P3")
     out = analysis.execute(window, "stats.hcluster", source(window, *cols), params={"method": "ward", "nclusters": 2})
     assert len(column(out.sheet, "Distance").values[:11]) == 11
+    assert out.plot.settings["stat_plot"]["kind"] == "dendrogram"
     assert set(column(window.sheet, "HClust_Cluster").values) == {1.0, 2.0}
     out = analysis.execute(window, "stats.kmeans", source(window, *cols), params={"k": 2})
     assert list(column(out.sheet, "Size").values[:2]) == pytest.approx(
@@ -1186,6 +1188,16 @@ def test_taguchi_and_response_surface_run(window):
     assert column(opt.sheet, "Actual").values[0] == pytest.approx(doe.rsm_optimize(want, "max", [(-1, 1)] * 2)["actual"][0])
     des = analysis.execute(window, "doe.desirability", design_source(book), params={"goals": "max"})
     assert 0 <= value_of(des.sheet, "Item", "Overall Desirability", "Value") <= 1
+    from xyplane.plot import build_scene
+    out = analysis.execute(window, "doe.surface", design_source(book), params={"n": 5})
+    assert build_scene(out.plot, window.project).statistical.geometry[0] == "surface"
+    record = book.meta["analyses"][-1]
+    analysis.apply_record(window, book, record, form={"params": {**record["params"], "view": "contour"}})
+    assert build_scene(out.plot, window.project).statistical.geometry[0] == "contour"
+    window.undo_stack.undo()
+    assert build_scene(out.plot, window.project).statistical.geometry[0] == "surface"
+    window.undo_stack.redo()
+    assert build_scene(out.plot, window.project).statistical.geometry[0] == "contour"
 
 
 def test_design_plots_write_columns_and_graphs(window):
@@ -1205,8 +1217,13 @@ def test_design_plots_write_columns_and_graphs(window):
     assert len(graphs()) == 1
     out = analysis.execute(window, "doe.inter", design_source(book))
     assert len(graphs()) == 2 and any(c.name.startswith("A*B") for c in out.sheet.columns)
+    from xyplane.plot import build_scene
     out = analysis.execute(window, "doe.pareto", design_source(book))
-    assert len(graphs()) == 2 and column(out.sheet, "Absolute Effect").values[0] >= column(out.sheet, "Absolute Effect").values[-1]
+    scene = build_scene(out.plot, window.project)
+    assert scene.series[0].data.y == pytest.approx(column(out.sheet, "Absolute Effect").values)
+    assert [series.name for series in scene.series[1:]] == ["ME", "SME"]
+    assert scene.series[1].data.y[0] == pytest.approx(column(out.sheet, "Value").values[1])
+    assert len(graphs()) == 3 and np.all(np.diff(column(out.sheet, "Absolute Effect").values) <= 0)
     ccd, csh = make_design(window, "doe.ccd", {"factors": 3})
     runs = np.arange(len(csh.columns[0].values))
     column(csh, "Response").values[:] = runs ** 0.5 + np.sin(runs)
@@ -1263,7 +1280,13 @@ def test_probability_plot_writes_columns_and_a_graph(window):
     g = out.plot
     assert g is not None and g in window.project.root.children
     assert [s["kind"] for s in g.settings["series"]] == ["scatter", "line", "line", "line"]
-    assert g.settings["layers"][0]["x_title"] == "ln(Time)"
+    assert g.settings["layers"][0]["x_title"] == "Time"
+    from xyplane.plot import build_scene
+    scene = build_scene(g, window.project)
+    assert scene.axes["y"].title == "Unreliability (%)"
+    assert scene.axes["y"].labels
+    for tick, label in zip(scene.axes["y"].ticks.major, scene.axes["y"].labels):
+        assert tick == pytest.approx(np.log(-np.log1p(-float(label) / 100)))
     window.undo_stack.undo()
     assert g not in window.project.root.children
 

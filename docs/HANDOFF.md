@@ -4,22 +4,19 @@
 
 ## 0. 지금 상태 (여기서 이어서 한다)
 
-- 최근 작업: B3 후속 완료. 떨어진 창은 부모가 없는 독립 창이다. `all_editors(kind=None)`가 메인 탭과 독립 창의 편집기를 찾는다. 로컬 커밋이다.
+- B3 후속 완료. 떨어진 창은 부모가 없는 독립 창이다. `all_editors(kind=None)`가 메인 탭과 독립 창의 편집기를 찾는다.
 - F1 완료. 시트를 아래로 스크롤해도 위의 네 머리 행을 편집할 수 있다.
 - D1 완료. 그래프 페이지 막대의 입력 칸과 Copy, Export, Properties 서식 단추가 창 폭 4개와 배율 3개, 글꼴 2종에서 모두 보였다.
-- E1 Assistant 패널을 연결했다. 키는 앱 세션에만 둔다. 제공자 응답을 모의한 검증을 포함해 전체 662개 통과. 실제 제공자 연결과 과금은 시험하지 않았다.
-- 끝난 웨이브: 1, 1b, 2, 3, 4, 5. C4와 마무리가 남았다.
-- 시험용 빌드는 Releases `v0.1.1`(웨이브 1 이전 상태)뿐이다. 웨이브 1–3이 든 새 빌드는 아직 만들지 않았다.
+- E1 Assistant 패널을 연결했다. 키는 앱 세션에만 둔다. 제공자 응답을 모의해 검증했다.
+- C4 완료. 범주별 빈도·누적 백분율 파레토와 DOE 효과 파레토를 추가했다. Weibull 확률지, 등고선·반응표면, PCA 점수·바이플롯, 덴드로그램, 산점도 행렬, 주효과와 교호작용을 선택판에 연결했다.
+- 끝난 웨이브: 1, 1b, 2, 3, 4, 5. 최종 offscreen 전체 테스트 675개 통과.
 
-### 이어서 할 일 (순서대로)
+### 이어서 할 일
 
-1. **떨어진 창 독립**: 완료. 부모, 시트 갱신, 메인 창 닫기를 offscreen에서 확인했다.
-2. **웨이브 4**: F1, D1 완료. D1 창 폭은 Qt 논리 픽셀 기준이다.
-3. **웨이브 5**: E1 패널 완료. 데이터 값 전송은 기본 꺼짐이다. 제공자가 비용을 반환하면 토큰 수와 함께 표시한다. 외부 MCP 서버는 별도 기능으로 남아 있다.
-4. **C4**: 새 그래프 종류.
-5. **마무리**: `xyplane/__init__.py`의 `__version__`을 올리고, 빌드하고, 실행 시험을 하고, GitHub Release를 만든다(릴리스는 사용자가 요청할 때만).
-
-각 웨이브는 구현 → 전체 테스트 → 검토 → 수정 → 커밋 → push 순서로 했다.
+1. **배포**. `xyplane/__init__.py`의 버전을 릴리스 태그와 맞춘다. Windows exe를 빌드하고 실행 시험을 한 뒤 릴리스를 요청받으면 GitHub Release를 만든다.
+2. **Windows 수동 검증**. 실제 화면의 125%·150% DPI와 모니터 이동, 탭 드래그와 Esc 취소, 독립 창의 최소화와 앞뒤 순서를 확인한다.
+3. **Assistant 후속**. 실제 클라우드·로컬 모델의 도구 호출과 사용량을 확인한다. 외부 MCP 서버와 Windows 자격 증명 관리자 연동이 남았다.
+4. **그래프 후속**. 기존 계열의 Properties에서 통계 그래프로 전환하는 UI와 PCA 적재·스크리의 전용 그래프가 남았다.
 
 ## 1. 먼저 읽을 것
 
@@ -98,7 +95,7 @@
 | C1 | DOE 메뉴: 계획, 다구치, 반응표면, 최적화 | `calc/doe.py`, `ui/doe_ops.py` | 완료 |
 | C2 | Reliability 메뉴: Weibull, 확률지, 가속 수명, 피로 S–N, 열화, 신뢰성 성장, 시스템 | `calc/reliability.py`, `ui/reliability_ops.py` | 완료 |
 | C3 | Statistics ▸ Multivariate: PCA, 계층 군집, K-means, LDA, PLS, 상관 행렬 | `calc/multivariate.py`, `ui/analysis_ops.py` | 완료 |
-| C4 | 새 그래프 종류: Weibull 확률지 축, 등고선·반응표면, 파레토, 바이플롯, 덴드로그램, 산점도 행렬(DESIGN 238). 지금은 결과 시트에 좌표 열만 쓴다 | `plot/render.py`, `ui/picker.py` | 대기 |
+| C4 | Weibull 확률지, 등고선·반응표면, 파레토 2종, PCA 점수·바이플롯, 덴드로그램, 산점도 행렬, 주효과·교호작용 | `plot/statistical.py`, `plot/render.py`, `ui/picker.py`, 분석 모듈 | 완료. Undo/Redo, .xyp, 독립 창, Overview, SVG 검증 |
 | D1 | 좁은 창과 배율(100/125/150%) 글자 잘림 테스트와 수정 | `tests/test_window_scaling.py` | 완료. 24개 조합 offscreen 검증 |
 | F1 | 시트 머리 행 고정(스크롤해도 Long name, Unit, Comments, F(x)= 행이 위에 남음) | `ui/sheet.py` | 완료 |
 | E1 | Assistant 패널(Anthropic, Google, OpenAI 호환, 로컬), 세션 키, 승인 카드, 데이터 값 전송 선택 | `ui/assistant.py`, `assistant_provider.py`, `ui/mainwindow.py` | 완료. 실제 모델 연결은 미검증 |
