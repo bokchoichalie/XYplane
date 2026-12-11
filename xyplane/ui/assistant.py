@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from xyplane import assistant_provider as api
+from xyplane.assistant_intent import NAMED_COLUMNS, choice_index, proposals_match, route_request
 from xyplane.model import Book, Graph
 from xyplane.plot.scale import valid_range
 from xyplane.ui import analysis, theme
@@ -88,6 +89,7 @@ def summary(window, values):
     return {"books": books, "graphs": graphs, "tree_selection": selected,
             "editor": getattr(editor, "editor_kind", None), "graph": target.graph.name if target else None,
             "sheet": editor.sheet.name if hasattr(editor, "sheet") else None,
+            "active_book": editor.book.name if isinstance(editor, SheetEditor) else None,
             "selected_columns": [c.name for c in _selected_sheet_columns(editor)]}
 
 
@@ -197,6 +199,8 @@ class Assistant(QWidget):
         self.keys = {}
         self.values = False
         self.job = self.pending = None
+        self.column_choices = None
+        self.expected_calls = []
         self.mcp = self.mcp_ticket = None
         self.mcp_values = False
         self.executing = False
@@ -346,6 +350,8 @@ class Assistant(QWidget):
     def reset(self):
         self.finish_mcp_approval({"status": "cancelled"})
         self.pending = self.job = None
+        self.column_choices = None
+        self.expected_calls = []
         self.history.clear()
         self.log.clear()
         self.usage.clear()
@@ -464,15 +470,41 @@ class Assistant(QWidget):
             return
         window = self.window
         self.origin = self.context()
-        commands = [c.id for c in window.commands if c.id in EDITS | APPROVAL and self.command_enabled(c)]
-        prompt = json.dumps({"project": summary(window, self.values), "conversation": self.history[-12:],
-                             "question": question}, ensure_ascii=False, allow_nan=False)
+        self.add_message(question, user=True)
+        self.input.clear()
+        self.usage.hide()
+        pick = choice_index(question)
+        if pick is not None and self.column_choices is not None:
+            origin, choices = self.column_choices
+            if self.origin != origin:
+                self.column_choices = None
+                self.add_message("The target changed. Ask about the columns again.")
+            elif 0 <= pick < len(choices):
+                self.column_choices = None
+                self.add_message(f"You chose option {pick + 1}: {choices[pick]}. {NAMED_COLUMNS}")
+            else:
+                self.add_message(f"Choose an option from 1 to {len(choices)}.")
+            return
+        self.column_choices = None
+        project = summary(window, False)
+        expected, message, choices = route_request(question, project)
+        if choices:
+            self.column_choices = self.origin, choices
+        if not expected:
+            self.add_message(message)
+            return
+        commands = list(dict.fromkeys(call["command"] for call in expected))
+        if any(cid not in window.commands or not self.command_enabled(window.commands.get(cid)) for cid in commands):
+            self.add_message("This action is unavailable for the current selection. Check the active tab or select its input.")
+            return
+        prompt = json.dumps({"project": summary(window, True) if self.values else project,
+                             "conversation": self.history[-12:], "question": question},
+                            ensure_ascii=False, allow_nan=False)
         model, url = self.profile(self.provider)
+        self.expected_calls = expected
         self.job = _Request((self.provider, model, url, self.keys.get((self.provider, url), ""), prompt, commands))
         self.job.result.ready.connect(self.receive, Qt.QueuedConnection)
         self.history.append({"user": question})
-        self.add_message(question, user=True)
-        self.input.clear()
         self.refresh()
         QThreadPool.globalInstance().start(self.job)
 
@@ -480,22 +512,24 @@ class Assistant(QWidget):
         if self.job is None or self.sender() is not self.job.result:
             return
         self.job = None
+        expected, self.expected_calls = self.expected_calls, []
         self.refresh()
         if isinstance(result, str):
             self.add_message(result)
             return
-        text, calls, tokens, cost = result
-        self.history.append({"assistant": text})
-        if text:
-            self.add_message(text)
+        _, calls, tokens, cost = result
         if tokens is not None:
             usage = f"{tokens} tokens"
             if isinstance(cost, (int, float)):
                 usage += f" · estimated USD {cost:.6f}"
             self.usage.setText(usage)
             self.usage.show()
-        if calls:
-            self.propose(calls)
+        if not proposals_match(expected, calls):
+            self.add_message("The proposed action did not match the request. No changes were applied.")
+            return
+        outcome = self.propose(calls)
+        if outcome["status"] == "completed":
+            self.history.append({"assistant": "Completed: " + ", ".join(c["command"] for c in calls)})
 
     def propose(self, calls):
         if self.context() != self.origin:

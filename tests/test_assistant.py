@@ -92,7 +92,7 @@ def test_local_scatter_and_linear_fit_use_one_undo_and_persist(chat, monkeypatch
         assert project["selected_columns"] == ["Time", "Signal"]
         assert all("values" not in c for b in project["books"] for s in b["sheets"] for c in s["columns"])
         names = {tool["function"]["name"] for tool in body["tools"]}
-        assert {"create_scatter_plot", "apply_linear_fit", "create_scatter_with_linear_fit"} <= names
+        assert names == {"create_scatter_with_linear_fit"}
         calls = [{"function": {"name": "create_scatter_with_linear_fit", "arguments": "{}"}}]
         return {"choices": [{"message": {"tool_calls": calls}}]}
 
@@ -140,6 +140,84 @@ def test_sheet_fit_applies_and_changed_selection_invalidates_scatter(chat):
     assert len(book.sheets) == 1
 
 
+@pytest.mark.parametrize("question,notice", [
+    ("스무딩해줘", "Smoothing"), ("Apply smoothing to this curve", "Smoothing"),
+    ("7점 이동평균으로 평활화해줘", "Smoothing"),
+    ("변형률 0.05~0.15%에서 탄성계수를 구해줘", "Elastic modulus"),
+    ("압력을 0~100으로 바꿔줘", "Which axis"),
+    ("센서 출력을 그래프로 만들어줘", "can’t execute"),
+    ("선택한 그래프 삭제하지 말아줘", "can’t execute"),
+    ("다른 시트의 습도 열로 산점도 그려줘", "Select the intended columns"),
+])
+def test_unsupported_requests_stop_before_requesting_a_tool(chat, monkeypatch, question, notice):
+    window = chat.window
+    window.new_item("graph")
+    chat.configure("Local", "model", "http://127.0.0.1/v1", "", False)
+    requests = []
+    monkeypatch.setattr(api, "request", lambda *args: requests.append(args))
+    before = window.undo_stack.index()
+    chat.input.setPlainText(question)
+    chat.submit()
+    assert chat.job is None and not requests
+    assert notice in chat.log.toPlainText()
+    assert not chat.pending and window.undo_stack.index() == before
+
+
+def test_ambiguous_column_names_use_qualified_choices_and_scope(chat):
+    window = chat.window
+    book_a = Book("실험 A", [Sheet("측정", [Column("시간", [1, 2], role="X"), Column("온도", [12, 14])])])
+    book_b = Book("실험 B", [Sheet("측정", [Column("시간", [1, 2], role="X"), Column("온도", [20, 21])])])
+    window.push_add_nodes([book_a, book_b], "Add measurements")
+    window.open_item(book_a)
+    chat.configure("Local", "model", "http://127.0.0.1/v1", "", False)
+    initial = window.undo_stack.index()
+    chat.input.setPlainText("온도가 시간 따라 어떻게 달라지는지 산점도로 보여줘.")
+    chat.submit()
+    assert "Which column or worksheet did you mean?" in chat.log.toPlainText()
+    assert "실험 A / 측정 (시간, 온도)" in chat.log.toPlainText()
+    assert "실험 B / 측정 (시간, 온도)" in chat.log.toPlainText()
+    chat.input.setPlainText("두 번째면 돼.")
+    chat.submit()
+    assert "You chose option 2: 실험 B" in chat.log.toPlainText()
+    chat.input.setPlainText("현재 시트의 시간과 온도로 산점도를 그려줘.")
+    chat.submit()
+    assert chat.column_choices is None and window.undo_stack.index() == initial
+    chat.input.setPlainText("온도가 시간 따라 어떻게 달라지는지 산점도로 보여줘.")
+    chat.submit()
+    window.open_item(book_b)
+    chat.input.setPlainText("아까 그 두 번째 열로 해줘.")
+    chat.submit()
+    assert "The target changed" in chat.log.toPlainText()
+    assert chat.column_choices is None and window.undo_stack.index() == initial
+
+
+@pytest.mark.parametrize("calls", [
+    [{"command": "graph.set_range", "axis": axis, "minimum": 1, "maximum": 9} for axis in ("x", "y")],
+    [{"command": "graph.set_range", "axis": "x", "minimum": 1, "maximum": 10}],
+    [{"command": "file.save"}],
+])
+def test_rejects_model_changes_to_unrequested_axes_or_values(chat, monkeypatch, calls):
+    window = chat.window
+    node = window.new_item("graph")
+    chat.configure("Local", "model", "http://127.0.0.1/v1", "", False)
+
+    def answer(_provider, _model, _url, _key, _prompt, commands):
+        assert commands == ["graph.set_range"]
+        return "Done", calls, 15, None
+
+    monkeypatch.setattr(api, "request", answer)
+    before = window.undo_stack.index()
+    chat.input.setPlainText("X축을 1부터 9까지 맞춰줘.")
+    chat.submit()
+    for _ in range(100):
+        QTest.qWait(10)
+        if chat.job is None:
+            break
+    assert "did not match" in chat.log.toPlainText() and "Done" not in chat.log.toPlainText()
+    assert (node.settings.get("layers") or [{}])[0].get("x_range") is None
+    assert not chat.pending and window.undo_stack.index() == before
+
+
 @pytest.mark.parametrize("location", ["detached", "overview"])
 def test_linear_fit_requires_a_series_on_multi_series_graph(chat, location):
     window = chat.window
@@ -175,7 +253,7 @@ def test_async_request_runs_detached_graph_edits_in_one_undo(chat, monkeypatch):
                                for axis in ("x", "y")], 23, None
     monkeypatch.setattr(api, "request", answer)
     count = window.undo_stack.count()
-    chat.input.setPlainText("Set both ranges")
+    chat.input.setPlainText("Set both ranges from 0 to 8")
     chat.submit()
     for _ in range(100):
         QTest.qWait(10)
@@ -445,8 +523,7 @@ def test_local_tools_use_registry_and_group_axis_edits(chat, monkeypatch, locati
         tools = {tool["function"]["name"]: tool["function"] for tool in body["tools"]}
         assert set(api.LOCAL_TOOLS) == assistant.EDITS | assistant.APPROVAL
         assert tools["set_axis_range"]["parameters"]["required"] == ["axis", "minimum", "maximum"]
-        assert tools["create_workbook"]["parameters"]["properties"] == {}
-        assert "autoscale_y_axis" in tools
+        assert set(tools) == {"set_axis_range", "set_both_axis_ranges"}
         assert tools["set_both_axis_ranges"]["parameters"]["required"] == [
             "x_minimum", "x_maximum", "y_minimum", "y_maximum"]
         calls = [{"function": {"name": "set_both_axis_ranges", "arguments": json.dumps({
