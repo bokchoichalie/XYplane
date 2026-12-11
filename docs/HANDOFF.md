@@ -10,6 +10,7 @@
 - 같은 작업 폴더를 열고 `git status --short --branch`, `git log -8 --oneline --decorate`, `git diff --stat`로 현재 HEAD와 작업 중인 변경을 확인한다. 작업 트리의 미커밋 변경도 인수 범위에 포함하므로 GitHub에서 새로 받은 사본만 보고 현재 코드라고 판단하지 않는다. 기존 변경을 보존하고 원격 반영은 사용자가 요청할 때만 한다.
 - `AGENTS.md` → `CLAUDE.md` → 이 문서 0절 → `DESIGN.md`의 해당 절 → `xyplane/ui/__init__.py` 순서로 읽는다. 화면을 고치면 `docs/mockups/`의 관련 목업도 확인한다.
 - 먼저 작업 중인 변경의 범위와 테스트 기준선을 확인하고 사용자가 요청한 항목을 이어서 맡는다. 8절은 알려진 제약과 검토 제안을 기록한다.
+- [로컬 AI 개발 상태](ASSISTANT.md#로컬-ai-개발-상태)를 기록했다. 기존 Assistant 연결은 별도 로컬 서버를 통한 검증용으로 유지한다. 모델과 실행 환경의 제품 탑재, 모델 다운로드·시작 기능, 기본 모델 지정, 가중치 학습은 보류한다.
 
 ### 완료한 동작과 검증 기준
 
@@ -160,6 +161,7 @@
 | E1 공학 후처리 사례 | 공학 용어의 계산 정의와 한국어 요청별 합격 기준 | `docs/ASSISTANT_ENGINEERING_CASES.md`, `docs/ASSISTANT_TEST_CASES.md` | 사례 36개 작성 완료. 스무딩과 탄성계수 등 도구 연결 및 모델 시험 대기 |
 | E1 자연어 기준 시험 | 일반 70개·공학 36개를 현재 로컬 Assistant에서 실행 | `docs/ASSISTANT_TEST_CASES.md`, `docs/ASSISTANT_ENGINEERING_CASES.md` | 완료. 연결이 없는 기능을 요청했을 때 관련 없는 편집이나 승인 카드가 나오는 사례 확인. 기능별 연결과 합격 판정 시험 대기 |
 | E1 요청 검증 | 미연결 명령 중단, 도구 인자 확인, 동명 열 질문과 번호 답변 | `assistant_intent.py`, `ui/assistant.py`, `assistant_provider.py`, `tests/test_assistant.py` | 완료. 106개 재시험에서 편집·승인 카드 0건. 기존 기능 대조군 3건과 전체 782개 통과. 이름 지정 실행과 공학 도구 연결 대기 |
+| E1 제품 탑재 | 로컬 모델과 실행 환경의 제품 포함, 모델 다운로드·시작, 기본 모델 선택 | `docs/ASSISTANT.md` | 보류. 현재 진행 상황은 개발 검증 기록으로 유지하고, 제품 탑재는 사용자 결정 후 진행한다. |
 | E1 후속 | 외부 MCP 서버, 등록 명령과 승인 카드 공유, 요청 단위 Undo | `ui/assistant_mcp.py`, `ui/assistant.py`, `ui/mainwindow.py`, `tests/test_assistant.py` | 완료. Inspector에서 저장 승인·취소, 독립 창과 Overview의 Undo/Redo를 검증했다. Codex CLI 실제 모델에서 축 일괄 변경, 삭제 승인, 완료 상태 조회, Undo/Redo 및 .xyp 재열기를 확인했다. |
 | 배포 | Anthropic·Google 직접 연결, 앱 버전과 릴리스 태그 | `assistant_provider.py`, `xyplane/__init__.py` | `v0.1.0` 릴리스 완료. 직접 연결은 다음 배포 전 확인 |
 | 라이선스 | GPL-3.0 LICENSE, 서드파티 고지, README, About 고지, 빌드 포함 | `LICENSE`, `THIRD_PARTY_NOTICES.txt`, `tools/third_party_notices.py`, `packaging/build.ps1`, `ui/mainwindow.py` | 완료. 저장소 공개 전환은 사용자 요청 후 |
