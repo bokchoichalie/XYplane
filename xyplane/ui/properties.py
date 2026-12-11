@@ -11,7 +11,8 @@ from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QFormLayout, QFrame, QGridLayout, QHBoxLayout,
-    QLabel, QLayout, QLineEdit, QMenu, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
+    QLabel, QLayout, QLineEdit, QMenu, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QToolButton, QVBoxLayout,
+    QWidget, QWidgetAction,
 )
 
 from xyplane.plot import scale as axis_scale
@@ -165,6 +166,16 @@ def paste_series_style(editor, index):
     return True
 
 
+_HONEYCOMB_ROWS = (
+    ("#FFFFFF", "#F2F4F8", "#DCE3EC", "#B8C4D4", "#6E7F96"),
+    ("#FCE4E4", "#F7B2B2", "#F14040", "#C92A2A", "#7D1D1D", "#FFE8CC"),
+    ("#FFF3BF", "#FCC419", "#CC9900", "#FB6501", "#D9480F", "#8E8E00", "#7D4E4E"),
+    ("#E6FCF5", "#69DB7C", "#37AD6B", "#6FB802", "#2B8A3E", "#087F5B"),
+    ("#E7F5FF", "#74C0FC", "#00CBCC", "#6699CC", "#1A6FDF", "#1864AB", "#0B2242"),
+    ("#F3D9FA", "#DA77F2", "#B177DE", "#7950F2", "#4B308E"),
+)
+
+
 def _swatch(color, size=14):
     pix = QPixmap(size, size)
     pix.fill(QColor(color))
@@ -172,7 +183,7 @@ def _swatch(color, size=14):
 
 
 class ColorButton(QToolButton):
-    """A swatch button. Its menu lists the series palette and a Custom entry."""
+    """A swatch button whose menu presents presets, a staggered honeycomb grid, and a Custom color dialog."""
 
     def __init__(self, on_change, parent=None):
         super().__init__(parent)
@@ -183,13 +194,72 @@ class ColorButton(QToolButton):
         self.setStyleSheet("QToolButton { border: 1px solid %s; border-radius: 4px; padding: 2px 8px;"
                            " text-align: left; background: #FFFFFF; } QToolButton::menu-indicator { image: none; }" % theme.LINE2)
         menu = QMenu(self)
-        for color in st.PALETTE:
-            menu.addAction(_swatch(color), color).triggered.connect(lambda _=False, c=color: self._pick(c))
-        for color in ("#000000", "#FFFFFF"):
-            menu.addAction(_swatch(color), color).triggered.connect(lambda _=False, c=color: self._pick(c))
-        menu.addSeparator()
-        menu.addAction("Custom…").triggered.connect(self._custom)
+        panel = QWidget(menu)
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(6)
+
+        preset_lbl = QLabel("Presets")
+        preset_lbl.setStyleSheet(f"color: {theme.TEXT2}; font-size: 11px; font-weight: 600;")
+        layout.addWidget(preset_lbl)
+        presets_grid = QGridLayout()
+        presets_grid.setContentsMargins(0, 0, 0, 0)
+        presets_grid.setSpacing(4)
+        presets = list(st.PALETTE) + ["#000000", "#FFFFFF"]
+        for idx, color in enumerate(presets):
+            presets_grid.addWidget(self._make_swatch(color, 20, radius=4), idx // 7, idx % 7)
+        layout.addLayout(presets_grid)
+
+        honey_lbl = QLabel("Honeycomb")
+        honey_lbl.setStyleSheet(f"color: {theme.TEXT2}; font-size: 11px; font-weight: 600;")
+        layout.addWidget(honey_lbl)
+        honey_box = QVBoxLayout()
+        honey_box.setContentsMargins(0, 0, 0, 0)
+        honey_box.setSpacing(3)
+        for row_colors in _HONEYCOMB_ROWS:
+            row_w = QWidget()
+            rl = QHBoxLayout(row_w)
+            pad_x = max(0, (7 - len(row_colors)) * 11)
+            rl.setContentsMargins(pad_x, 0, pad_x, 0)
+            rl.setSpacing(4)
+            for color in row_colors:
+                rl.addWidget(self._make_swatch(color, 18, radius=9))
+            honey_box.addWidget(row_w, 0, Qt.AlignHCenter)
+        layout.addLayout(honey_box)
+
+        custom_btn = QPushButton("Custom…")
+        custom_btn.setFixedHeight(24)
+        custom_btn.clicked.connect(self._open_custom)
+        layout.addWidget(custom_btn)
+
+        action = QWidgetAction(menu)
+        action.setDefaultWidget(panel)
+        menu.addAction(action)
+        self._panel = panel
         self.setMenu(menu)
+
+    def _make_swatch(self, color, size, radius=4):
+        btn = QToolButton()
+        btn.setObjectName("ColorSwatch")
+        btn.setProperty("swatchColor", color)
+        btn.setFixedSize(size, size)
+        btn.setToolTip(color.upper())
+        btn.setAccessibleName(color.upper())
+        btn.setCursor(Qt.PointingHandCursor)
+        btn.setStyleSheet(
+            f"QToolButton {{ background: {color}; border: 1px solid {theme.LINE2}; border-radius: {radius}px; }}"
+            f"QToolButton:hover {{ border: 2px solid {theme.INK}; }}"
+        )
+        btn.clicked.connect(lambda _=False, c=color: self._pick_from_menu(c))
+        return btn
+
+    def _pick_from_menu(self, color):
+        self.menu().close()
+        self._pick(color)
+
+    def _open_custom(self):
+        self.menu().close()
+        self._custom()
 
     def color(self):
         return self._color

@@ -62,6 +62,7 @@ FREE_PX_PER_MM = 3.0
 ZOOM_RANGE = (0.1, 8.0)
 ZOOM_STEP = 1.25
 FREE_MARGIN_PX = 24
+FREE_SNAP_PX = 8.0
 NOTE_SIZE_MM = (45.0, 28.0)
 NOTE_TEXT_MM = 3.4
 NOTE_FILL = "#FFF6C8"
@@ -1294,7 +1295,8 @@ class BoardCanvas(QWidget):
             if not press["active"] and (pos - press["start"]).manhattanLength() > DRAG_PX:
                 press["active"] = True
             if press["active"]:
-                self._move_press(press, pos)
+                snap = not bool(event.modifiers() & Qt.AltModifier)
+                self._move_press(press, pos, snap=snap)
             return
         hit = self.hit(pos)
         self.setCursor(Qt.SizeFDiagCursor if hit and hit[0] == "resize" else Qt.ArrowCursor)
@@ -1303,7 +1305,7 @@ class BoardCanvas(QWidget):
             self._hover = hover
             self.update()
 
-    def _move_press(self, press, pos):
+    def _move_press(self, press, pos, snap=True):
         press["pos"] = pos
         kind = press["kind"]
         if kind == "pan":
@@ -1313,8 +1315,12 @@ class BoardCanvas(QWidget):
             return
         if kind == "move":
             k = self.editor.free_scale()
-            self.editor.preview_move = (set(press["ids"]), set(press["notes"]),
-                                        (pos.x() - press["start"].x()) / k, (pos.y() - press["start"].y()) / k)
+            dx_px = pos.x() - press["start"].x()
+            dy_px = pos.y() - press["start"].y()
+            if snap:
+                dx_px = round(dx_px / FREE_SNAP_PX) * FREE_SNAP_PX
+                dy_px = round(dy_px / FREE_SNAP_PX) * FREE_SNAP_PX
+            self.editor.preview_move = (set(press["ids"]), set(press["notes"]), dx_px / k, dy_px / k)
             self._geo = None
         elif kind == "resize":
             tl = press["topleft"]

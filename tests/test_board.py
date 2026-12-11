@@ -512,11 +512,11 @@ def test_free_card_drag_moves_selected_cards_in_one_step(window):
     canvas._press["active"] = True
     k = editor.free_scale()
     moved = {p.graph_id: p.card.topLeft() for p in canvas.geometry_now().layout.placements}
-    assert moved[ids[0]].x() == pytest.approx(before[ids[0]].x() + 60 / k)
+    assert moved[ids[0]].x() == pytest.approx(before[ids[0]].x() + 64 / k)
     canvas.mouseReleaseEvent(type("E", (), {"position": lambda self: end})())
     assert stack.count() == n + 1
     after = editor.free_positions()
-    assert after[ids[1]][1] == pytest.approx(before[ids[1]].y() + 30 / k, abs=0.01)
+    assert after[ids[1]][1] == pytest.approx(before[ids[1]].y() + 32 / k, abs=0.01)
     third = window.graphs[2].id
     assert third not in after or after[third] == pytest.approx((before[third].x(), before[third].y()), abs=0.01)
 
