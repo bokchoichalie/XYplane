@@ -1,6 +1,6 @@
 # XYplane 개발 위키 (내보낸 사본)
 
-원본은 claude.ai artifact 위키의 데이터베이스다(steps, tasks, decisions, links, log). 이 파일은 그 내용을 옮긴 읽기용 사본이다. 웨이브 1–3(2026-12-10) 작업은 원본 위키에 아직 반영되지 않았다. 그 내용은 `docs/HANDOFF.md`를 본다. 아래 "할 일" 표의 상태도 웨이브 1–3 이전 값이다.
+원본은 claude.ai artifact 위키의 데이터베이스다(steps, tasks, decisions, links, log). 이 파일은 그 내용을 옮긴 읽기용 사본이다. 2026-12-11 UI 재구성까지 반영했다. 자세한 작업 내역은 `docs/HANDOFF.md`를 본다.
 
 ## 단계
 
@@ -14,28 +14,36 @@
 | 6 | 분할, 보드, Figure | done |
 | 7 | 가져오기 | done |
 | 8 | 배포 파일 | done |
+| 9 | 목업 구조로 UI 재구성 | active |
 
-## 할 일 (웨이브 1–3 이전 상태)
+## 할 일
 
 | 단계 | 할 일 | 상태 | 메모 |
 |---|---|---|---|
 | 3 | 모델 보강: Comments, F(x), Z 역할 | done | `.xyp`에 저장한다. 이전 파일도 열린다. |
 | 3 | F(x) 수식 계산 | done | `xyplane/formula.py`. ast 해석, 허용 함수만 실행, 의존 순서 계산, 순환 참조 검출. |
-| 3 | F(x)= 행 입력과 오류 표시 | todo | 셀을 고치면 `recalculate`를 부른다. 오류는 열마다 보여 준다. |
+| 3 | F(x)= 행 입력과 오류 표시 | done | F(x)= 행과 Column 패널의 Formula. 셀을 고치면 `recalculate`를 부른다. |
 | 3 | 24 px 아이콘 96개 | done | `icons/ui24/`, `tools/ui_icons.py` |
-| 3 | 이전 아이콘 `icons/svg/` 336개 지우기 | todo | 이후 지웠다. |
+| 3 | 이전 아이콘 `icons/svg/` 336개 지우기 | done | `icons/svg/`는 없다. |
 | 3 | 데이터 시트 탭 화면 | done | 트리, Book 탭과 시트 탭, 머리 행, 셀 편집, 열 추가와 삭제 |
 | 3 | 스플래시 창 구현 | done | QPainter frameless 창, 로딩 단계, 오류 표시 |
-| 3 | 상태 줄 통계 | todo | 웨이브 3에서 끝냈다. |
+| 3 | 상태 줄 통계 | done | 고른 열의 Count, Mean, SD. 오른쪽에 줌 묶음(Fit, −, NN%, +). |
 | 4 | 그래프 기본 서식 | done | 예시 그림 2개(점, 선) 기준 |
 | 4 | 그래프 탭과 Inspector 목업 | done | `docs/mockups/GraphTab.dc.html` |
 | 4 | 48 px 그래프 아이콘 44개 | done | `icons/plot48/`, `tools/plot_icons.py` |
 | 4 | 그래프 선택판 | done | 5개 분류와 Recent, 미리보기, 못 쓰는 이유 표시 |
-| 4 | 좁은 창과 배율 잘림 테스트 | todo | 창 폭 1024/1280/1600/1920 × 배율 100/125/150% × 글꼴 2종에서 글자 잘림과 가로 넘침을 Qt 테스트로 검사 (HANDOFF D1) |
+| 4 | 좁은 창과 배율 잘림 테스트 | done | D1 검증. `tests/test_window_scaling.py`. 창 폭 1100 이하에서 양쪽 패널을 아이콘 줄로 접는다. |
 | 5 | 이전 계산 모듈 옮기기 | done | matrix는 빼고 옮겼다. 이전 코드와 200개 사례 비교 일치. |
-| 5 | 입력 변경 시 자동 다시 계산 | todo | 이후 끝냈다(`window.data_edited` 훅). |
-| 5 | 분석 미리보기 곡선, 결과 시트 출처 줄과 Show graph | todo | 웨이브 1–2에서 끝냈다. |
-| 6 | 보드 남은 기능 | todo | 웨이브 2에서 끝냈다. 실제 마우스 탭 끌기 확인은 남았다. |
+| 5 | 입력 변경 시 자동 다시 계산 | done | `window.data_edited` 훅으로 입력이 바뀌면 다시 계산한다. |
+| 5 | 분석 미리보기 곡선, 결과 시트 출처 줄과 Show graph | done | 미리보기 곡선, 결과 시트 출처 줄과 Show graph. |
+| 6 | 보드 남은 기능 | done | Overview 토글, Save as board, 트리 번호, 카드 크기 조절, Free 격자 스냅. |
+| 9 | 목업 부품 kit.py와 화면 재구성 | done | 메인 창, Book, 그래프 탭과 Properties, ANALYSIS, Overview, 선택판, Assistant. 커밋 6cbcfab. |
+| 9 | 계열 Error bars, Columns, 색 선택기, All series 목록 | done | 기호·선 목록, 점 패널 포함. 옛 값은 가까운 새 값으로 읽는다. |
+| 9 | Assistant 키를 자격 증명 관리자에 저장 | done | `xyplane/credentials.py`. Remember key, Forget key. 실제 Windows에서의 동작 확인은 남았다. |
+| 9 | 계열 목업 남은 섹션 | todo | Drop lines 섹션, Columns 방향과 쌓기, Border 색과 스타일, Add error columns to every series(열 대응 규칙 필요). |
+| 9 | 선택판 머리줄 열 칩과 Options 영역 | todo | 목업 PlotPickerB. 지금은 요약 글자와 Column mapping 글자만 있다. |
+| 9 | Settings 창 Assistant 탭의 키 저장 | todo | `settings_dialog.py`에서 넣은 키는 지금 세션 메모리만 쓴다. |
+| 9 | 좁은 창에서 페이지 막대 잘림 | todo | 창 폭 약 700 px 미만에서 잘린다. 예전 Page… 팝업이 없어졌다. DESIGN의 접는 순서와 맞춘다. |
 
 ## 결정
 
@@ -64,7 +72,7 @@
 | d21 | 화면 | 페이지 크기 = 그래프(숫자, 제목 포함) + 네 면 여백. 비율, 폭, 높이를 바꾸면 여백은 그대로 두고 페이지가 늘거나 준다. 기본 여백 좌우 30.57, 상하 17.78 mm. 끌기와 1 mm 이동은 양쪽 여백을 주고받는다. 정렬은 남는 간격을 나눈다. Reset size, Reset position(가운데), Reset margins. |
 | d22 | 화면 | 계열 Properties의 Plot type: 선택판과 같은 5개 분류, 44종 타일. 쓸 수 있는지는 Book 열로 정하고, 못 쓰는 타일은 흐리게 두고 이유를 적는다. 2D 밖으로 바꾸면 레이어 축이 바뀐다. 오차 막대: 그릴 때 YErr 열을 고르면 처음부터 그린다. |
 | d23 | 분석 | Analyze: 이전 프로그램 분석 기능을 Matrix만 빼고 모두 옮기고 Envelope를 더한다. 메뉴 배치와 분류 이름은 XYplane 기준(Recent, Fitting, Statistics, Signal, Calculus, Peaks, Curves, Data Reduction). 계산 동작은 이전 프로그램과 같게. |
-| d24 | 그래프 선택판 | Plot 메뉴: Plot…(선택판), 선택판 분류와 같은 하위 메뉴, Add Data to Graph…. 하위 메뉴에서 고르면 바로 그린다. 못 그리는 종류는 흐리게. |
+| d24 | 그래프 선택판 | Plot 메뉴: Plot…(선택판), 선택판 분류와 같은 하위 메뉴, Add Data to Graph…, Bar(가로 막대), Board 하위 메뉴(배치 방식, 확대·축소, 메모, 보드 복제, Save as board, Paste graph format). 하위 메뉴에서 고르면 바로 그린다. 못 그리는 종류는 흐리게. |
 | d25 | 분석 | 분석 설정은 대화상자 없이 Properties(Input, Method, Parameters, Output). 메뉴에서 고르면 기본값으로 바로 계산, 미리보기, Apply로 확정, 다시 골라 고침. 큰 결과와 설정이 많은 분석(Nonlinear Fit, Global Fit, Multi-peak Fit)은 별도 탭. |
 | d26 | 화면 | 프로젝트 트리: 묶음은 폴더. 그래프는 Book 밑에 두지 않는다. Book과 그래프 관계는 고를 때 강조로, 출처 이름 누르면 Book 탭, 지울 때 쓰는 그래프 목록. 분석 결과는 원본 그래프 밑, 번호는 그래프마다. |
 | d27 | 분석 | 결과 탭: 이름 "그래프 · Fit 1", 원본 그래프 탭 오른쪽에 열기, 맨 위 출처 줄과 Show graph. 탭을 닫아도 결과는 트리에 남는다. 원본 그래프를 지우면 결과는 남고 "Source deleted". |
@@ -72,9 +80,14 @@
 | d29 | 메뉴 | Statistics ▸ Multivariate: PCA, 계층 군집, K-means, LDA, PLS 회귀, 상관 행렬과 산점도 행렬. 결과 그림은 선택판 Statistics & Quality에도. |
 | d30 | 메뉴 | View 메뉴를 뺀다. 메뉴 8개: File, Data, Plot, Analyze, Statistics, DOE, Reliability, Help. 패널은 항상 켜 둔다. 화면 배율은 상태 줄 [Fit] [−] NN% [+], 25–400%, Ctrl+=/−/0(Fit)/1(100%), Ctrl+휠. 작업 영역에만 적용, 탭마다 기억. |
 | d31 | 화면 | 글자와 도형 서식은 Properties에서만 바꾼다(서식 막대 없음). Text: Text, Box, Position. Line/Arrow: Line, Ends, Position. Rectangle/Ellipse: Line, Fill, Position. 글자는 두 번 눌러 그래프 위에서 입력. |
-| d32 | 화면 | Copy Format, Paste Format은 Properties 아래. 늘 그래프 전체. Style Only / All but Data. 계열은 순서대로, 축 제목 글자는 빼고, Overview에서 여러 그래프에 한꺼번에 붙인다. |
-| d33 | Assistant | PROJECT 아래 ASSISTANT 패널. 명령 등록 하나를 메뉴·Ctrl+K·Assistant·MCP가 공유. 제공자: Anthropic, Google, OpenAI 호환, 로컬. 키는 Windows 자격 증명 관리자. 삭제·저장·내보내기는 승인 카드. 데이터 값은 Send data values 켜야 전송. |
+| d32 | 화면 | Copy graph format은 Properties 맨 아래 고정 줄: "Copy graph format" 글자, [Style|All] 분할 단추, 오른쪽 [Paste]. 늘 그래프 전체. Style은 모양만, All은 데이터만 빼고. 계열은 순서대로, 축 제목 글자는 빼고, Overview에서 여러 그래프에 한꺼번에 붙인다. |
+| d33 | Assistant | PROJECT 아래 ASSISTANT 패널. 명령 등록 하나를 메뉴·Ctrl+K·Assistant·MCP가 공유. 제공자: Anthropic, Google, OpenAI 호환, 로컬. 키는 Windows 자격 증명 관리자(Remember key 기본 켬, Forget key, 못 쓰면 세션 메모리). 저장한 키는 저장한 주소에만. 설정은 톱니 단추 아래 팝오버. 삭제·저장·내보내기는 승인 카드. 데이터 값은 Send data values 켜야 전송. |
 | d34 | 화면 | 스플래시: 600×320 흰 창, 왼쪽 그래프 그림(3차 곡선, 비행기 8.5° 회전), 오른쪽 로고 글자·버전·진행 문구와 %·막대·저작권. 애니메이션 끄기 설정이면 멈춤. 메인 창이 뜨면 바로 닫는다. 오류는 Copy details. 시작 페이지는 없음. |
+| d35 | 화면 | 화면 부품은 `xyplane/ui/kit.py`에서만 가져온다. 목업 CSS 값 그대로: 입력 칸 26 px(반경 4, 테두리 #CBD8E6), 분할 단추 28 px, 도구 막대 단추 32 px, 섹션 단추는 3열 균등 격자, 패널 머리글 32 px 대문자 자간 .04em, 숫자 칸은 화살표 없이 휠·방향키. 본문 12 px, 트리 행 24 px와 선택 행 왼쪽 2 px #0992AA 막대. |
+| d36 | 화면 | Overview와 보드 오른쪽 패널: LAYOUT, FIGURE OPTIONS(처음에 접힘), PROPERTIES 순서, 스크롤 없음. Columns·Rows는 Grid에서만. 내보내기 형식 PNG, TIF, JPG, PDF, SVG(벡터는 dpi 숨김). 확대·축소, 메모, 보드 복제, Save as board는 도구 막대와 Plot › Board 메뉴. Overview를 켜면 첫 그래프를 고른다. |
+| d37 | 데이터 | Book 열 머리는 열 글자 + 역할 칩(X, Y, Z, YErr, Label). 고른 열은 머리와 본문에 옅은 색. X1/Y1 번호 표시는 두지 않는다. Column 패널: 제목 "Column B"와 경로 줄, COLUMN(Name, Long name, Unit, Role), VALUES(Type, Decimals, Formula), STATISTICS. 시트 이름은 탭을 두 번 눌러 바꾼다. |
+| d38 | 그래프 서식 | 선 스타일 5종(Solid, Dash, Dot, Dash-dot, Long dash), 기호 채우기 Solid/Light/White/None. Error bars: Bars 또는 Band, 방향, 끝선 폭(기본 6 pt), 선 굵기, 색, 보이기. 색 프리셋 Default, Rainbow, Pastel, Deep, Grays, Shades of this color. 직접 고르는 색은 S/B 사각형 + 색상 막대 + hex 칸. 옛 값은 가까운 새 값으로 읽는다. 기본 그림은 d13–d15 그대로. |
+| d39 | 메뉴 | Help: Documentation, DOE & Reliability Guides…, Keyboard Shortcuts, Check for Updates, Report a Problem, Open Logs Folder, Search commands, About XYplane. 그래프 페이지 막대와 보드 내보내기에 SVG를 둔다. |
 
 ### 남은 결정
 
@@ -132,3 +145,9 @@
 - 스플래시 목업과 최종 모양.
 - 3–8단계 구현, 검토 2회(33건 수정), 테스트 403개, PyInstaller exe 빌드, GitHub 비공개 저장소.
 - 이후 웨이브 1–3: `docs/HANDOFF.md` 참고.
+
+### 2026-12-11
+- 다른 도구 작업 정리(커밋 22개): Settings 통합 창, Open Recent, 크래시 로그와 자동 저장·복구, 업데이트 확인, 설치 프로그램과 CI, Note 편집기, DOE·Reliability 가이드, Book 채우기 핸들, 그래프 도구(Zoom, Data reader, Mask points), 앱 아이콘 2단 체계.
+- UI를 목업 구조로 다시 짰다. 목업 부품을 `xyplane/ui/kit.py`에 모으고 모든 화면이 쓴다. 메인 창, Book(역할 칩, 고른 열 강조, Column 패널), 그래프 탭(페이지 막대, 경로 줄, Frame 비율 상자, Copy graph format 줄, 패널 잘림 수정), ANALYSIS, Overview(LAYOUT·FIGURE OPTIONS·PROPERTIES), 선택판, Assistant(설정 팝오버, 답장 정렬 수정).
+- 계열 Error bars 설정, Columns 폭, 색 프리셋과 색 선택기, All series 목록, 기호·선 목록, 점 패널.
+- API 키를 Windows 자격 증명 관리자에 저장. 테스트 874개 통과. 커밋 6cbcfab.
