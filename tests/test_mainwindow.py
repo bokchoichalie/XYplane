@@ -1326,6 +1326,7 @@ def test_help_menu_contains_expected_entries(window):
     texts = [a.text() for a in window.menu("Help").actions() if not a.isSeparator()]
     assert texts == [
         "Documentation",
+        "DOE & Reliability Guides…",
         "Keyboard Shortcuts",
         "Check for Updates",
         "Report a Problem",

@@ -153,7 +153,7 @@ def test_properties_edit_is_undoable_and_merges(window):
     assert ed.scene.axes["x"].lo == 3.0
     stack.undo()
     assert "layers" not in graph.settings or "x_range" not in graph.settings.get("layers", [{}])[0]
-    assert ed.scene.axes["x"].lo == 0.0
+    assert ed.scene.axes["x"].lo == -2.0
     stack.redo()
     assert graph.settings["layers"][0]["x_range"] == [3.0, 10.0]
     assert window.isWindowModified()
@@ -388,7 +388,7 @@ def test_pan_tool_drag_and_wheel(window):
     ed.view.mouseMoveEvent(_mouse_event(ed.view, b))
     QTest.mouseRelease(ed.view, Qt.LeftButton, Qt.NoModifier, b)
     lo, hi = g.settings["layers"][0]["x_range"]
-    assert (lo, hi) == pytest.approx((-1.0, 9.0), abs=0.2)
+    assert (lo, hi) == pytest.approx((-3.4, 10.6), abs=0.2)
 
     ed.wheel_axis("y", 1, f.center())
     lo, hi = g.settings["layers"][0]["y_range"]

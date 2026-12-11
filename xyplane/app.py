@@ -23,7 +23,7 @@ def starter_project():
 
 def build_window(project=None):
     """Create a MainWindow with all UI modules installed and, by default, the starter project opened."""
-    from xyplane.ui import analysis, assistant, board, graph, importer, sheet, statusbar
+    from xyplane.ui import analysis, assistant, board, graph, importer, note, sheet, statusbar
     from xyplane.ui.mainwindow import MainWindow, iter_nodes
 
     starter = project is None
@@ -33,7 +33,7 @@ def build_window(project=None):
     for module in (graph, sheet):
         module.install(window)
     graph.install_kind_buttons(window)
-    for module in (board, importer, analysis, statusbar, assistant):
+    for module in (board, importer, note, analysis, statusbar, assistant):
         module.install(window)
     if starter:
         book = next((node for node in iter_nodes(window.project.root) if isinstance(node, Book)), None)

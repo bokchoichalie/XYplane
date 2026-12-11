@@ -8,13 +8,17 @@ snapshot_book(book) -> snap, restore_book(book, snap)   The sheets and columns o
 refresh_book_editors(window, book, skip=None)           Update every SheetEditor that shows the book.
 """
 
+import math
+
 import numpy as np
-from PySide6.QtCore import QAbstractTableModel, QEvent, QItemSelection, QItemSelectionModel, QModelIndex, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QKeySequence, QPainter, QUndoCommand
+from PySide6.QtCore import (
+    QAbstractTableModel, QEvent, QItemSelection, QItemSelectionModel, QModelIndex, QPoint, QRect, Qt, QTimer, Signal,
+)
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QKeySequence, QPainter, QPen, QUndoCommand
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QFormLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QMenu,
-    QMessageBox, QPushButton, QSpinBox, QStyle, QStyledItemDelegate, QStyleOption, QStyleOptionViewItem,
-    QTabBar, QTableView, QToolButton, QVBoxLayout, QWidget,
+    QAbstractItemDelegate, QAbstractItemView, QApplication, QComboBox, QFormLayout, QHBoxLayout, QHeaderView,
+    QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QSpinBox, QStyle, QStyledItemDelegate,
+    QStyleOption, QStyleOptionViewItem, QTabBar, QTableView, QToolButton, QVBoxLayout, QWidget,
 )
 from shiboken6 import isValid
 
@@ -37,6 +41,20 @@ META_LABELS = ("Long name", "Unit", "Comments", "F(x)=")
 ROLE_CODE = {"X": "X", "Y": "Y", "Z": "Z", "YErr": "yEr", "Label": "L"}
 ROLE_TINT = {"X": theme.ACCENT_BG, "Y": theme.ORANGE_BG, "Z": "#EEF2F8", "YErr": theme.ORANGE_BG, "Label": "#F3F6FA"}
 ROLE_STRONG = {"X": theme.ACCENT, "Y": theme.ORANGE, "Z": theme.TEXT2, "YErr": "#FF9F66", "Label": theme.DISABLED}
+
+
+def column_role_labels(columns):
+    """Return role tags for headers: plain codes (`X`, `Y`) for <= 1 X column, numbered sets (`X1`, `Y1`, `X2`, ...) for >= 2."""
+    x_count = sum(1 for c in columns if c.role == "X")
+    if x_count <= 1:
+        return [ROLE_CODE[c.role] for c in columns]
+    out = []
+    group = 0
+    for c in columns:
+        if c.role == "X":
+            group += 1
+        out.append(f"{ROLE_CODE[c.role]}{max(group, 1)}")
+    return out
 
 _STYLE = f"""
 QTableView {{
@@ -280,7 +298,8 @@ class SheetModel(QAbstractTableModel):
                 return None
             c = columns[section]
             if role == Qt.DisplayRole:
-                return f"{c.name}({ROLE_CODE[c.role]})"
+                codes = column_role_labels(columns)
+                return f"{c.name}({codes[section]})"
             if role == Qt.UserRole:
                 return c.role
             return None
@@ -376,6 +395,7 @@ class _SheetView(QTableView):
         super().__init__(editor)
         self.editor = editor
         self.frozen = frozen
+        self._fill_drag = None
         self.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.setHorizontalHeader(_ColumnHeader(self))
         self.setSelectionMode(QAbstractItemView.ExtendedSelection)
@@ -387,6 +407,9 @@ class _SheetView(QTableView):
         self.verticalHeader().setSectionResizeMode(QHeaderView.Fixed)
         if frozen:
             self.setItemDelegateForRow(UNIT_ROW, _UnitDelegate(self))
+        else:
+            self.setMouseTracking(True)
+            self.viewport().setMouseTracking(True)
 
     def scrollTo(self, index, hint=QAbstractItemView.EnsureVisible):
         if self.frozen and index.row() < HEADER_ROWS:
@@ -409,20 +432,220 @@ class _SheetView(QTableView):
         else:
             super().wheelEvent(event)
 
+    def _selection_data_rect(self):
+        ranges = self.selectionModel().selection() if self.selectionModel() is not None else []
+        if len(ranges) != 1:
+            return None
+        r = ranges[0]
+        if r.top() < HEADER_ROWS:
+            return None
+        return (r.top(), r.left(), r.bottom(), r.right())
+
+    def _fill_handle_rect(self):
+        if self.frozen or self.model() is None:
+            return None
+        rect = self._selection_data_rect()
+        if rect is None:
+            return None
+        br = self.visualRect(self.model().index(rect[2], rect[3]))
+        if not br.isValid():
+            return None
+        return QRect(br.right() - 3, br.bottom() - 3, 7, 7)
+
+    def _fill_target_rect(self, src, pos):
+        st, sl, sb, sr = src
+        vp = self.viewport()
+        y = max(0, min(pos.y(), max(0, vp.height() - 1)))
+        x = max(0, min(pos.x(), max(0, vp.width() - 1)))
+        row = self.rowAt(y)
+        col = self.columnAt(x)
+        if row < 0:
+            row = sb if pos.y() >= 0 else st
+        if col < 0:
+            col = sr if pos.x() >= 0 else sl
+        row = max(HEADER_ROWS, min(row, self.model().rowCount() - 1))
+        col = max(0, min(col, self.model().columnCount() - 1))
+        dy = (row - sb) if row > sb else ((st - row) if row < st else 0)
+        dx = (col - sr) if col > sr else ((sl - col) if col < sl else 0)
+        if dy >= dx and dy > 0:
+            return (sb + 1, sl, row, sr) if row > sb else (row, sl, st - 1, sr)
+        if dx > 0:
+            return (st, sr + 1, sb, col) if col > sr else (st, col, sb, sl - 1)
+        return src
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.frozen:
+            return
+        handle = self._fill_handle_rect()
+        if handle is None and self._fill_drag is None:
+            return
+        p = QPainter(self.viewport())
+        if self._fill_drag is not None:
+            src, dst = self._fill_drag
+            top, left = min(src[0], dst[0]), min(src[1], dst[1])
+            bottom, right = max(src[2], dst[2]), max(src[3], dst[3])
+            r_tl = self.visualRect(self.model().index(top, left))
+            r_br = self.visualRect(self.model().index(bottom, right))
+            if r_tl.isValid() and r_br.isValid():
+                box = r_tl.united(r_br).adjusted(1, 1, -1, -1)
+                pen = QPen(QColor(theme.ACCENT), 2, Qt.DashLine)
+                p.setPen(pen)
+                p.setBrush(Qt.NoBrush)
+                p.drawRect(box)
+        if handle is not None:
+            p.setPen(QPen(QColor("#FFFFFF"), 1))
+            p.setBrush(QColor(theme.ACCENT))
+            p.drawRect(handle)
+        p.end()
+
+    def mousePressEvent(self, event):
+        if not self.frozen and event.button() == Qt.LeftButton:
+            handle = self._fill_handle_rect()
+            if handle is not None and handle.adjusted(-3, -3, 3, 3).contains(event.position().toPoint()):
+                src = self._selection_data_rect()
+                if src is not None:
+                    self._fill_drag = (src, src)
+                    self.viewport().setCursor(Qt.CrossCursor)
+                    self.viewport().update()
+                    event.accept()
+                    return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._fill_drag is not None:
+            src, _ = self._fill_drag
+            dst = self._fill_target_rect(src, event.position().toPoint())
+            if dst != self._fill_drag[1]:
+                self._fill_drag = (src, dst)
+                self.viewport().update()
+            event.accept()
+            return
+        if not self.frozen:
+            handle = self._fill_handle_rect()
+            over = handle is not None and handle.adjusted(-3, -3, 3, 3).contains(event.position().toPoint())
+            self.viewport().setCursor(Qt.CrossCursor if over else Qt.ArrowCursor)
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if self._fill_drag is not None:
+            src, dst = self._fill_drag
+            self._fill_drag = None
+            self.viewport().setCursor(Qt.ArrowCursor)
+            if dst != src:
+                self.editor.fill_range(src, dst, increment_single=bool(event.modifiers() & Qt.ControlModifier))
+            self.viewport().update()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def closeEditor(self, editor, hint):
+        index = self.currentIndex()
+        super().closeEditor(editor, hint)
+        if hint == QAbstractItemDelegate.SubmitModelCache and not self.frozen and index.isValid():
+            next_row = min(self.model().rowCount() - 1, index.row() + 1)
+            if next_row != index.row():
+                nxt = self.model().index(next_row, index.column())
+                self.selectionModel().setCurrentIndex(nxt, QItemSelectionModel.ClearAndSelect)
+                self.scrollTo(nxt)
+
+    def _move_cell(self, row, col, extend=False):
+        ed = self.editor
+        rows, cols = self.model().rowCount(), self.model().columnCount()
+        if rows <= 0 or cols <= 0:
+            return
+        row = max(0, min(row, rows - 1))
+        col = max(0, min(col, cols - 1))
+        target_view = ed.frozen if row < HEADER_ROWS else ed.view
+        idx = self.model().index(row, col)
+        sm = self.selectionModel()
+        if extend:
+            anchor = self._anchor_index()
+            sel = QItemSelection(
+                self.model().index(min(anchor.row(), row), min(anchor.column(), col)),
+                self.model().index(max(anchor.row(), row), max(anchor.column(), col)),
+            )
+            sm.select(sel, QItemSelectionModel.ClearAndSelect)
+            sm.setCurrentIndex(idx, QItemSelectionModel.NoUpdate)
+        else:
+            sm.setCurrentIndex(idx, QItemSelectionModel.ClearAndSelect)
+        target_view.setFocus()
+        target_view.scrollTo(idx)
+
+    def _anchor_index(self):
+        sm = self.selectionModel()
+        cur = self.currentIndex()
+        sel = sm.selection() if sm is not None else []
+        if not sel:
+            return cur
+        r = sel[0]
+        if cur.row() == r.top() and cur.column() == r.left():
+            return self.model().index(r.bottom(), r.right())
+        if cur.row() == r.bottom() and cur.column() == r.right():
+            return self.model().index(r.top(), r.left())
+        if cur.row() == r.top() and cur.column() == r.right():
+            return self.model().index(r.bottom(), r.left())
+        if cur.row() == r.bottom() and cur.column() == r.left():
+            return self.model().index(r.top(), r.right())
+        return cur
+
+    def _ctrl_jump_target(self, row, col, dr, dc):
+        ed = self.editor
+        min_r = 0 if row < HEADER_ROWS and dr == 0 else (HEADER_ROWS if row >= HEADER_ROWS else 0)
+        max_r = self.model().rowCount() - 1
+        max_c = self.model().columnCount() - 1
+
+        def filled(r, c):
+            return bool(ed.cell_text(r, c).strip())
+
+        def last_data_row(c):
+            return HEADER_ROWS + max(len(ed.sheet.columns[c].values) - 1, 0)
+
+        r, c = row, col
+        nr, nc = r + dr, c + dc
+        if not (min_r <= nr <= max_r and 0 <= nc <= max_c):
+            return r, c
+        if filled(r, c) and filled(nr, nc):
+            while min_r <= nr <= max_r and 0 <= nc <= max_c and filled(nr, nc):
+                r, c = nr, nc
+                nr, nc = r + dr, c + dc
+            return r, c
+        limit_r = min(max_r, last_data_row(c)) if dr > 0 and r >= HEADER_ROWS else max_r
+        r, c = nr, nc
+        while min_r <= r <= max_r and 0 <= c <= max_c:
+            if filled(r, c):
+                return r, c
+            if dr > 0 and r >= limit_r and not filled(r, c):
+                return max_r if r == limit_r and row >= limit_r else limit_r, c
+            nr, nc = r + dr, c + dc
+            if not (min_r <= nr <= max_r and 0 <= nc <= max_c):
+                return r, c
+            r, c = nr, nc
+        return r, c
+
     def keyPressEvent(self, event):
         ed = self.editor
         index = self.currentIndex()
         if index.isValid() and event.modifiers() == Qt.NoModifier:
             if self.frozen and index.row() == HEADER_ROWS - 1 and event.key() == Qt.Key_Down:
-                target, row = ed.view, HEADER_ROWS
-            elif not self.frozen and index.row() == HEADER_ROWS and event.key() == Qt.Key_Up:
-                target, row = ed.frozen, HEADER_ROWS - 1
-            else:
-                target = None
-            if target is not None and row < self.model().rowCount():
-                target.setCurrentIndex(self.model().index(row, index.column()))
-                target.setFocus()
+                self._move_cell(HEADER_ROWS, index.column())
                 return
+            if not self.frozen and index.row() == HEADER_ROWS and event.key() == Qt.Key_Up:
+                self._move_cell(HEADER_ROWS - 1, index.column())
+                return
+        if index.isValid() and event.key() in (Qt.Key_Return, Qt.Key_Enter) \
+                and event.modifiers() in (Qt.NoModifier, Qt.ShiftModifier) \
+                and self.state() != QAbstractItemView.EditingState:
+            dr = -1 if (event.modifiers() & Qt.ShiftModifier) else 1
+            self._move_cell(index.row() + dr, index.column())
+            return
+        if index.isValid() and (event.modifiers() & Qt.ControlModifier) \
+                and event.key() in (Qt.Key_Up, Qt.Key_Down, Qt.Key_Left, Qt.Key_Right):
+            deltas = {Qt.Key_Up: (-1, 0), Qt.Key_Down: (1, 0), Qt.Key_Left: (0, -1), Qt.Key_Right: (0, 1)}
+            dr, dc = deltas[event.key()]
+            tr, tc = self._ctrl_jump_target(index.row(), index.column(), dr, dc)
+            self._move_cell(tr, tc, extend=bool(event.modifiers() & Qt.ShiftModifier))
+            return
         if event.matches(QKeySequence.Copy):
             ed.copy_selection()
         elif event.matches(QKeySequence.Cut):
@@ -633,6 +856,7 @@ class SheetEditor(QWidget):
         self.sheet_index = 0
         self.errors = {}
         self.last_stats = None
+        self._moving_col = False
         if not book.sheets:
             book.sheets.append(Sheet("Sheet1", [Column("A", role="X"), Column("B")]))
         self.setStyleSheet(_STYLE)
@@ -661,6 +885,10 @@ class SheetEditor(QWidget):
         self._stats_timer.timeout.connect(self._publish_stats)
         self._shown = self.sheet
         self.model.shape = (self.model.rowCount(), self.model.columnCount())
+        self.frozen.horizontalHeader().setSectionsMovable(True)
+        self.frozen.horizontalHeader().sectionMoved.connect(self._on_column_header_moved)
+        self.frozen.horizontalHeader().setContextMenuPolicy(Qt.CustomContextMenu)
+        self.frozen.horizontalHeader().customContextMenuRequested.connect(self._show_col_header_menu)
         self.view.customContextMenuRequested.connect(self._show_context_menu)
         self.frozen.customContextMenuRequested.connect(self._show_context_menu)
         self.view.selectionModel().selectionChanged.connect(lambda *_: self._on_selection())
@@ -1022,6 +1250,101 @@ class SheetEditor(QWidget):
             self.sheet.columns[:] = keep
         return self._commit("Delete columns", run)
 
+    def move_column(self, old_index, new_index):
+        """Reorder a column in place inside the current sheet as one undo step."""
+        cols = self.sheet.columns
+        if not (0 <= old_index < len(cols) and 0 <= new_index < len(cols)) or old_index == new_index:
+            return False
+
+        def run():
+            col = cols.pop(old_index)
+            cols.insert(new_index, col)
+
+        done = self._commit("Move column", run)
+        if done:
+            self.view.selectColumn(new_index)
+        return done
+
+    def _on_column_header_moved(self, _logical, old_visual, new_visual):
+        if self._moving_col:
+            return
+        self._moving_col = True
+        header = self.frozen.horizontalHeader()
+        try:
+            header.blockSignals(True)
+            header.moveSection(new_visual, old_visual)
+            header.blockSignals(False)
+            self.move_column(old_visual, new_visual)
+        finally:
+            self._moving_col = False
+
+    def fill_range(self, src, dst, increment_single=False):
+        """Auto-fill cells in `dst` from pattern in `src` (`(top, left, bottom, right)`)."""
+        st, sl, sb, sr = src
+        dt, dl, db, dr = dst
+        if dst == src:
+            return False
+        vertical = (db > sb or dt < st) and dl == sl and dr == sr
+
+        def parse_num(text):
+            t = text.strip()
+            if not t:
+                return None
+            try:
+                v = float(t)
+            except ValueError:
+                return None
+            return v if math.isfinite(v) else None
+
+        def fmt(val):
+            return format(float(val), ".10g")
+
+        def series_values(texts, count, forward):
+            nums = [parse_num(t) for t in texts]
+            if nums and all(v is not None for v in nums):
+                if len(nums) >= 2:
+                    step = (nums[-1] - nums[0]) / (len(nums) - 1)
+                else:
+                    step = 1.0 if increment_single else 0.0
+                base = nums[-1] if forward else nums[0]
+                return [fmt(base + (k + 1) * step if forward else base - (count - k) * step) for k in range(count)]
+            n = len(texts)
+            if forward:
+                return [texts[k % n] for k in range(count)]
+            return [texts[(k - count) % n] for k in range(count)]
+
+        changes = []
+        if vertical:
+            forward = db > sb
+            count = (db - sb) if forward else (st - dt)
+            for c in range(sl, sr + 1):
+                if c < len(self.sheet.columns) and self.sheet.columns[c].formula.strip():
+                    continue
+                src_texts = [self.cell_text(r, c, edit=True) for r in range(st, sb + 1)]
+                filled = series_values(src_texts, count, forward)
+                row_iter = range(sb + 1, db + 1) if forward else range(dt, st)
+                for r, val in zip(row_iter, filled):
+                    changes.append((r, c, val))
+        else:
+            forward = dr > sr
+            count = (dr - sr) if forward else (sl - dl)
+            for r in range(st, sb + 1):
+                src_texts = [self.cell_text(r, c, edit=True) for c in range(sl, sr + 1)]
+                filled = series_values(src_texts, count, forward)
+                col_iter = range(sr + 1, dr + 1) if forward else range(dl, sl)
+                for c, val in zip(col_iter, filled):
+                    if c < len(self.sheet.columns) and self.sheet.columns[c].formula.strip():
+                        continue
+                    changes.append((r, c, val))
+
+        done = self.edit_cells(changes, "Fill cells") if changes else False
+        if done:
+            top, left = min(st, dt), min(sl, dl)
+            bottom, right = max(sb, db), max(sr, dr)
+            sel = QItemSelection(self.model.index(top, left), self.model.index(bottom, right))
+            self.view.selectionModel().select(sel, QItemSelectionModel.ClearAndSelect)
+        return done
+
     def insert_rows(self):
         rows = self._selected_rows()
         count = max(len(rows), 1)
@@ -1316,6 +1639,27 @@ class SheetEditor(QWidget):
         delete.triggered.connect(lambda: self.delete_sheet(index))
         menu.addAction("Add sheet").triggered.connect(lambda: self.add_sheet())
         menu.popup(self.tabs.mapToGlobal(pos))
+
+    def _show_col_header_menu(self, pos):
+        header = self.frozen.horizontalHeader()
+        col = header.logicalIndexAt(pos)
+        if 0 <= col < len(self.sheet.columns) and col not in self._selected_only():
+            self.view.selectColumn(col)
+        menu = QMenu(self)
+        for item in (("Cut", self.cut_selection), ("Copy", self.copy_selection),
+                     ("Paste", lambda: self.paste_text(QGuiApplication.clipboard().text())),
+                     ("Delete", self.clear_selection), None,
+                     ("Add column", self.add_column), ("Delete columns", self.delete_columns)):
+            if item is None:
+                menu.addSeparator()
+            else:
+                text, run = item
+                menu.addAction(text).triggered.connect(lambda _=False, f=run: f())
+        menu.addSeparator()
+        roles = menu.addMenu("Set as")
+        for role in ROLES:
+            roles.addAction(role).triggered.connect(lambda _=False, r=role: self.set_role(r))
+        menu.popup(header.mapToGlobal(pos))
 
     def _show_context_menu(self, pos):
         menu = QMenu(self)

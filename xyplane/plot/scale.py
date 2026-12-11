@@ -46,8 +46,8 @@ def _round(v):
     return float(f"{v:.12g}")
 
 
-def auto_range(lo, hi, scale="linear"):
-    """A range with round ends that covers lo..hi. Non-finite input gives the default range."""
+def auto_range(lo, hi, scale="linear", pad_lo=True, pad_hi=True):
+    """A range with round ends that covers lo..hi with breathing room so points do not touch the box."""
     log = canon_scale(scale) == "log10"
     if not (lo is not None and hi is not None and math.isfinite(lo) and math.isfinite(hi)):
         return (1.0, 10.0) if log else (0.0, 1.0)
@@ -57,8 +57,14 @@ def auto_range(lo, hi, scale="linear"):
             return (1.0, 10.0)
         if lo <= 0:
             lo = hi / 1e3
-        a, b = math.floor(math.log10(lo) + EPS), math.ceil(math.log10(hi) - EPS)
+        log_lo, log_hi = math.log10(lo), math.log10(hi)
+        a, b = math.floor(log_lo + EPS), math.ceil(log_hi - EPS)
         if a == b:
+            b += 1
+        span_log = b - a
+        if pad_lo and (log_lo - a) < 0.02 * span_log:
+            a -= 1
+        if pad_hi and (b - log_hi) < 0.02 * span_log:
             b += 1
         return (10.0 ** a, 10.0 ** b)
     if lo == hi:
@@ -67,7 +73,18 @@ def auto_range(lo, hi, scale="linear"):
     # The step that make_ticks picks for the rounded range must equal the step used to round,
     # otherwise the range ends fall between ticks.
     step = nice_step(hi - lo)
-    return (_round(math.floor(lo / step + EPS) * step), _round(math.ceil(hi / step - EPS) * step))
+    r_lo = _round(math.floor(lo / step + EPS) * step)
+    r_hi = _round(math.ceil(hi / step - EPS) * step)
+    r_span = r_hi - r_lo
+    if pad_lo and (lo - r_lo) < 0.02 * r_span:
+        r_lo = _round(r_lo - step)
+    if pad_hi and (r_hi - hi) < 0.02 * r_span:
+        r_hi = _round(r_hi + step)
+    if (r_hi - r_lo) / step + 1 > MAX_TICKS + EPS:
+        step = nice_step(r_hi - r_lo)
+        r_lo = _round(math.floor(r_lo / step + EPS) * step)
+        r_hi = _round(math.ceil(r_hi / step - EPS) * step)
+    return (r_lo, r_hi)
 
 
 def data_extent(arrays, scale="linear"):

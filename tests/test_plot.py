@@ -149,8 +149,8 @@ def test_render_error_bars_and_log_and_empty(project):
 def test_scene_ranges_titles_and_legend(project):
     scene = plot.build_scene(graph_of(series(), series(y="C")), project)
     x, y = scene.axes["x"], scene.axes["y"]
-    assert (x.lo, x.hi) == (0.0, 10.0)
-    assert (y.lo, y.hi) == (0.0, 100.0)
+    assert (x.lo, x.hi) == (-2.0, 12.0)
+    assert (y.lo, y.hi) == (-20.0, 120.0)
     assert x.title == "Time (s)" and y.title == "B (mm)"
     assert [r[0].name for r in scene.legend.rows] == ["Squared", "C"]
     scene = plot.build_scene(graph_of(series(), layers=[{"x_range": [2, 4], "x_title": "My X"}]), project)

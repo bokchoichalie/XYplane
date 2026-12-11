@@ -9,6 +9,7 @@ datas = [
     (str(ROOT / "branding"), "branding"),
     (str(ROOT / "icons" / "ui24"), "icons/ui24"),
     (str(ROOT / "icons" / "plot48"), "icons/plot48"),
+    (str(ROOT / "docs" / "img" / "guides"), "guides"),
 ]
 
 # The app imports only QtCore, QtGui, QtWidgets and QtSvg.

@@ -220,3 +220,37 @@ def test_inline_legend_text_editing_commits_and_cancels_on_escape(graph_setup, q
 
     w.undo_stack.undo()
     assert "name" not in g.settings["series"][0]
+
+
+def test_tool_returns_to_pointer_on_outside_click_or_right_click(graph_setup, qapp, monkeypatch):
+    from PySide6.QtGui import QContextMenuEvent
+    from PySide6.QtCore import QPoint
+
+    w, g, ed = graph_setup
+    ed.view.resize(800, 600)
+    ed.view.zoom = 0.25
+    ed.view.offset = QPointF(120.0, 120.0)
+    qapp.processEvents()
+
+    outside = QPoint(5, 5)
+    assert not QRectF(0, 0, ed.scene.page_w, ed.scene.page_h).contains(ed.view.to_page(QPointF(outside)))
+
+    # Left-clicking outside the graph page resets pan/zoom tools back to pointer.
+    for tool in ("pan_scale", "zoom"):
+        ed.set_tool(tool)
+        QTest.mouseClick(ed.view, Qt.LeftButton, Qt.NoModifier, outside)
+        assert ed.tool == "pointer"
+
+    # Right-clicking inside the plot frame resets tool back to pointer and suppresses context menu.
+    inside = ed.view.to_widget(ed.scene.frame.center()).toPoint()
+    menu_calls = []
+    monkeypatch.setattr(ed.view, "build_context_menu", lambda target: menu_calls.append(target))
+
+    ed.set_tool("pan_scale")
+    QTest.mousePress(ed.view, Qt.RightButton, Qt.NoModifier, inside)
+    assert ed.tool == "pointer"
+    assert ed.view._cancel_context_menu is True
+    ed.view.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Mouse, inside, ed.view.mapToGlobal(inside)))
+    assert ed.view._cancel_context_menu is False
+    assert menu_calls == []
+

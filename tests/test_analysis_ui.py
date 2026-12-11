@@ -1768,3 +1768,45 @@ def test_design_analysis_checks_the_table_against_the_design(window):
     column(sh, "A").values[0] = 99.0
     with pytest.raises(analysis.AnalysisError, match="no longer matches its design"):
         analysis.execute(window, "doe.factorial", design_source(book))
+
+
+def test_analysis_panel_rebuild_hides_widgets_and_apply_rebuilds_once(window, monkeypatch):
+    g = decay_graph(window)
+    panel = window.analysis_panel
+    orig_build = panel._build_form
+    orig_drop = panel._drop_layout
+    builds = []
+    visible_orphans = []
+    before_top = set(QApplication.topLevelWidgets())
+
+    def spy_build(*a, **k):
+        builds.append(1)
+        return orig_build(*a, **k)
+
+    def spy_drop(layout):
+        orig_drop(layout)
+        for tl in QApplication.topLevelWidgets():
+            if tl not in before_top and tl is not window and tl.isVisible():
+                visible_orphans.append(tl)
+
+    monkeypatch.setattr(panel, "_build_form", spy_build)
+    monkeypatch.setattr(panel, "_drop_layout", spy_drop)
+
+    analysis.run_command(window, analysis.OPS["fit.nl"])
+    assert len(builds) == 1
+    assert visible_orphans == []
+
+    builds.clear()
+    out = panel.apply()
+    assert out is not None
+    assert len(builds) <= 1
+    assert visible_orphans == []
+
+    # Panning/zooming axes on the graph does not rebuild the analysis form.
+    ed = window.open_item(g)
+    builds.clear()
+    for step in range(3):
+        ed.set_ranges({"x": [0.0 + step, 10.0 + step], "y": [0.0, 8.0]})
+    assert builds == []
+    assert visible_orphans == []
+

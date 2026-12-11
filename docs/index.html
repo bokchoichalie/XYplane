@@ -217,6 +217,27 @@ footer .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1f
 @media (max-width: 760px) { footer .cols { grid-template-columns: minmax(0, 1fr); } }
 footer .cols div { display: grid; gap: 8px; align-content: start; }
 footer h3 { font-size: 1.15rem; color: var(--ink); }
+.walkthrough { margin-top: 34px; border: 1px solid var(--ink); background: var(--surface); }
+.walkthrough .wt-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 14px 0; border-bottom: 1px solid var(--rule); background: var(--panel); }
+.walkthrough .wt-tabs { display: flex; flex-wrap: wrap; gap: 2px; }
+.walkthrough .wt-tab { font: 600 .92rem var(--body); color: var(--muted); background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 6px 12px 9px; cursor: pointer; }
+.walkthrough .wt-tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
+.walkthrough .wt-actions { display: flex; align-items: center; gap: 6px; padding-bottom: 6px; }
+.walkthrough .wt-btn { font: 500 .8rem var(--body); padding: 4px 10px; border: 1px solid var(--rule); border-radius: 3px; background: var(--surface); color: var(--ink); cursor: pointer; }
+.walkthrough .wt-btn:hover { border-color: var(--muted); }
+.walkthrough .wt-stage { position: relative; background: var(--ground); border-bottom: 1px solid var(--rule); overflow: hidden; }
+.walkthrough .wt-stage img { display: block; width: 100%; height: auto; aspect-ratio: 1200 / 740; object-fit: contain; background: var(--surface); }
+.walkthrough .wt-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--rule-soft); }
+.walkthrough .wt-progress > span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .12s linear; }
+.walkthrough .wt-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid var(--rule); background: var(--panel); }
+@media (max-width: 760px) { .walkthrough .wt-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.walkthrough .wt-step { font: 500 .85rem/1.3 var(--body); color: var(--muted); background: transparent; border: 0; border-left: 1px solid var(--rule); padding: 10px 12px; text-align: left; cursor: pointer; }
+.walkthrough .wt-step:first-child { border-left: 0; }
+.walkthrough .wt-step[aria-current="step"] { background: var(--accent-soft); color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--accent); }
+.walkthrough .wt-info { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 18px; padding: 14px 16px; }
+.walkthrough .wt-menu { font-family: var(--mono); font-size: .8rem; color: var(--accent); font-weight: 500; }
+.walkthrough .wt-summary { font-size: .94rem; color: var(--ink); flex: 1 1 360px; }
+.walkthrough .wt-count { font-family: var(--mono); font-size: .78rem; color: var(--subtle); white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
 </style>
 </head>
@@ -325,6 +346,30 @@ footer h3 { font-size: 1.15rem; color: var(--ink); }
       </div>
     </div>
     <p class="note">Over 80 analysis operations across all four menus, backed by automated numerical tests against reference datasets and textbook examples.</p>
+
+    <div class="walkthrough" id="guides" aria-label="Interactive DOE and Reliability walkthroughs">
+      <div class="wt-bar">
+        <div class="wt-tabs" role="tablist" aria-label="Walkthrough topics">
+          <button class="wt-tab" type="button" role="tab" aria-selected="true" data-topic="doe">DOE · Full Factorial</button>
+          <button class="wt-tab" type="button" role="tab" aria-selected="false" data-topic="reliability">Reliability · Weibull Life</button>
+        </div>
+        <div class="wt-actions">
+          <button class="wt-btn" type="button" id="wt-prev">Prev</button>
+          <button class="wt-btn" type="button" id="wt-next">Next</button>
+          <button class="wt-btn" type="button" id="wt-play" aria-pressed="true">Pause</button>
+        </div>
+      </div>
+      <div class="wt-stage">
+        <img id="wt-img" src="img/guides/doe-step1.png" width="1200" height="740" alt="XYplane DOE step 1 screenshot showing Full Factorial factor setup in the Analysis panel." loading="lazy">
+        <div class="wt-progress" aria-hidden="true"><span id="wt-fill"></span></div>
+      </div>
+      <div class="wt-steps" id="wt-steps" aria-label="Walkthrough steps"></div>
+      <div class="wt-info">
+        <span class="wt-menu" id="wt-menu">DOE ▸ Create Design ▸ Full Factorial…</span>
+        <span class="wt-summary" id="wt-summary">Set the number of factors (3), factor names (Temp, Press, Time), and low/high levels in the Analysis panel before creating the run table.</span>
+        <span class="wt-count" id="wt-count">Step 1 / 4</span>
+      </div>
+    </div>
   </section>
 
   <section id="llm" aria-labelledby="llm-h">
@@ -785,6 +830,139 @@ approval_status    # Poll ticket status after an approval prompt</pre>
     io.observe(cv);
   }
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(start); else start();
+
+  // Interactive DOE & Reliability step-by-step walkthrough
+  var GUIDE_DATA = {
+    doe: [
+      {
+        title: '1. Define Factors',
+        menu: 'DOE ▸ Create Design ▸ Full Factorial…',
+        summary: 'Set the number of factors (3), factor names (Temp, Press, Time), and low/high levels in the Analysis panel before creating the run table.',
+        img: 'img/guides/doe-step1.png'
+      },
+      {
+        title: '2. Record Responses',
+        menu: 'Apply ▸ Fill Response Column',
+        summary: 'Click Apply to build the 8-run Full Factorial table in a new Book, then enter your measured Response values for each run.',
+        img: 'img/guides/doe-step2.png'
+      },
+      {
+        title: '3. Factorial ANOVA',
+        menu: 'DOE ▸ Analyze ▸ Factorial…',
+        summary: 'Run Factorial Analysis on Response to compute factor effects, coefficients, p-values, ANOVA sums of squares, and R-Square.',
+        img: 'img/guides/doe-step3.png'
+      },
+      {
+        title: '4. Effects Pareto',
+        menu: 'DOE ▸ Plots ▸ Effects Pareto…',
+        summary: 'Visualize standardized factor and interaction effects against the significance reference line—ready for direct Properties styling and export.',
+        img: 'img/guides/doe-step4.png'
+      }
+    ],
+    reliability: [
+      {
+        title: '1. Prepare Life Data',
+        menu: 'Book ▸ Time + Censor Columns',
+        summary: 'Enter failure/suspension times (Hours) and an optional censor indicator column (0 or blank = failure, 1 = right-censored unit).',
+        img: 'img/guides/rel-step1.png'
+      },
+      {
+        title: '2. Configure Weibull',
+        menu: 'Reliability ▸ Life Data ▸ Weibull Analysis…',
+        summary: 'Choose Time and Censor columns, estimation method (MLE or Rank Regression), confidence level, and B-life percentiles (such as B10).',
+        img: 'img/guides/rel-step2.png'
+      },
+      {
+        title: '3. Life Parameters',
+        menu: 'Apply ▸ Parameter & B-Life Table',
+        summary: 'Apply generates a structured result sheet with shape (beta), scale (eta), log-likelihood, AIC/BIC, MTTF, and 95% confidence limits.',
+        img: 'img/guides/rel-step3.png'
+      },
+      {
+        title: '4. Probability Plot',
+        menu: 'Reliability ▸ Plots ▸ Probability Plot…',
+        summary: 'Inspect the Weibull probability line, plotted failure times, and upper/lower confidence bounds in a publication-scale Graph tab.',
+        img: 'img/guides/rel-step4.png'
+      }
+    ]
+  };
+  var wtImg = document.getElementById('wt-img');
+  var wtSteps = document.getElementById('wt-steps');
+  var wtMenu = document.getElementById('wt-menu');
+  var wtSummary = document.getElementById('wt-summary');
+  var wtCount = document.getElementById('wt-count');
+  var wtFill = document.getElementById('wt-fill');
+  var wtPlayBtn = document.getElementById('wt-play');
+  var wtPrevBtn = document.getElementById('wt-prev');
+  var wtNextBtn = document.getElementById('wt-next');
+  var wtTabs = Array.prototype.slice.call(document.querySelectorAll('.walkthrough .wt-tab'));
+  if (wtImg && wtSteps) {
+    var wtTopic = 'doe', wtIdx = 0, wtPlaying = !reduce, wtTick = null, wtStart = Date.now(), WT_MS = 3500;
+    function renderWt() {
+      var list = GUIDE_DATA[wtTopic];
+      var s = list[wtIdx];
+      wtTabs.forEach(function (b) { b.setAttribute('aria-selected', b.getAttribute('data-topic') === wtTopic ? 'true' : 'false'); });
+      wtSteps.innerHTML = '';
+      list.forEach(function (item, i) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'wt-step';
+        b.textContent = item.title;
+        if (i === wtIdx) b.setAttribute('aria-current', 'step');
+        b.addEventListener('click', function () { wtIdx = i; wtStart = Date.now(); renderWt(); });
+        wtSteps.appendChild(b);
+      });
+      wtImg.src = s.img;
+      wtImg.alt = 'XYplane ' + wtTopic.toUpperCase() + ' walkthrough: ' + s.title + ' — ' + s.summary;
+      wtMenu.textContent = s.menu;
+      wtSummary.textContent = s.summary;
+      wtCount.textContent = 'Step ' + (wtIdx + 1) + ' / ' + list.length;
+      wtPlayBtn.textContent = wtPlaying ? 'Pause' : 'Play';
+      wtPlayBtn.setAttribute('aria-pressed', wtPlaying ? 'true' : 'false');
+      wtFill.style.width = wtPlaying ? '0%' : (((wtIdx + 1) / list.length) * 100) + '%';
+    }
+    function stopWt() { if (wtTick) { clearInterval(wtTick); wtTick = null; } }
+    function startWt() {
+      stopWt();
+      if (!wtPlaying) return;
+      wtStart = Date.now();
+      wtTick = setInterval(function () {
+        var elapsed = Date.now() - wtStart;
+        wtFill.style.width = Math.min(100, (elapsed / WT_MS) * 100) + '%';
+        if (elapsed >= WT_MS) {
+          wtIdx = (wtIdx + 1) % GUIDE_DATA[wtTopic].length;
+          wtStart = Date.now();
+          renderWt();
+        }
+      }, 100);
+    }
+    wtTabs.forEach(function (b) {
+      b.addEventListener('click', function () {
+        wtTopic = b.getAttribute('data-topic');
+        wtIdx = 0;
+        wtStart = Date.now();
+        renderWt();
+      });
+    });
+    wtPrevBtn.addEventListener('click', function () {
+      var n = GUIDE_DATA[wtTopic].length;
+      wtIdx = (wtIdx - 1 + n) % n;
+      wtStart = Date.now();
+      renderWt();
+    });
+    wtNextBtn.addEventListener('click', function () {
+      wtIdx = (wtIdx + 1) % GUIDE_DATA[wtTopic].length;
+      wtStart = Date.now();
+      renderWt();
+    });
+    wtPlayBtn.addEventListener('click', function () {
+      wtPlaying = !wtPlaying;
+      if (wtPlaying) startWt(); else stopWt();
+      renderWt();
+    });
+    renderWt();
+    if (wtPlaying) startWt();
+  }
 })();
 </script>
 </body>

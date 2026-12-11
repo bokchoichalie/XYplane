@@ -334,6 +334,7 @@ def build_scene(graph, project):
         x_extent, y_extent = statistical.extents
         xs.append(x_extent)
         ys.append(y_extent)
+    raw_xs, raw_ys = [], []
     for _, s_raw, kind, d in items:
         h, v = (d.y, d.x) if kind == "bar" else (d.x, d.y)
         masked_idx = [k for k in (s_raw.get("masked") or ()) if isinstance(k, int) and 0 <= k < len(h)]
@@ -344,6 +345,8 @@ def build_scene(graph, project):
             v[masked_idx] = np.nan
         xs.append(h)
         ys.append(v)
+        raw_xs.append(h)
+        raw_ys.append(v)
         if d.err is not None:
             (xs if kind == "bar" else ys).extend([(h if kind == "bar" else v) - d.err, (h if kind == "bar" else v) + d.err])
         if kind in ("column", "area") and yscale == "linear":
@@ -358,9 +361,14 @@ def build_scene(graph, project):
             elif len(cat) == 1 and np.isfinite(cat[0]):
                 (ys if kind == "bar" else xs).append([cat[0] - 0.5, cat[0] + 0.5])
 
+    ext_x = sc.data_extent(raw_xs, xscale)
+    ext_y = sc.data_extent(raw_ys, yscale)
+    pad_x_lo = not (any(k == "bar" for _, _, k, _ in items) and xscale == "linear" and ext_x is not None and ext_x[0] >= 0)
+    pad_y_lo = not (any(k in ("column", "area") for _, _, k, _ in items) and yscale == "linear" and ext_y is not None and ext_y[0] >= 0)
+
     axes = {}
-    for name, arrays, scale_name in (("x", xs, xscale), ("y", ys, yscale)):
-        auto = sc.auto_range(*(sc.data_extent(arrays, scale_name) or (None, None)), scale_name)
+    for name, arrays, scale_name, pad_lo in (("x", xs, xscale, pad_x_lo), ("y", ys, yscale, pad_y_lo)):
+        auto = sc.auto_range(*(sc.data_extent(arrays, scale_name) or (None, None)), scale_name, pad_lo=pad_lo)
         rng = layer.get(f"{name}_range")
         lo, hi = (float(rng[0]), float(rng[1])) if sc.valid_range(rng, scale_name) else auto
         axes[name] = _make_axis(name, name == "x", scale_name, lo, hi, auto, frame, layer, eff)

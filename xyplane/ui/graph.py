@@ -153,6 +153,7 @@ class GraphView(QWidget):
         self._edit = None
         self._edit_kind = None
         self._edit_id = None
+        self._cancel_context_menu = False
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setMinimumSize(200, 150)
@@ -313,11 +314,22 @@ class GraphView(QWidget):
         if event.button() == Qt.MiddleButton:
             self._drag = ("view", pos, QPointF(self.offset))
             return
+        if event.button() == Qt.RightButton:
+            if ed.tool != "pointer":
+                self._drag = None
+                self._cancel_context_menu = True
+                ed.set_tool("pointer")
+                event.accept()
+                return
+            return
         if event.button() != Qt.LeftButton:
             return
         pt = self.to_page(pos)
         scene = ed.scene
         tool = ed.tool
+        if tool != "pointer" and not QRectF(0, 0, scene.page_w, scene.page_h).contains(pt):
+            ed.set_tool("pointer")
+            return
         if tool == "pointer":
             target = scene.hit_test(pt)
             if target is None:
@@ -443,6 +455,10 @@ class GraphView(QWidget):
     # Context menu
 
     def contextMenuEvent(self, event):
+        if self._cancel_context_menu:
+            self._cancel_context_menu = False
+            event.accept()
+            return
         target = self.editor.scene.hit_test(self.to_page(QPointF(event.pos())))
         if target is None:
             return

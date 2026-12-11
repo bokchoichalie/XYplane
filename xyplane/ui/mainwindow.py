@@ -450,6 +450,7 @@ class PropertiesPanel(_Panel):
         if widget is self._widget:
             return
         if self._widget is not None:
+            self._widget.hide()
             self.body.removeWidget(self._widget)
             self._widget.setParent(None)
         self._widget = widget
@@ -494,6 +495,7 @@ class AnalysisPanel(_Panel):
         if widget is self._widget:
             return
         if self._widget is not None:
+            self._widget.hide()
             self.body.removeWidget(self._widget)
             self._widget.setParent(None)
         self._widget = widget
@@ -558,9 +560,10 @@ class _DetachedWindow(QMainWindow):
     def release(self):
         """Take the editor out and retire the window. The caller puts the editor somewhere or deletes it."""
         self._done = True
-        self.properties.set_widget(None)
-        self.editor.setParent(None)
         self.hide()
+        self.properties.set_widget(None)
+        self.editor.hide()
+        self.editor.setParent(None)
         self.deleteLater()
 
 
@@ -1408,6 +1411,16 @@ class MainWindow(QMainWindow):
         else:
             self.open_item(item.data(0, Qt.UserRole))
 
+    def _on_tree_item_clicked(self, item, _column):
+        if item is self._overview_tree_item:
+            self.set_overview(True)
+            return
+        if QApplication.keyboardModifiers() & (Qt.ControlModifier | Qt.ShiftModifier):
+            return
+        node = item.data(0, Qt.UserRole)
+        if node is not None and not isinstance(node, Folder):
+            self.open_item(node)
+
     def push_add_nodes(self, nodes, text, folder=None):
         """Add nodes to `folder` (default: target_folder()) as one undo step named `text`, and select the first."""
         folder = self.target_folder() if folder is None else folder
@@ -1702,6 +1715,9 @@ class MainWindow(QMainWindow):
                   "Find and run any command", self.show_palette))
         r(Command("help.docs", "Documentation", "Help", "", "Open XYplane documentation",
                   lambda: QDesktopServices.openUrl(QUrl("https://bokchoichalie.github.io/XYplane/"))))
+        r(Command("help.guides", "DOE & Reliability Guides…", "Help", "",
+                  "Interactive step-by-step guides for DOE and Reliability",
+                  self._show_guides))
         r(Command("help.shortcuts", "Keyboard Shortcuts", "", "", "Show keyboard shortcuts",
                   self._show_shortcuts))
         r(Command("help.updates", "Check for Updates", "", "", "Check GitHub for a newer version of XYplane",
@@ -1936,6 +1952,11 @@ class MainWindow(QMainWindow):
     def _show_about(self):
         self._build_about_dialog().exec()
 
+    def _show_guides(self, topic=None):
+        from xyplane.ui.guides import GuidesDialog
+        dlg = GuidesDialog(self, topic=topic if isinstance(topic, str) else None)
+        dlg.exec()
+
     def _build_menus(self):
         row = QWidget()
         row.setObjectName("MenuRow")
@@ -1984,7 +2005,7 @@ class MainWindow(QMainWindow):
         file_menu.addSeparator()
         self.add_to_menu("File", "file.settings")
         self.add_to_menu("File", "file.exit")
-        for command_id in ("help.docs", "help.shortcuts", "help.updates", "help.report", "help.logs",
+        for command_id in ("help.docs", "help.guides", "help.shortcuts", "help.updates", "help.report", "help.logs",
                            "app.palette", "help.about"):
             self.add_to_menu("Help", command_id)
 
@@ -2018,7 +2039,7 @@ class MainWindow(QMainWindow):
         self._tree = self._project_panel.tree
         self._tree.itemActivated.connect(self._open_tree_item)
         self._tree.itemDoubleClicked.connect(self._open_tree_item)
-        self._tree.itemClicked.connect(lambda item, _: self.set_overview(True) if item is self._overview_tree_item else None)
+        self._tree.itemClicked.connect(self._on_tree_item_clicked)
         self._tree.delete_requested.connect(self.delete_selected_items)
         self._tree.rename_requested.connect(self.rename_selected_item)
         self._tree.itemSelectionChanged.connect(self.commands.refresh)
@@ -2398,10 +2419,12 @@ class MainWindow(QMainWindow):
         fallback = areas[index - 1] if index else areas[1]
         top, parent = self._tab_split, area.parentWidget()
         sizes = top.sizes()
+        area.hide()
         area.setParent(None)
         area.deleteLater()
         if parent is not top and parent.count() == 1:
             top.insertWidget(top.indexOf(parent), parent.widget(0))
+            parent.hide()
             parent.setParent(None)
             parent.deleteLater()
             top.setSizes(sizes)
@@ -2410,6 +2433,7 @@ class MainWindow(QMainWindow):
             top.setOrientation(pair.orientation())
             while pair.count():
                 top.addWidget(pair.widget(0))
+            pair.hide()
             pair.setParent(None)
             pair.deleteLater()
             extent = top.width() if top.orientation() == Qt.Horizontal else top.height()
@@ -2435,6 +2459,7 @@ class MainWindow(QMainWindow):
         self.set_overview(False)
         if self._overview is not None:
             # Its layout, selection and undo steps belong to the old project; the next Overview starts fresh.
+            self._overview.hide()
             self._center.removeWidget(self._overview)
             self._overview.setParent(None)
             self._overview.deleteLater()

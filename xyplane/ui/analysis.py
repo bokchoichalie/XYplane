@@ -410,7 +410,15 @@ def create_preview(window, op):
 
 def run_command(window, op):
     """Show the analysis of `op` in the ANALYSIS panel. The form starts with the selection and the defaults."""
-    made = create_preview(window, op)
+    panel = getattr(window, "analysis_panel", None)
+    was_busy = panel._busy if panel is not None else False
+    if panel is not None:
+        panel._busy = True
+    try:
+        made = create_preview(window, op)
+    finally:
+        if panel is not None:
+            panel._busy = was_busy
     if made is None:
         return None
     owner, record = made

@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
 )
 
-from xyplane.model import Book
+from xyplane.model import Book, Graph
 from xyplane.plot.data import ColumnIndex
 from xyplane.ui import theme
 from xyplane.ui.analysis_core import (
@@ -162,6 +162,9 @@ class AnalysisPanel(QWidget):
         self.inputs = {}
         self.show_box = None
         self._overlay_editor = None
+        self._last_recs = None
+        self._last_series_sig = None
+        self._last_sig = None
         self._preview_cost = 0.0
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -191,7 +194,7 @@ class AnalysisPanel(QWidget):
         root.addWidget(self._scroll, 1)
 
         window.undo_stack.indexChanged.connect(self.refresh)
-        hub_for(window).graph_changed.connect(self.refresh)
+        hub_for(window).graph_changed.connect(self._on_graph_changed)
         window.current_editor_changed.connect(self.follow_editor)
         window.project_changed.connect(self.follow_editor)
 
@@ -228,8 +231,13 @@ class AnalysisPanel(QWidget):
 
     def show_record(self, owner, record_id):
         """Open the panel on `owner` and select its record."""
-        self.set_owner(owner)
-        self.select(record_id)
+        if owner is not self.owner:
+            if owner is not self._draft:
+                self._draft = None
+            self.owner = owner
+        self.current = record_id
+        self._window.set_analysis_widget(self if owner is not None else None)
+        self.refresh(force=True)
         self._window.expand_analysis(True)
 
     def show_draft(self, record):
@@ -238,7 +246,54 @@ class AnalysisPanel(QWidget):
         store(self._draft).append(record)
         self.show_record(self._draft, record["id"])
 
-    def refresh(self, *_):
+    def _series_signature(self):
+        if not isinstance(self.owner, Graph):
+            return ()
+        return tuple(
+            s.get("y_id") for s in self.owner.settings.get("series", [])
+            if isinstance(s, dict)
+        )
+
+    def _on_graph_changed(self, graph=None):
+        if graph is not None and graph is not self.owner:
+            return
+        if self._busy:
+            self._update_states()
+            return
+        if (self._last_recs is not None
+                and self.records() == self._last_recs
+                and self._series_signature() == self._last_series_sig):
+            return
+        self.refresh()
+
+    def _snapshot_state(self, recs=None):
+        recs = self.records() if recs is None else recs
+        index = ColumnIndex(self._window.project)
+        statuses = tuple(self._status(self._window.project, rec, index) for rec in recs)
+        rec = self.record()
+        _, sheet = find_sheet(self._window.project, rec.get("sheet")) if rec is not None else (None, None)
+        cols_sig = tuple(
+            (c.id, c.name, c.role, c.is_numeric)
+            for c in (sheet.columns if sheet is not None else ())
+        )
+        series_sig = self._series_signature()
+        sig = (
+            self.owner.id if self.owner is not None else None,
+            self._draft is not None,
+            self.current,
+            statuses,
+            cols_sig,
+            series_sig,
+        )
+        return recs, statuses, series_sig, sig
+
+    def _record_snapshot(self):
+        recs, _, series_sig, sig = self._snapshot_state()
+        self._last_sig = sig
+        self._last_recs = copy.deepcopy(recs)
+        self._last_series_sig = series_sig
+
+    def refresh(self, *_, force=False):
         """Show the analyses of the owner again, with their current states, and rebuild the form."""
         if self._busy:
             # The panel itself is changing a record. A rebuild now would drop the focus of the field being edited.
@@ -247,11 +302,16 @@ class AnalysisPanel(QWidget):
         recs = self.records()
         if self.current is None or find_record(self.owner, self.current) is None:
             self.current = recs[-1]["id"] if recs else None
+        recs, statuses, series_sig, sig = self._snapshot_state(recs)
+        if not force and self._last_sig == sig and self._last_recs == recs:
+            return
+        self._last_sig = sig
+        self._last_recs = copy.deepcopy(recs)
+        self._last_series_sig = series_sig
         self._loading = True
-        index = ColumnIndex(self._window.project)
         self.list.clear()
-        for rec in recs:
-            item = QListWidgetItem(f"{rec.get('name', '')}  ·  {self._status(self._window.project, rec, index)}")
+        for rec, state_text in zip(recs, statuses):
+            item = QListWidgetItem(f"{rec.get('name', '')}  ·  {state_text}")
             item.setData(Qt.UserRole, rec["id"])
             self.list.addItem(item)
             if rec["id"] == self.current:
@@ -364,6 +424,7 @@ class AnalysisPanel(QWidget):
             item = layout.takeAt(0)
             widget, child = item.widget(), item.layout()
             if widget is not None:
+                widget.hide()
                 widget.setParent(None)
                 widget.deleteLater()
             elif child is not None:
@@ -380,6 +441,13 @@ class AnalysisPanel(QWidget):
         return form
 
     def _build_form(self):
+        self._host.setUpdatesEnabled(False)
+        try:
+            self._build_form_body()
+        finally:
+            self._host.setUpdatesEnabled(True)
+
+    def _build_form_body(self):
         self._clear_form()
         self.fields, self.inputs = {}, {}
         self.place = self.sheet_name = self.apply_button = self.revert_button = self.error = self.show_box = None
@@ -545,10 +613,12 @@ class AnalysisPanel(QWidget):
                 return False
             finally:
                 self._busy = False
+            self._record_snapshot()
             self._update_states()
             self.update_overlays()
             return True
         self._edit(rec["id"], "Edit analysis", lambda r: r.update(copy.deepcopy(values)), key=f"analysis:{rec['id']}")
+        self._record_snapshot()
         self._update_states()
         self._schedule_overlays()
         return True
@@ -585,19 +655,23 @@ class AnalysisPanel(QWidget):
             return None
         record_id = rec["id"]
         # The form is saved by the same undo step as the result, so one Ctrl+Z undoes the whole Apply.
+        self._busy = True
         try:
             owner = self.owner if self._draft is None else None
             outcome = self._apply(self._window, owner, find_record(self.owner, record_id), form=values)
         except Exception as e:
+            self._busy = False
             if not isinstance(e, ValueError):
                 log.exception("analysis %s failed", rec.get("op"))
             message = str(e) or type(e).__name__
             self._on_edit()
-            self.refresh()
+            self.refresh(force=True)
             if self.error is not None:
                 self.error.setText(message)
             return None
-        self.refresh()
+        finally:
+            self._busy = False
+        self.refresh(force=True)
         return outcome
 
     def revert(self, *_):
@@ -615,7 +689,7 @@ class AnalysisPanel(QWidget):
                 r["inputs"], r["params"] = copy.deepcopy(r.get("initial", {})), op.resolve({})
 
         self._edit(rec["id"], "Revert analysis", back)
-        self.refresh()
+        self.refresh(force=True)
 
     def remove(self, *_):
         """Take the analysis out of the list. The columns and sheets it wrote stay."""
@@ -626,4 +700,4 @@ class AnalysisPanel(QWidget):
         self._change_records("Remove analysis",
                              lambda recs: recs.__setitem__(slice(None), [r for r in recs if r.get("id") != record_id]))
         self.current = None
-        self.refresh()
+        self.refresh(force=True)
