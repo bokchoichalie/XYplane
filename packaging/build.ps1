@@ -1,5 +1,6 @@
 ﻿param(
-    [switch]$Clean  # remove build/ and dist/ before building
+    [switch]$Clean,          # remove build/ and dist/ before building
+    [switch]$SkipInstaller   # skip Inno Setup Setup.exe even if ISCC.exe is installed
 )
 
 $ErrorActionPreference = "Stop"
@@ -33,3 +34,37 @@ Remove-Item -Force $zip -ErrorAction SilentlyContinue
 Compress-Archive -Path $appDir -DestinationPath $zip
 Write-Host "Built $appDir"
 Write-Host "Built $zip"
+
+$artifacts = @($zip)
+
+if (-not $SkipInstaller) {
+    $isccCmd = Get-Command ISCC -ErrorAction SilentlyContinue
+    $isccCandidates = @()
+    if ($isccCmd) { $isccCandidates += $isccCmd.Source }
+    $isccCandidates += @(
+        (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"),
+        (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe"),
+        (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe")
+    )
+    $iscc = $isccCandidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+    if ($iscc) {
+        $setupExe = Join-Path $dist "XYplane-$version-Setup.exe"
+        Remove-Item -Force $setupExe -ErrorAction SilentlyContinue
+        & $iscc "/DAppVersion=$version" (Join-Path $PSScriptRoot "xyplane.iss")
+        if ($LASTEXITCODE -ne 0) { throw "Inno Setup (ISCC) failed" }
+        if (-not (Test-Path $setupExe)) { throw "Setup.exe missing" }
+        $artifacts += $setupExe
+        Write-Host "Built $setupExe"
+    } else {
+        Write-Host "Inno Setup (ISCC.exe) not found; skipping Setup.exe. Install with: winget install JRSoftware.InnoSetup"
+    }
+}
+
+$sumsPath = Join-Path $dist "SHA256SUMS.txt"
+$sumLines = foreach ($item in $artifacts) {
+    $hash = (Get-FileHash $item -Algorithm SHA256).Hash
+    "$hash  $(Split-Path -Leaf $item)"
+}
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+[System.IO.File]::WriteAllLines($sumsPath, $sumLines, $utf8NoBom)
+Write-Host "Built $sumsPath"

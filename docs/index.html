@@ -246,14 +246,14 @@ footer h3 { font-size: 1.15rem; color: var(--ink); }
       <p class="lead">A Windows desktop program for publication-ready scientific graphing and data analysis, with live-preview modeling and an AI interface built on one command registry.</p>
       <p class="sub">Import spreadsheets or experimental tables, style graphs in real millimetres and points directly in the Properties panel, preview curve fits and statistical analyses before applying them, arrange figures side by side in Overview boards, and drive every command by hand, from the Assistant panel, or through an external MCP client.</p>
       <div class="cta">
-        <a class="btn primary" href="#get">Get XYplane 0.1.0</a>
+        <a class="btn primary" href="#get">Get XYplane 0.1.1</a>
         <a class="btn ghost" href="#graphing">Explore graphing</a>
       </div>
       <div class="titleblock" aria-label="Release summary">
-        <div><div class="label">Release</div><div class="v">0.1.0</div></div>
+        <div><div class="label">Release</div><div class="v">0.1.1</div></div>
         <div><div class="label">Platform</div><div class="v">Windows 10 / 11, x64</div></div>
-        <div><div class="label">Tests</div><div class="v">730 passing</div></div>
-        <div><div class="label">Download</div><div class="v">100 MB</div></div>
+        <div><div class="label">Tests</div><div class="v">761 passing</div></div>
+        <div><div class="label">Installer</div><div class="v">Setup.exe + ZIP</div></div>
         <div><div class="label">License</div><div class="v">GPL-3.0</div></div>
       </div>
     </div>
@@ -455,7 +455,7 @@ approval_status    # Poll ticket status after an approval prompt</pre>
       <div>
         <h3>Engineering &amp; verification</h3>
         <ul>
-          <li>730 automated offscreen tests covering math, rendering, Undo/Redo, <code>.xyp</code> round-trips, and UI scaling</li>
+          <li>761 automated offscreen tests covering math, rendering, Undo/Redo, <code>.xyp</code> round-trips, recovery backups, and UI scaling</li>
           <li>Adaptive side panels collapse automatically to icon strips on narrow windows</li>
           <li>Clear <code>xyplane/calc/</code>, <code>xyplane/plot/</code>, and <code>xyplane/ui/</code> module separation</li>
           <li>Open source under GPL-3.0 with full third-party license attribution</li>
@@ -469,10 +469,10 @@ approval_status    # Poll ticket status after an approval prompt</pre>
     <div class="get">
       <div>
         <ol class="install">
-          <li><b>Download and unzip the Windows archive.</b><span>Extract <code>XYplane-0.1.0-win64.zip</code> into a folder such as <code>C:\XYplane</code>.</span></li>
-          <li><b>Launch <code>XYplane.exe</code>.</b><span>If Windows SmartScreen shows an unrecognized-app prompt for an unsigned binary, choose <em>More info</em> and <em>Run anyway</em>.</span></li>
-          <li><b>Load data or open a project.</b><span>Import a CSV or Excel sheet via <code>File</code>, or start entering columns directly in the default Book.</span></li>
-          <li><b>Optionally connect an AI model.</b><span>Open <code>Settings ▸ Assistant</code> to set a provider and session key, or start the local External MCP server.</span></li>
+          <li><b>Run the Windows Installer (recommended) or unzip the portable archive.</b><span><code>XYplane-0.1.1-Setup.exe</code> lets you choose an install folder, add shortcuts, and associate <code>.xyp</code> files; <code>XYplane-0.1.1-win64.zip</code> runs portably from any folder.</span></li>
+          <li><b>Launch <code>XYplane.exe</code> or double-click a <code>.xyp</code> file.</b><span>If Windows SmartScreen shows an unrecognized-app prompt for an unsigned open-source binary, choose <em>More info</em> and <em>Run anyway</em>.</span></li>
+          <li><b>Load data or open a project.</b><span>Drag and drop <code>.xyp</code>, CSV, Excel, or <code>.opju</code> files onto the window, or start editing in the default Book.</span></li>
+          <li><b>Customize defaults &amp; recovery.</b><span>Open <code>File ▸ Settings</code> for default fonts, export DPI, automatic crash recovery backups, and Assistant / External MCP settings.</span></li>
         </ol>
       </div>
       <div>
@@ -491,23 +491,32 @@ approval_status    # Poll ticket status after an approval prompt</pre>
       <header>
         <div>
           <div class="label">Download</div>
-          <h3>XYplane 0.1.0 for Windows</h3>
+          <h3>XYplane 0.1.1 for Windows</h3>
         </div>
-        <div id="dl-action"></div>
+        <div id="dl-action" style="display:flex;gap:10px;flex-wrap:wrap"></div>
       </header>
       <div class="rows">
-        <div class="row"><span class="label">File</span><span class="val">XYplane-0.1.0-win64.zip</span><span></span></div>
-        <div class="row"><span class="label">Size</span><span class="val">104,837,845 bytes (100.0 MB), 559 files</span><span></span></div>
-        <div class="row"><span class="label">SHA-256</span><span class="val" id="sha">DD46BBFC0D5B5275FD96DDC851F6491DBB3F0B238E36355D2E07002550256D82</span><button class="copy" type="button" data-copy="sha">Copy</button></div>
-        <div class="row"><span class="label">Check it</span><span class="val" id="verify">(Get-FileHash .\XYplane-0.1.0-win64.zip -Algorithm SHA256).Hash</span><button class="copy" type="button" data-copy="verify">Copy</button></div>
+        <div class="row"><span class="label">Installer</span><span class="val">XYplane-0.1.1-Setup.exe (install dir, shortcuts, .xyp association, uninstaller)</span><span></span></div>
+        <div class="row"><span class="label">Portable</span><span class="val">XYplane-0.1.1-win64.zip (no install required)</span><span></span></div>
+        <div class="row"><span class="label">Checksums</span><span class="val" id="sha">SHA256SUMS.txt published on GitHub Releases</span><a class="copy" href="https://github.com/bokchoichalie/XYplane/releases" target="_blank" rel="noopener">Releases</a></div>
+        <div class="row"><span class="label">Verify</span><span class="val" id="verify">(Get-FileHash .\XYplane-0.1.1-Setup.exe -Algorithm SHA256).Hash</span><button class="copy" type="button" data-copy="verify">Copy</button></div>
       </div>
     </div>
-    <p class="note">Run the verification command in PowerShell inside the download folder; the printed hash should match the SHA-256 value above. <code>LICENSE.txt</code> and <code>THIRD_PARTY_NOTICES.txt</code> sit right beside <code>XYplane.exe</code>.</p>
+    <p class="note">Compare the printed SHA-256 hash against <code>SHA256SUMS.txt</code> attached to each GitHub Release. <code>LICENSE.txt</code> and <code>THIRD_PARTY_NOTICES.txt</code> sit right beside <code>XYplane.exe</code>.</p>
   </section>
 
   <section id="releases" aria-labelledby="rel-h">
     <h2 id="rel-h">Releases</h2>
     <div class="rel">
+      <article>
+        <div><div class="ver">0.1.1</div><div class="date">2026-12-11</div></div>
+        <ul>
+          <li>Windows Inno Setup installer (<code>Setup.exe</code>) with install folder choice, <code>.xyp</code> file association, and uninstaller alongside portable ZIP and GitHub Actions CI/Release builds.</li>
+          <li>Unified <code>File ▸ Settings</code> dialog (General, Autosave, Assistant), <code>File ▸ Open Recent</code>, window/panel state persistence, periodic crash-recovery backups, and <code>Help ▸ Open Logs Folder</code>.</li>
+          <li>CLI <code>.xyp</code> / data file startup opening, GitHub Releases update checker (<code>Help ▸ Check for Updates</code>), and updated two-tier app &amp; brand icons.</li>
+          <li>Extended graph tools (<code>Zoom</code>, <code>Data reader</code>, <code>Mask/Unmask points</code>), per-point styling (<code>Points</code>), inline legend editing, <code>All series</code> two-level inheritance, hollow markers, 7 fill patterns, and interactive frame minimap dragging.</li>
+        </ul>
+      </article>
       <article>
         <div><div class="ver">0.1.0</div><div class="date">2026-12-10</div></div>
         <ul>
@@ -536,15 +545,24 @@ approval_status    # Poll ticket status after an approval prompt</pre>
 
 <script>
 (function () {
-  // Direct download URL for the published Windows release archive.
-  var DOWNLOAD_URL = 'https://github.com/bokchoichalie/XYplane/releases/download/v0.1.0/XYplane-0.1.0-win64.zip';
+  // Direct download URLs for the published Windows release assets.
+  var INSTALLER_URL = 'https://github.com/bokchoichalie/XYplane/releases/download/v0.1.1/XYplane-0.1.1-Setup.exe';
+  var ZIP_URL = 'https://github.com/bokchoichalie/XYplane/releases/download/v0.1.1/XYplane-0.1.1-win64.zip';
 
   var act = document.getElementById('dl-action');
-  if (DOWNLOAD_URL) {
-    var a = document.createElement('a');
-    a.className = 'btn primary'; a.href = DOWNLOAD_URL; a.rel = 'noopener';
-    a.textContent = 'Download ZIP (100 MB)';
-    act.appendChild(a);
+  if (INSTALLER_URL || ZIP_URL) {
+    if (INSTALLER_URL) {
+      var inst = document.createElement('a');
+      inst.className = 'btn primary'; inst.href = INSTALLER_URL; inst.rel = 'noopener';
+      inst.textContent = 'Download Setup.exe (Recommended)';
+      act.appendChild(inst);
+    }
+    if (ZIP_URL) {
+      var zip = document.createElement('a');
+      zip.className = 'btn ghost'; zip.href = ZIP_URL; zip.rel = 'noopener';
+      zip.textContent = 'Portable ZIP';
+      act.appendChild(zip);
+    }
   } else {
     var s = document.createElement('span');
     s.className = 'btn'; s.setAttribute('aria-disabled', 'true');
