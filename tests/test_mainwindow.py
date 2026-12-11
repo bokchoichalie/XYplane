@@ -12,7 +12,7 @@ from xyplane import xypfile
 from xyplane.model import Book, Folder, Project
 from xyplane.ui import theme
 from xyplane.ui.commands import Command, CommandButton
-from xyplane.ui.mainwindow import MainWindow, graphs_using_book, iter_nodes, kind_of
+from xyplane.ui.mainwindow import STATUS_BAR_HEIGHT, MainWindow, graphs_using_book, iter_nodes, kind_of
 from xyplane.ui.splash import SplashScreen, animations_enabled
 
 
@@ -1438,3 +1438,24 @@ def test_help_menu_contains_expected_entries(window):
         "Search commands",
         "About XYplane",
     ]
+
+
+def test_detached_window_has_analysis_panel_and_status_bar_of_its_own(kinds_window):
+    window = kinds_window
+    a, b = open_books(window, 2)
+    win = window.detach_tab(b)
+    assert win.analysis is not window._analysis and win.analysis.collapsed
+    assert win.statusBar() is not window.statusBar() and win.statusBar().height() == STATUS_BAR_HEIGHT
+    content = QLabel("analysis")
+    win.set_analysis_widget(content)
+    win.expand_analysis(True)
+    assert content.isVisible() and win.analysis.maximumHeight() > 1000
+    assert window._analysis.widget is None and window._analysis.collapsed
+    win.status_message("Detached hello", 0)
+    assert win.statusBar().currentMessage() == "Detached hello" and window.statusBar().currentMessage() == ""
+    window.status_message("For the current editor", 0)
+    assert win.statusBar().currentMessage() == "For the current editor" and window.statusBar().currentMessage() == ""
+    assert win.own_editor() is b and window.own_editor() is a
+    window.return_to_main(win)
+    window.status_message("Back", 0)
+    assert window.statusBar().currentMessage() == "Back"

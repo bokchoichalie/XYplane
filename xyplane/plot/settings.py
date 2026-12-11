@@ -5,13 +5,18 @@ Keys (all optional, missing keys take the defaults below):
   frame {left_mm, top_mm, width_mm, height_mm, line_width, color}
   text {family, tick_pt, title_pt, color}      ticks {major_pt, minor_pt, width_pt, label_gap_pt}
   legend {show, place, font_pt, line_width}
-  series [{book, sheet, x, y, y_err, x_id, y_id, y_err_id, kind, style{}, name, layer}]
-  all_series {kind, style{}, colors[hex], symbols[{marker, fill, pattern}], lines[dash]}  Values for every series.
+  series [{book, sheet, x, y, y_err, x_id, y_id, y_err_id, kind, style{}, name, layer,
+           y2, y2_id (Fill Between, Floating Column), label, label_id (Line Series)}]
+  all_series {kind, style{}, colors[hex], symbols[{marker, fill, pattern}], lines[dash], borders[dash]}
+    Values for every series.
     A series' own style wins; the lists are used by series position and start again at the end.
   layers [{x_range, x_scale, x_step, x_title, x_minor, x_ticks, x_labels, x_line, y_*, top_*, right_*}]
+  layout {kind, ...}  Several Y axes or several frames (see LAYOUT_KINDS and xyplane.plot.layout). Series choose
+    their layer with `layer`. Without this key only layers[0] is drawn and series on other layers are ignored.
   annotations [{id, type, name, ...}]
   stat_plot {kind, columns: [column id, ...], report}  Statistical graph inputs. Report plots use analysis output.
-Only layers[0] is drawn.
+An axis of layer n > 0 is named like its layer-0 axis plus the number n + 1 ("y2", "x3"). Its options are the
+`{x,y,top,right}_*` keys of layers[n].
 """
 
 import copy
@@ -38,13 +43,32 @@ ERR_COLORS = ("series", "black")
 LIST_MAX = 10
 ERR_DEFAULTS = {"err_show": True, "err_style": "bars", "err_dir": "both", "err_cap": 6.0, "err_color": "series"}
 BAR_WIDTH_DEFAULT = 80.0
-KINDS = ("line", "scatter", "line+symbol", "column", "bar", "area")
+KINDS = ("line", "scatter", "line+symbol", "column", "bar", "area",
+         "drop_lines", "line_series", "fill_between", "grouped_columns", "floating_column")
 KIND_LABELS = {"line": "Line", "scatter": "Scatter", "line+symbol": "Line + Symbol",
-               "column": "Column", "bar": "Bar", "area": "Area"}
+               "column": "Column", "bar": "Bar", "area": "Area", "drop_lines": "Drop Lines",
+               "line_series": "Line Series", "fill_between": "Fill Between",
+               "grouped_columns": "Grouped Columns", "floating_column": "Floating Column"}
+# Which kinds draw which element. The Properties sections and the renderer both read these.
+COLUMN_KINDS = ("column", "bar", "grouped_columns", "floating_column")
+SYMBOL_KINDS = ("scatter", "line+symbol", "drop_lines")
+LINE_KINDS = ("line", "line+symbol", "area", "line_series", "fill_between")
+FILL_KINDS = ("area", "fill_between")
+# These two take a second Y column instead of an error column.
+NO_ERROR_KINDS = ("fill_between", "floating_column")
+BAR_DIRECTIONS = ("vertical", "horizontal")
+BORDER_COLORS = ("black", "series", "none")
+DROP_TARGETS = ("x", "y", "both")
 _KIND_ALIASES = {"symbol": "scatter", "box": "column", "hist": "column", "line_symbol": "line+symbol"}
 LEGEND_PLACES = ("inside_top_left", "inside_top_right", "inside_bottom_right", "outside_left", "outside_right")
 AXES = ("x", "y", "top", "right")
 AXIS_LABELS = {"x": "X axis", "y": "Y axis", "top": "Top axis", "right": "Right axis"}
+# Graph kinds that need more than one layer or an offset between series. Y_AXIS_LAYOUTS add Y axes to one frame,
+# PANEL_LAYOUTS give each layer its own frame, OFFSET_LAYOUTS shift the series of one layer against each other.
+Y_AXIS_LAYOUTS = ("double-y", "multi-y")
+PANEL_LAYOUTS = ("panels", "stacked-panels", "marginal")
+OFFSET_LAYOUTS = ("offset-lines", "waterfall")
+LAYOUT_KINDS = Y_AXIS_LAYOUTS + PANEL_LAYOUTS + OFFSET_LAYOUTS
 ANNOTATION_TYPES = ("text", "line", "arrow", "rect", "ellipse")
 ANNOTATION_LABELS = {"text": "Text", "line": "Line", "arrow": "Arrow", "rect": "Rectangle", "ellipse": "Ellipse"}
 
@@ -99,10 +123,46 @@ def effective(settings):
     eff = {k: merged(v, settings.get(k)) for k, v in DEFAULTS.items()}
     layers = settings.get("layers")
     eff["layer"] = dict(layers[0]) if isinstance(layers, list) and layers and isinstance(layers[0], dict) else {}
+    eff["layers"] = [dict(l) if isinstance(l, dict) else {} for l in layers] if isinstance(layers, list) and layers else [{}]
+    eff["layout"] = active_layout(settings)
     eff["series"] = [s for s in settings.get("series", []) if isinstance(s, dict)]
     eff["all_series"] = copy.deepcopy(settings["all_series"]) if isinstance(settings.get("all_series"), dict) else {}
     eff["annotations"] = [a for a in settings.get("annotations", []) if isinstance(a, dict) and a.get("type") in ANNOTATION_TYPES]
     return eff
+
+
+def is_layout_kind(kind):
+    return kind in LAYOUT_KINDS
+
+
+def active_layout(settings):
+    """The layout dict of a graph, or None for an ordinary one-layer graph. A graph with a statistical plot never
+    has a layout."""
+    layout = settings.get("layout")
+    if isinstance(layout, dict) and layout.get("kind") in LAYOUT_KINDS and not settings.get("stat_plot"):
+        return layout
+    return None
+
+
+def in_view(settings, series):
+    """True when the series is drawn: on layer 0, or on any layer when the graph has a layout."""
+    return isinstance(series, dict) and (int(series.get("layer", 0) or 0) == 0 or active_layout(settings) is not None)
+
+
+def axis_name(base, layer=0):
+    return base if layer == 0 else f"{base}{layer + 1}"
+
+
+def split_axis(name):
+    """(layer, base) of an axis name: "x" -> (0, "x"), "y3" -> (2, "y"), "top2" -> (1, "top")."""
+    base = name.rstrip("0123456789")
+    digits = name[len(base):]
+    return (max(int(digits) - 1, 0) if digits else 0), base
+
+
+def axis_label(name):
+    layer, base = split_axis(name)
+    return AXIS_LABELS[base] if layer == 0 else f"{AXIS_LABELS[base]} {layer + 1}"
 
 
 def axis_option(layer, axis, key, default=_MISSING):
@@ -161,6 +221,7 @@ def series_style(series, index, kind=None, all_series=None):
     symbol = _listed(all_series, "symbols", index)
     symbol = symbol if isinstance(symbol, dict) else {}
     listed_dash = _listed(all_series, "lines", index)
+    listed_border = _listed(all_series, "borders", index)
     linewidth = pick("linewidth", 0.5)
     out = {
         "color": color,
@@ -171,9 +232,18 @@ def series_style(series, index, kind=None, all_series=None):
         "marker_color": pick("marker_color", color),
         "marker_fill": canon_marker_fill(pick("marker_fill", symbol.get("fill", "solid"))),
         "marker_pattern": canon_pattern(pick("marker_pattern", symbol.get("pattern", "none"))),
-        "opacity": pick("opacity", 0.4 if kind == "area" else 1.0),
+        "opacity": pick("opacity", 0.4 if kind in FILL_KINDS else 1.0),
         "fill_pattern": canon_pattern(pick("fill_pattern", "none")),
         "bar_width": pick("bar_width", BAR_WIDTH_DEFAULT),
+        "bar_dir": pick("bar_dir", "horizontal" if kind == "bar" else "vertical"),
+        "stack": bool(pick("stack", False)),
+        # A file saved before the border had its own keys took the border width from the line width.
+        "border_color": pick("border_color", "black"),
+        "border_width": pick("border_width", linewidth),
+        "border_dash": canon_series_dash(pick("border_dash", listed_border if isinstance(listed_border, str) else "solid")),
+        "drop_to": pick("drop_to", "x"),
+        "drop_width": pick("drop_width", 0.5),
+        "drop_dash": canon_series_dash(pick("drop_dash", "dash")),
         "err_show": bool(pick("err_show", ERR_DEFAULTS["err_show"])),
         "err_style": pick("err_style", ERR_DEFAULTS["err_style"]),
         "err_dir": pick("err_dir", ERR_DEFAULTS["err_dir"]),
@@ -184,7 +254,19 @@ def series_style(series, index, kind=None, all_series=None):
     for key, allowed in (("err_style", ERR_STYLES), ("err_dir", ERR_DIRECTIONS), ("err_color", ERR_COLORS)):
         if out[key] not in allowed:
             out[key] = ERR_DEFAULTS[key]
+    for key, allowed, fallback in (("bar_dir", BAR_DIRECTIONS, "horizontal" if kind == "bar" else "vertical"),
+                                   ("border_color", BORDER_COLORS, "black"),
+                                   ("drop_to", DROP_TARGETS, "x")):
+        if out[key] not in allowed:
+            out[key] = fallback
     return out
+
+
+def draw_kind(kind, style):
+    """The kind the renderer draws. A Column or Bar series whose Direction says otherwise is drawn the other way."""
+    if kind in ("column", "bar"):
+        return "bar" if style["bar_dir"] == "horizontal" else "column"
+    return kind
 
 
 def new_id():
@@ -249,14 +331,33 @@ def make_series(book, sheet, columns, kind):
     ys = [c for c in cols if c.role == "Y" and c.is_numeric]
     if not ys:
         raise ValueError("Select at least one numeric Y column.")
+    kind = canon_kind(kind)
+    label = None
+    if kind == "line_series":
+        label = next((c for c in cols if c.role == "Label"), None) or next((c for c in sheet.columns if c.role == "Label"), None)
+        if label is None:
+            raise ValueError("Line Series needs a Label column.")
+    seconds = {}
+    if kind in NO_ERROR_KINDS:
+        # Y columns pair up in order: the first of a pair is Y, the second is Second Y.
+        if len(ys) < 2:
+            raise ValueError(f"{KIND_LABELS[kind]} needs two Y columns.")
+        seconds = {ys[n].id: ys[n + 1] for n in range(0, len(ys) - 1, 2)}
+        ys = [ys[n] for n in range(0, len(ys) - 1, 2)]
+    if kind == "grouped_columns" and len(ys) < 2:
+        raise ValueError("Grouped Columns needs two Y columns.")
     out = []
     for y in ys:
         s = {"book": book.name, "sheet": sheet.name, "x": xcol.name if xcol else "", "y": y.name,
-             "y_id": y.id, "kind": canon_kind(kind), "style": {}, "layer": 0}
+             "y_id": y.id, "kind": kind, "style": {}, "layer": 0}
         if xcol is not None:
             s["x_id"] = xcol.id
+        if y.id in seconds:
+            s["y2"], s["y2_id"] = seconds[y.id].name, seconds[y.id].id
+        if label is not None:
+            s["label"], s["label_id"] = label.name, label.id
         out.append(s)
-    for e in (c for c in cols if c.role == "YErr" and c.is_numeric):
+    for e in (c for c in cols if c.role == "YErr" and c.is_numeric and kind not in NO_ERROR_KINDS):
         before = [s for s in out if sheet_order.get(s["y_id"], -1) < sheet_order.get(e.id, 1 << 30)]
         if before and "y_err" not in before[-1]:
             before[-1]["y_err"], before[-1]["y_err_id"] = e.name, e.id
@@ -282,12 +383,22 @@ def extract_format(settings, scope):
            "legend": {k: eff["legend"][k] for k in ("show", "font_pt", "line_width")},
            "axes": {ax: {k: layer[f"{ax}_{k}"] for k in _STYLE_AXIS_KEYS if f"{ax}_{k}" in layer} for ax in AXES},
            "series": [copy.deepcopy(s.get("style") or {}) for s in eff["series"]]}
+    # The axes of the other layers of a multi-axis or panel graph are named "y2", "x3" and so on.
+    # Range, scale and step of a layer's axis count even when no style key sits beside them.
+    names = _STYLE_AXIS_KEYS + (_ALL_AXIS_KEYS if scope == "all" else ())
+    for n, other in enumerate(eff["layers"][1:], start=1):
+        for base in AXES:
+            keys = {k: other[f"{base}_{k}"] for k in names if f"{base}_{k}" in other}
+            if keys:
+                fmt["axes"][axis_name(base, n)] = keys
     if scope == "all":
         fmt["frame"].update({k: eff["frame"][k] for k in ("left_mm", "top_mm", "width_mm", "height_mm")})
         fmt["page"] = {k: eff["page"][k] for k in ("width_mm", "height_mm", "background")}
         fmt["legend"]["place"] = eff["legend"]["place"]
-        for ax in AXES:
-            fmt["axes"][ax].update({k: layer[f"{ax}_{k}"] for k in _ALL_AXIS_KEYS if f"{ax}_{k}" in layer})
+        for ax in fmt["axes"]:
+            n, base = split_axis(ax)
+            source = layer if n == 0 else (eff["layers"][n] if n < len(eff["layers"]) else {})
+            fmt["axes"][ax].update({k: source[f"{base}_{k}"] for k in _ALL_AXIS_KEYS if f"{base}_{k}" in source})
         fmt["kinds"] = [s.get("kind") for s in eff["series"]]
     return copy.deepcopy(fmt)
 
@@ -300,12 +411,15 @@ def apply_format(settings, fmt):
     layers = settings.setdefault("layers", [])
     if not layers:
         layers.append({})
-    layer = layers[0]
     for ax, keys in fmt.get("axes", {}).items():
-        stale = [f"{ax}_{k}" for k in _STYLE_AXIS_KEYS + (_ALL_AXIS_KEYS if fmt.get("scope") == "all" else ())]
+        n, base = split_axis(ax)
+        while len(layers) <= n:
+            layers.append({})
+        layer = layers[n]
+        stale = [f"{base}_{k}" for k in _STYLE_AXIS_KEYS + (_ALL_AXIS_KEYS if fmt.get("scope") == "all" else ())]
         for name in stale:
             layer.pop(name, None)
-        layer.update({f"{ax}_{k}": copy.deepcopy(v) for k, v in keys.items()})
+        layer.update({f"{base}_{k}": copy.deepcopy(v) for k, v in keys.items()})
     for i, s in enumerate(settings.get("series", [])):
         s["style"] = copy.deepcopy(fmt["series"][i]) if i < len(fmt["series"]) else {}
         kinds = fmt.get("kinds")

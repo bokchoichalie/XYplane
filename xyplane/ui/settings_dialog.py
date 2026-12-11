@@ -2,13 +2,15 @@
 
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFontComboBox, QFormLayout, QLabel, QLineEdit, QPushButton,
-    QSpinBox, QTabWidget, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFontComboBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+    QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from xyplane import assistant_provider as api
-from xyplane import prefs
+from xyplane import credentials, prefs
+from xyplane.ui import assistant
 from xyplane.ui.assistant_mcp import MCPSettings
+from xyplane.ui.kit import CheckBox, push_button
 
 
 class SettingsDialog(QDialog):
@@ -109,9 +111,23 @@ class SettingsDialog(QDialog):
             ("Provider", self.provider),
             ("Model", self.model),
             ("Base URL", self.url),
-            ("API key (this session only)", self.key),
+            ("API key", self.key),
         ):
             form.addRow(label, widget)
+
+        self.remember = CheckBox("Remember key")
+        self.remember.setChecked(self.chat.remember)
+        self.forget_button = push_button("Forget key")
+        self.remember_row = QWidget()
+        remember_layout = QHBoxLayout(self.remember_row)
+        remember_layout.setContentsMargins(0, 0, 0, 0)
+        remember_layout.addWidget(self.remember, 1)
+        remember_layout.addWidget(self.forget_button)
+        form.addRow(self.remember_row)
+        self.key_note = QLabel()
+        self.key_note.setWordWrap(True)
+        self.key_note.setObjectName("EmptyHint")
+        form.addRow(self.key_note)
 
         self.values = QCheckBox("Send data values")
         self.values.setChecked(self.chat.values)
@@ -133,6 +149,9 @@ class SettingsDialog(QDialog):
         self.url.textEdited.connect(self._on_url_edited)
         self.key.textEdited.connect(self._mark_assistant_dirty)
         self.values.toggled.connect(self._mark_assistant_dirty)
+        self.remember.toggled.connect(self._mark_assistant_dirty)
+        self.remember.toggled.connect(self._update_key_note)
+        self.forget_button.clicked.connect(self._forget_key)
         self._load_assistant_provider(self.provider.currentText())
 
     def _mark_assistant_dirty(self, *_):
@@ -159,9 +178,25 @@ class SettingsDialog(QDialog):
             self.key.setEnabled(key_enabled)
             self._assistant_form.setRowVisible(self.url, url_enabled)
             self._assistant_form.setRowVisible(self.key, key_enabled)
-            self.key.setText(self.chat.keys.get((provider, url), ""))
+            self._assistant_form.setRowVisible(self.remember_row, key_enabled)
+            self._assistant_form.setRowVisible(self.key_note, key_enabled)
+            self.key.setText(self.chat.key_for(provider, url) if key_enabled else "")
+            self._update_key_note()
         finally:
             self._loading_assistant = False
+
+    def _update_key_note(self, *_):
+        if not credentials.available() or self.chat.key_store_failed:
+            self.key_note.setText(assistant.UNAVAILABLE_NOTE)
+        elif not self.remember.isChecked():
+            self.key_note.setText(assistant.SESSION_NOTE)
+        else:
+            self.key_note.setText(assistant.STORED_NOTE)
+
+    def _forget_key(self):
+        self.chat.forget_key(self.provider.currentText())
+        self.key.clear()
+        self._update_key_note()
 
     def _open_mcp_settings(self):
         mcp_dialog = MCPSettings(self.chat)
@@ -179,12 +214,12 @@ class SettingsDialog(QDialog):
                 if self.url.isEnabled():
                     api.check_url(provider, url)
                 if not model or (not key and provider != "Local"):
-                    raise ValueError("Enter a model and the required session key.")
+                    raise ValueError("Enter a model and the API key.")
             except ValueError as error:
                 self.assistant_hint.setText(str(error))
                 self.tabs.setCurrentWidget(self._assistant_tab)
                 return
-            self.chat.configure(provider, model, url, key, self.values.isChecked())
+            self.chat.configure(provider, model, url, key, self.values.isChecked(), self.remember.isChecked())
 
         prefs.set_default_font(self.font_combo.currentFont().family())
         prefs.set_default_export_format(self.export_format.currentData())

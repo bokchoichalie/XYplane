@@ -5,7 +5,7 @@ os.environ.setdefault("QT_QPA_FONTDIR", "C:/Windows/Fonts")
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QItemSelection, QItemSelectionModel, QPoint, QPointF, Qt
+from PySide6.QtCore import QEvent, QItemSelection, QItemSelectionModel, QPoint, QPointF, Qt
 from PySide6.QtGui import QKeySequence, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -348,3 +348,61 @@ def test_message_shows_in_a_pill_and_keeps_the_other_status_widgets(window):
     window.status_message("Later", 30)
     QTest.qWait(120)
     assert bar.currentMessage() == ""
+
+
+def test_detached_book_shows_its_selection_stats_in_its_own_bar(window):
+    book = open_tab(window, "book")
+    win = window.detach_tab(book)
+    select(book, HEADER, 0, HEADER + 2, 0)
+    QApplication.processEvents()
+    assert win.status_items.stats_label.isVisible() and not window.status_items.stats_label.isVisible()
+    assert win.status_items.stats_label.text().startswith("Count: 3")
+
+
+def test_detached_window_has_its_own_zoom(window):
+    book = open_tab(window, "book")
+    graph = open_tab(window, "graph")
+    win = window.detach_tab(graph)
+    items = win.status_items
+    assert items is not window.status_items and win.statusBar().isAncestorOf(items.zoom_box)
+    graph.set_zoom(1.0)
+    assert items.zoom_box.isVisible() and items.zoom_value.text() == "100%"
+    # The main bar keeps the tab of the main window; the detached editor is current for the app.
+    assert window.current_editor() is graph and window.status_items._editor is book
+    items.in_button.click()
+    assert graph.zoom_factor() == pytest.approx(1.25) and items.zoom_value.text() == "125%"
+    assert book.zoom_factor() == 1.0 and percent(window) == "100%"
+    press(window, Qt.Key_Equal)
+    assert graph.zoom_factor() == pytest.approx(1.5) and book.zoom_factor() == 1.0
+    window.return_to_main(win)
+    assert items._editor is None
+    assert window.status_items._editor is graph and percent(window) == f"{round(graph.zoom_factor() * 100)}%"
+
+
+def test_message_follows_the_active_window(window):
+    book = open_tab(window, "book")
+    win = window.detach_tab(book)
+    assert window.active_detached_window is win
+    window.status_message("From detached", 0)
+    assert win.statusBar().currentMessage() == "From detached" and window.statusBar().currentMessage() == ""
+    # The user goes back to the main window: its messages stay there.
+    QApplication.sendEvent(window, QEvent(QEvent.WindowActivate))
+    assert window.active_detached_window is None
+    window.status_message("Saved x.xyp", 0)
+    assert window.statusBar().currentMessage() == "Saved x.xyp"
+    assert win.statusBar().currentMessage() == "From detached"
+    QApplication.sendEvent(win, QEvent(QEvent.WindowActivate))
+    assert window.active_detached_window is win
+
+
+def test_closing_a_detached_item_retires_its_status_items(window):
+    graph = open_tab(window, "graph")
+    win = window.detach_tab(graph)
+    items = win.status_items
+    window.close_item(window.nodes["graph"])
+    assert window.detached_windows == [] and window.active_detached_window is None
+    assert items._editor is None
+    items.file_label.setText("stale")
+    window.project_changed.emit(window.project)
+    assert items.file_label.text() == "stale"
+    assert window.status_items._editor is window.current_editor()

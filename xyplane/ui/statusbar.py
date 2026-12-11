@@ -1,6 +1,8 @@
 """Status bar content: the zoom control of the current editor and the statistics of the selected sheet cells.
 
-`install(window)` puts both on `window.statusBar()`. They follow `window.current_editor_changed`.
+`install(window)` puts both on `window.statusBar()`. They follow the editor of the main window itself
+(`window.own_editor()`). `install_detached(window, host)` does the same for a detached window, whose editor never
+changes.
 
 An editor takes part in zoom when it has:
     editor.zoom_factor()      current zoom, 1.0 is 100%
@@ -86,8 +88,14 @@ def _zoom_ready(editor):
 
 
 class StatusBarItems(QObject):
-    def __init__(self, window):
-        super().__init__(window)
+    """The items of one window's status bar. `host` is the window that owns the bar: the main window, or a
+    detached window that shows one editor and takes the zoom and statistics of that editor only."""
+
+    def __init__(self, window, host=None):
+        host = host if host is not None else window
+        super().__init__(host)
+        self.host = host
+        self._main = host is window
         self.window = window
         self._editor = None
 
@@ -126,7 +134,7 @@ class StatusBarItems(QObject):
         row.addWidget(self.zoom)
         self.zoom_box.hide()
 
-        bar = window.statusBar()
+        bar = self.host.statusBar()
         bar.addWidget(self.file_label)
         pill = getattr(bar, "pill", None)
         if pill is not None:
@@ -134,20 +142,40 @@ class StatusBarItems(QObject):
         bar.addPermanentWidget(self.stats_label)
         bar.addPermanentWidget(self.zoom_box)
 
-        # Commands, not QShortcuts: a command action is also added to detached windows.
-        for cid, text, keys, run in (
-                ("view.zoom_in", "Zoom in", ("Ctrl+=", "Ctrl++"), lambda: self.step(True)),
-                ("view.zoom_out", "Zoom out", ("Ctrl+-",), lambda: self.step(False)),
-                ("view.zoom_fit", "Zoom to fit", ("Ctrl+0",), self.fit),
-                ("view.zoom_100", "Actual size (100%)", ("Ctrl+1",), lambda: self.set_zoom(1.0))):
-            window.commands.register(Command(cid, text, "Zoom", keys[0], text, run))
-            window.commands.action(cid).setShortcuts([QKeySequence(k) for k in keys])
-
         window.project_changed.connect(self._update_file)
         window.windowTitleChanged.connect(self._update_file)
         self._update_file()
-        window.current_editor_changed.connect(self.attach)
-        self.attach(window.current_editor())
+        if self._main:
+            # Commands, not QShortcuts: a command action is also added to detached windows. The commands act on
+            # the items of the window that holds the current editor.
+            for cid, text, keys, run in (
+                    ("view.zoom_in", "Zoom in", ("Ctrl+=", "Ctrl++"), lambda: self._active().step(True)),
+                    ("view.zoom_out", "Zoom out", ("Ctrl+-",), lambda: self._active().step(False)),
+                    ("view.zoom_fit", "Zoom to fit", ("Ctrl+0",), lambda: self._active().fit()),
+                    ("view.zoom_100", "Actual size (100%)", ("Ctrl+1",), lambda: self._active().set_zoom(1.0))):
+                window.commands.register(Command(cid, text, "Zoom", keys[0], text, run))
+                window.commands.action(cid).setShortcuts([QKeySequence(k) for k in keys])
+            window.current_editor_changed.connect(self._follow)
+        self._follow()
+
+    def _active(self):
+        win = getattr(self.window, "active_detached_window", None)
+        return getattr(win, "status_items", None) or self
+
+    def _follow(self, *_):
+        # A detached editor is current for the whole app, but the bar of the main window keeps its own tab.
+        self.attach(self.host.own_editor())
+
+    def dispose(self):
+        """Stop following the window and the editor. A detached window calls it before its editor leaves."""
+        self._detach()
+        self._editor = None
+        for signal, slot in ((self.window.project_changed, self._update_file),
+                             (self.window.windowTitleChanged, self._update_file)):
+            try:
+                signal.disconnect(slot)
+            except (RuntimeError, TypeError):
+                pass
 
     def _update_file(self, *_):
         path = getattr(self.window, "project_path", None)
@@ -253,3 +281,9 @@ def install(window):
     """Add the zoom control and the selection statistics to the status bar of `window`."""
     window.status_items = StatusBarItems(window)
     return window.status_items
+
+
+def install_detached(window, host):
+    """Add the same items to the status bar of the detached window `host`. They follow its editor."""
+    host.status_items = StatusBarItems(window, host)
+    return host.status_items

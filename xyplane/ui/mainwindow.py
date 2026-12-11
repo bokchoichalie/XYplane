@@ -22,7 +22,7 @@ from shiboken6 import isValid
 
 from xyplane import __version__, crashlog, prefs, recovery, updater, xypfile
 from xyplane.model import Board, Book, Column, Folder, Graph, Note, Project, Sheet
-from xyplane.ui import kit, theme
+from xyplane.ui import kit, statusbar, theme
 from xyplane.ui.commands import Command, CommandButton, CommandPalette, CommandRegistry, TipButton
 from xyplane.ui.kit import KitButton
 from xyplane.ui.statusbar import StatusBar
@@ -678,18 +678,43 @@ class _DetachedWindow(QMainWindow):
         self.setWindowTitle(f"{text} - {theme.APP_NAME}")
         self.setWindowIcon(icon)
         self.resize(960, 640)
+        self.analysis_panel = None
+        self.status_items = None
         self.properties = PropertiesPanel()
-        self.properties.setMinimumWidth(240)
-        self.properties.setMaximumWidth(400)
+        self.analysis = AnalysisPanel()
+        right = QSplitter(Qt.Vertical)
+        right.setChildrenCollapsible(False)
+        right.addWidget(self.analysis)
+        right.addWidget(self.properties)
+        right.setStretchFactor(0, 0)
+        right.setStretchFactor(1, 1)
+        right.setMinimumWidth(240)
+        right.setMaximumWidth(400)
+        self.analysis.collapsed_changed.connect(
+            lambda collapsed: main._split_panel(right, self.analysis, collapsed, 0.45))
         split = QSplitter(Qt.Horizontal)
         split.setChildrenCollapsible(False)
         split.addWidget(editor)
         # The tab widget hid the editor with an explicit hide, which a new parent does not undo.
         editor.show()
-        split.addWidget(self.properties)
+        split.addWidget(right)
         split.setStretchFactor(0, 1)
         split.setStretchFactor(1, 0)
         self.setCentralWidget(split)
+        self.setStatusBar(StatusBar())
+        self.statusBar().setFixedHeight(STATUS_BAR_HEIGHT)
+
+    def own_editor(self):
+        return self.editor
+
+    def set_analysis_widget(self, widget_or_none):
+        self.analysis.set_widget(widget_or_none)
+
+    def expand_analysis(self, expanded=True):
+        self.analysis.set_collapsed(not expanded)
+
+    def status_message(self, text, timeout_ms=5000):
+        self.statusBar().showMessage(text, timeout_ms)
 
     def add_command(self, command):
         self.addAction(self.main.commands.action(command.id))
@@ -708,6 +733,13 @@ class _DetachedWindow(QMainWindow):
         """Take the editor out and retire the window. The caller puts the editor somewhere or deletes it."""
         self._done = True
         self.hide()
+        if self.status_items is not None:
+            self.status_items.dispose()
+        if self.analysis_panel is not None:
+            self.analysis_panel.dispose()
+            self.analysis.set_widget(None)
+            self.analysis_panel.deleteLater()
+            self.analysis_panel = None
         self.properties.set_widget(None)
         self.editor.hide()
         self.editor.setParent(None)
@@ -730,7 +762,7 @@ def graphs_using_book(project, book, ignore=()):
         for s in node.settings.get("series", []):
             if not isinstance(s, dict):
                 continue
-            refs = [s.get(k) for k in ("x_id", "y_id", "y_err_id") if s.get(k)]
+            refs = [s.get(k) for k in ("x_id", "y_id", "y_err_id", "y2_id", "label_id") if s.get(k)]
             if (any(r in ids for r in refs)) or (not refs and str(s.get("book") or "").lower() == name):
                 out.append(node)
                 break
@@ -964,7 +996,12 @@ class MainWindow(QMainWindow):
         return not self._analysis.collapsed
 
     def status_message(self, text, timeout_ms=5000):
-        self.statusBar().showMessage(text, timeout_ms)
+        """Show a message in the status bar of the window that holds the current editor."""
+        win = self._active_detached
+        if win is None:
+            self.statusBar().showMessage(text, timeout_ms)
+        else:
+            win.status_message(text, timeout_ms)
 
     def menu(self, name):
         return self._menus[name]
@@ -1061,9 +1098,17 @@ class MainWindow(QMainWindow):
         and otherwise the current tab of the active tab area."""
         if self._active_detached is not None:
             return self._active_detached.editor
+        return self.own_editor()
+
+    def own_editor(self):
+        """What the main window itself shows: the Overview while it is on, otherwise the current tab."""
         if self._overview_on:
             return self._overview
         return self._tabs.currentWidget()
+
+    @property
+    def active_detached_window(self):
+        return self._active_detached
 
     def register_overview(self, factory):
         """Use factory(window) -> QWidget as the Overview workspace. It is built when Overview is first turned on."""
@@ -1442,6 +1487,13 @@ class MainWindow(QMainWindow):
                 win.toolbar_actions.append((action, kind))
                 action.setVisible(kind == editor_kind)
         win.toolbar = tools
+        # The panels need the editor of the window, so they come after the window holds it.
+        if getattr(self, "status_items", None) is not None:
+            statusbar.install_detached(self, win)
+        main_panel = getattr(self, "analysis_panel", None)
+        if main_panel is not None:
+            win.analysis_panel = main_panel.clone_for(win)
+            win.analysis_panel.follow_editor()
 
     # Project
 
@@ -1467,7 +1519,10 @@ class MainWindow(QMainWindow):
         self.clear_recovery_backup()
         return True
 
-    def open_project(self, path=None):
+    def open_project(self, path=None, on_error=None):
+        """Open a project file. A bad file shows an error dialog, or calls on_error(path, text) when given
+        (startup must not open a dialog). With on_error, every kind of read failure is reported, since a
+        damaged archive raises more than XypError."""
         if not self.confirm_discard():
             return False
         if path is None:
@@ -1477,7 +1532,15 @@ class MainWindow(QMainWindow):
         try:
             project = xypfile.load(path)
         except (xypfile.XypError, OSError) as e:
-            self.show_error(f"Could not open {Path(path).name}.", str(e))
+            if on_error is not None:
+                on_error(path, str(e))
+            else:
+                self.show_error(f"Could not open {Path(path).name}.", str(e))
+            return False
+        except Exception as e:
+            if on_error is None:
+                raise
+            on_error(path, str(e) or type(e).__name__)
             return False
         self._set_project(project, Path(path))
         self.clear_recovery_backup()
@@ -1837,6 +1900,13 @@ class MainWindow(QMainWindow):
         if details:
             box.setInformativeText(details)
         box.exec()
+
+    def event(self, event):
+        # Without this a detached window stays the target of status messages after the user goes back to
+        # the main window.
+        if event.type() == QEvent.WindowActivate:
+            self._leave_detached()
+        return super().event(event)
 
     def closeEvent(self, event):
         if self.confirm_discard():

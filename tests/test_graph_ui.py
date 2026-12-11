@@ -483,8 +483,11 @@ def test_picker_tiles_reasons_and_recent(window):
     assert picker.isVisible()
     assert len(picker_mod.PLOT_TYPES) == 53
     assert {t.icon for t in picker_mod.PLOT_TYPES} == {p.stem for p in (theme.ROOT / "icons" / "plot48").glob("*.svg")}
-    available = {"Line", "Scatter", "Line_and_Symbol", "Column", "Area", "Probability_Plot", "Main_Effects",
-                 "PCA_Scores", "PCA_Loadings", "Biplot", "Scree", "Dendrogram"}
+    available = {"Line", "Scatter", "Line_and_Symbol", "Drop_Lines", "Column", "Area", "Probability_Plot",
+                 "Main_Effects",
+                 "PCA_Scores", "PCA_Loadings", "Biplot", "Scree", "Dendrogram", "Marginal_Plot",
+                 "Box", "Violin", "Histogram", "Strip", "Interval_Plot", "Q-Q_Plot", "Control_Chart",
+                 "2D_Kernel_Density", "Polar", "Vector"}
     for index, category in enumerate(picker_mod.CATEGORIES, start=1):
         picker.categories.setCurrentRow(index)
         assert all(picker.cell(t.id).tile.isEnabled() == (t.id in available)
@@ -496,7 +499,7 @@ def test_picker_tiles_reasons_and_recent(window):
     assert picker.cell("Line_Series").note.text() == "Needs a Label column."
     assert picker.cell("Fill_Between").note.text() == "Needs two Y columns."
     picker.categories.setCurrentRow(3)
-    assert picker.cell("Box").note.text() == "Not available yet."
+    assert picker.cell("Grouped_Box").note.text() == "Needs a Label column and a Y column."
     assert [c for c in picker_mod.CATEGORIES] == ["2D", "Multi-axis & Panels", "Statistics & Quality", "Contour & 3D",
                                                   "Special Coordinates"]
     picker.search.setText("sCaTtEr")
@@ -802,12 +805,28 @@ def test_plot_menu_has_recent_and_category_submenus(window):
     stats = subs["Statistics & Quality"]
     stats.aboutToShow.emit()
     actions = {a.text(): a for a in stats.actions()}
-    assert not actions["Box"].isEnabled()
+    assert not actions["Scatter Matrix"].isEnabled()
     assert actions["PCA Scores"].isEnabled()
     actions["PCA Scores"].trigger()
     assert window.current_editor().graph.settings["stat_plot"]["kind"] == "pca-scores"
     assert len(window.project.root.children) == before + 2
     assert getattr(window, "plot_picker", None) is None
+
+
+@pytest.mark.parametrize("width", [240, 270, 400])
+def test_copy_format_buttons_keep_their_text_when_the_panel_is_narrow(window, width):
+    ed = open_graph(window, graph_with_series(window, "B"))
+    props = ed.properties
+    props.setFixedWidth(width)
+    props.resize(width, 600)
+    props.show()
+    QApplication.processEvents()
+    seg = props.copy_seg
+    # Every segment is as wide as its text needs: nothing is cut to "...".
+    assert all(w >= b - 1 for w, b in zip(seg.segment_widths(), seg._basis()))
+    seg_right = seg.mapTo(props, seg.rect().topRight()).x()
+    assert seg_right < props.paste.mapTo(props, props.paste.rect().topLeft()).x()
+    assert props.paste.mapTo(props, props.paste.rect().topRight()).x() <= width
 
 
 @pytest.mark.parametrize("width", [240, 270, 400])
@@ -952,8 +971,8 @@ def test_clicking_book_source_in_properties_opens_book_and_sheet(qapp):
 
 
 def test_plot_tile_children_are_parented_and_icons_cached(qapp):
-    ptype = next(t for t in picker_mod.PLOT_TYPES if not t.implemented)
-    tile = picker_mod.PlotTile(ptype, "Not available yet.", lambda *_: None)
+    ptype = picker_mod.BY_ID["Scatter_Matrix"]
+    tile = picker_mod.PlotTile(ptype, "Needs three numeric columns.", lambda *_: None)
     try:
         assert tile.note.parentWidget() is tile
         assert not tile.note.isWindow()
@@ -1052,9 +1071,9 @@ def test_plot_picker_mapping_and_plot_into_existing_graph(window):
 
     window.commands.run("plot.picker")
     picker = window.plot_picker
-    assert "X: A" in picker.mapping_label.text()
-    assert "Y: C" in picker.mapping_label.text()
-    assert "YErr: D" in picker.mapping_label.text()
+    assert "X: A" in picker.mapping_text()
+    assert "Y: C" in picker.mapping_text()
+    assert "YErr: D" in picker.mapping_text()
     assert picker.target_combo.count() == 2
     assert picker.target_combo.itemText(0) == "New graph"
     assert picker.target_combo.itemData(1) is existing
@@ -1405,7 +1424,7 @@ def test_columns_section_and_all_series_columns_width(window):
     sec.field("Width").setValue(50.0)
     assert graph.settings["series"][0]["style"]["bar_width"] == 50.0
     ed.select(("all_series",))
-    assert props.section_names() == ["Series", "Plot type", "Color", "Columns", "Error bars"]
+    assert props.section_names() == ["Series", "Plot type", "Color", "Columns", "Border", "Error bars"]
     props.show_section("Columns")
     all_sec = props.section("Columns")
     all_sec.field("Width").setValue(100.0)
@@ -1457,3 +1476,66 @@ def test_series_settings_survive_save_and_open(window, tmp_path):
 def _pixels_of(project, graph):
     image = plot.render_image(graph, project, dpi=96)
     return bytes(image.constBits())
+
+
+def _fit_bar(window, width):
+    ed = open_graph(window, graph_with_series(window, "B"))
+    bar = ed.page_bar
+    ed.resize(width, 500)
+    bar.setFixedWidth(width)
+    QApplication.processEvents()
+    return ed, bar
+
+
+@pytest.mark.parametrize("width", [400, 500, 600, 700, 800, 1000, 1600])
+def test_page_bar_never_overflows_and_keeps_copy_and_export(window, width):
+    _, bar = _fit_bar(window, width)
+    for w in (bar.copy, bar.export):
+        assert w.isVisible()
+        assert 0 <= w.mapTo(bar, QPoint(0, 0)).x() and w.mapTo(bar, QPoint(w.width(), 0)).x() <= width
+        assert w.width() >= w.sizeHint().width() - 1
+    shown = [w for w in (bar.width_mm, bar.height_mm, bar.format, bar.format_menu, bar.dpi, bar.page_button)
+             if w.isVisible()]
+    for w in shown:
+        assert w.mapTo(bar, QPoint(w.width(), 0)).x() <= width, w
+    rects = [QRect(w.mapTo(bar, QPoint(0, 0)), w.size()) for w in shown + [bar.copy, bar.export]]
+    for i, a in enumerate(rects):
+        assert all(not a.intersects(b) for b in rects[i + 1:]), (width, a)
+
+
+def test_page_bar_folds_in_order_and_unfolds(window):
+    _, bar = _fit_bar(window, 1600)
+    assert bar.stage == bar.FULL and bar.format.isVisible() and not bar.format_menu.isVisible()
+    assert not bar.page_button.isVisible() and bar.width_mm.isVisible()
+    bar.setFixedWidth(bar._needed(bar.FULL) - 1)
+    QApplication.processEvents()
+    assert bar.stage == bar.DROPDOWN and bar.format_menu.isVisible() and not bar.format.isVisible()
+    assert bar.width_mm.isVisible() and bar.dpi.isVisible()
+    bar.setFixedWidth(bar._needed(bar.DROPDOWN) - 1)
+    QApplication.processEvents()
+    assert bar.stage == bar.PAGE_BUTTON and bar.page_button.isVisible() and bar.format_menu.isVisible()
+    assert not bar.width_mm.isVisible() and not bar.dpi.isVisible()
+    bar.setFixedWidth(1600)
+    QApplication.processEvents()
+    assert bar.stage == bar.FULL and bar.format.isVisible() and bar.width_mm.isVisible() and bar.dpi.isVisible()
+    assert not bar.page_button.isVisible() and not bar.format_menu.isVisible()
+
+
+def test_page_bar_popover_round_trips_values_and_format(window):
+    ed, bar = _fit_bar(window, 400)
+    assert bar.stage == bar.PAGE_BUTTON
+    bar.page_button.click()
+    QApplication.processEvents()
+    assert bar.page_popover.isVisible() and bar.width_mm.isVisible() and bar.dpi.isVisible()
+    assert bar.page_popover.isAncestorOf(bar.width_mm) and bar.page_popover.isAncestorOf(bar.dpi)
+    bar.width_mm.setValue(210.0)
+    bar.height_mm.setValue(150.0)
+    bar.dpi.setValue(600)
+    page = ed.graph.settings["page"]
+    assert (page["width_mm"], page["height_mm"], ed.export_dpi) == (210.0, 150.0, 600)
+    bar.format_menu.setCurrentIndex(3)
+    assert ed.export_format == "pdf" and bar.format.currentText() == "PDF" and not bar.dpi.isVisible()
+    bar.setFixedWidth(1600)
+    QApplication.processEvents()
+    assert bar.width_mm.value() == 210.0 and bar.height_mm.value() == 150.0 and bar.dpi.value() == 600
+    assert bar.width_mm.parentWidget() is bar and bar.format.currentText() == "PDF"

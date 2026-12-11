@@ -64,6 +64,7 @@ ZOOM_RANGE = (0.1, 8.0)
 ZOOM_STEP = 1.25
 FREE_MARGIN_PX = 24
 FREE_SNAP_PX = 8.0
+GRAB_PX = 40.0
 NOTE_SIZE_MM = (45.0, 28.0)
 NOTE_TEXT_MM = 3.4
 NOTE_FILL = "#FFF6C8"
@@ -1283,6 +1284,49 @@ class BoardCanvas(QWidget):
             self._hover = hover
             self.update()
 
+    def _move_rects(self, press):
+        """(bounding view rect of the cards being dragged, view rects of all other cards) before the drag moves."""
+        geo = self.geometry_now()
+        moving, others = [], []
+        for pl in geo.layout.placements:
+            (moving if pl.graph_id in press["ids"] else others).append(geo.rect_to_view(pl.card))
+        for n in self.editor.notes():
+            (moving if n["id"] in press["notes"] else others).append(self.note_rect(n))
+        union = moving[0] if moving else None
+        for r in moving[1:]:
+            union = union.united(r)
+        return union, others
+
+    def _snap_axis(self, d, moving, others, work, horizontal):
+        """`d` moved onto the nearest edge of the workspace or of another card within FREE_SNAP_PX.
+        Grid rounding applies only where no edge is near, so an edge hit is not pulled off by the grid."""
+        if moving is None:
+            return d
+        if horizontal:
+            mine = (moving.left() + d, moving.right() + d)
+            targets = [work.left(), work.right()] + [v for r in others for v in (r.left(), r.right())]
+        else:
+            mine = (moving.top() + d, moving.bottom() + d)
+            targets = [work.top(), work.bottom()] + [v for r in others for v in (r.top(), r.bottom())]
+        best = None
+        for m in mine:
+            for t in targets:
+                if abs(t - m) <= FREE_SNAP_PX and (best is None or abs(t - m) < abs(best)):
+                    best = t - m
+        if best is not None:
+            return d + best
+        return round(d / FREE_SNAP_PX) * FREE_SNAP_PX
+
+    @staticmethod
+    def _keep_inside(d, lo_edge, hi_edge, lo_limit, hi_limit):
+        """`d` limited so the dragged cards stay inside the workspace. A part that is already outside may only
+        move back in. The Free cascade also starts cards larger than the workspace; only for those the near
+        edge is kept inside, with a strip left to grab, so they can still be dragged."""
+        lo = min(lo_limit - lo_edge, 0.0)
+        if hi_edge - lo_edge <= hi_limit - lo_limit:
+            return min(max(d, lo), max(hi_limit - hi_edge, 0.0))
+        return min(max(d, lo), max(hi_limit - GRAB_PX - lo_edge, 0.0))
+
     def _move_press(self, press, pos, snap=True):
         press["pos"] = pos
         kind = press["kind"]
@@ -1295,9 +1339,16 @@ class BoardCanvas(QWidget):
             k = self.editor.free_scale()
             dx_px = pos.x() - press["start"].x()
             dy_px = pos.y() - press["start"].y()
+            if "rects" not in press:
+                press["rects"] = self._move_rects(press)
+            moving, others = press["rects"]
+            work = QRectF(0, 0, self.width(), self.height())
             if snap:
-                dx_px = round(dx_px / FREE_SNAP_PX) * FREE_SNAP_PX
-                dy_px = round(dy_px / FREE_SNAP_PX) * FREE_SNAP_PX
+                dx_px = self._snap_axis(dx_px, moving, others, work, True)
+                dy_px = self._snap_axis(dy_px, moving, others, work, False)
+            if moving is not None:
+                dx_px = self._keep_inside(dx_px, moving.left(), moving.right(), work.left(), work.right())
+                dy_px = self._keep_inside(dy_px, moving.top(), moving.bottom(), work.top(), work.bottom())
             self.editor.preview_move = (set(press["ids"]), set(press["notes"]), dx_px / k, dy_px / k)
             self._geo = None
         elif kind == "resize":

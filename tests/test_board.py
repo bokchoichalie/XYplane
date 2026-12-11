@@ -5,7 +5,7 @@ os.environ.setdefault("QT_QPA_FONTDIR", "C:/Windows/Fonts")
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt
+from PySide6.QtCore import QMimeData, QPoint, QPointF, QRectF, Qt
 from PySide6.QtGui import QDropEvent, QImage, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton
@@ -526,7 +526,8 @@ def test_free_card_drag_moves_selected_cards_in_one_step(window):
     stack = window.undo_stack
     n = stack.count()
     before = {p.graph_id: p.card.topLeft() for p in geo.layout.placements}
-    end = start + QPointF(60, 30)
+    # Upward: the cascade ends at the bottom edge of the workspace, so a move down would leave it further.
+    end = start + QPointF(60, -30)
     canvas._move_press(canvas._press, end)
     canvas._press["active"] = True
     k = editor.free_scale()
@@ -535,9 +536,109 @@ def test_free_card_drag_moves_selected_cards_in_one_step(window):
     canvas.mouseReleaseEvent(type("E", (), {"position": lambda self: end})())
     assert stack.count() == n + 1
     after = editor.free_positions()
-    assert after[ids[1]][1] == pytest.approx(before[ids[1]].y() + 32 / k, abs=0.01)
+    assert after[ids[1]][1] == pytest.approx(before[ids[1]].y() - 32 / k, abs=0.01)
     third = window.graphs[2].id
     assert third not in after or after[third] == pytest.approx((before[third].x(), before[third].y()), abs=0.01)
+
+
+def _drag_first_card(window, dx, dy=0.0, snap=True):
+    """Drag the first of three Free cards by (dx, dy) px; dx may be a function of the card's left edge.
+    Returns (card view rect before the drag, shift in px)."""
+    editor = open_board(window)
+    fill(editor, window, 3)
+    editor.set_layout(mode="free")
+    canvas = editor.canvas
+    geo = canvas.geometry_now()
+    a = window.graphs[0].id
+    rect = geo.rect_to_view(next(p.card for p in geo.layout.placements if p.graph_id == a))
+    if callable(dx):
+        dx = dx(rect.left())
+    start = rect.center()
+    press = {"kind": "move", "id": a, "ids": [a], "notes": [], "start": start, "pos": start,
+             "active": True, "additive": False}
+    canvas._move_press(press, start + QPointF(dx, dy), snap=snap)
+    k = editor.free_scale()
+    return rect, editor.preview_move[2] * k, editor.preview_move[3] * k
+
+
+def test_free_drag_snaps_to_workspace_edge(window):
+    # 5 px short of the workspace's left edge: the card lands on it.
+    rect, dx, _ = _drag_first_card(window, lambda left: -left + 5)
+    assert rect.left() + dx == pytest.approx(0.0)
+
+
+def test_free_drag_alt_turns_off_snap(window):
+    rect, dx, _ = _drag_first_card(window, lambda left: -left + 5, snap=False)
+    assert rect.left() + dx == pytest.approx(5.0)
+
+
+def test_free_drag_far_left_stops_at_workspace_edge(window):
+    for snap in (True, False):
+        rect, dx, _ = _drag_first_card(window, -5000, snap=snap)
+        assert rect.left() + dx == pytest.approx(0.0)
+
+
+def test_snap_axis_to_other_card_edges(window):
+    canvas = open_board(window).canvas
+    work = QRectF(0, 0, 900, 600)
+    moving = QRectF(100, 100, 100, 50)
+    others = [QRectF(300, 300, 80, 80)]
+    # Right edge 5 px short of the other card's left edge: opposite sides meet.
+    assert moving.right() + canvas._snap_axis(95, moving, others, work, True) == pytest.approx(300.0)
+    # Left edge 3 px past the other card's left edge: the same sides line up.
+    assert moving.left() + canvas._snap_axis(203, moving, others, work, True) == pytest.approx(300.0)
+    # The workspace's right edge snaps too.
+    assert moving.right() + canvas._snap_axis(692, moving, others, work, True) == pytest.approx(900.0)
+
+
+def test_snap_axis_beyond_8_px_does_not_snap_to_an_edge(window):
+    canvas = open_board(window).canvas
+    work = QRectF(0, 0, 900, 600)
+    moving = QRectF(100, 100, 100, 50)
+    others = [QRectF(300, 300, 80, 80)]
+    # 20 px from the nearest edge: only the 8 px grid rounds the offset.
+    assert canvas._snap_axis(80, moving, others, work, True) == pytest.approx(80.0)
+    assert canvas._snap_axis(85,moving, others, work, True) == pytest.approx(88.0)
+
+
+def test_keep_inside_workspace(window):
+    keep = board_mod.BoardCanvas._keep_inside
+    # A card that fits stops at both workspace edges.
+    assert keep(-500, 100, 200, 0, 900) == pytest.approx(-100)
+    assert keep(900, 100, 200, 0, 900) == pytest.approx(700)
+    # A card already past an edge may move back in but not further out.
+    assert keep(-30, -10, 200, 0, 900) == pytest.approx(0)
+    assert keep(30, -10, 200, 0, 900) == pytest.approx(30)
+    # A card larger than the workspace keeps its near edge inside, with a strip to grab on the far side.
+    assert keep(-500, 20, 1220, 0, 900) == pytest.approx(-20)
+    assert keep(2000, 20, 1220, 0, 900) == pytest.approx(900 - board_mod.GRAB_PX - 20)
+
+
+def test_keep_inside_for_a_card_that_fits_but_sticks_out(window):
+    keep = board_mod.BoardCanvas._keep_inside
+    # Past the far edge: it may move back in but not further out, and the card may go in fully.
+    assert keep(60, 800, 1000, 0, 900) == pytest.approx(0)
+    assert keep(-60, 800, 1000, 0, 900) == pytest.approx(-60)
+    assert keep(-5000, 800, 1000, 0, 900) == pytest.approx(-800)
+    # Past the near edge: it may go in until its far edge meets the workspace edge, and no further.
+    assert keep(800, -10, 190, 0, 900) == pytest.approx(710)
+    assert keep(-30, -10, 190, 0, 900) == pytest.approx(0)
+    # The same on the vertical axis, where the limits are the top and bottom.
+    assert keep(40, 500, 700, 0, 600) == pytest.approx(0)
+    assert keep(-700, 500, 700, 0, 600) == pytest.approx(-500)
+
+
+def test_snap_axis_on_the_far_edge_and_the_vertical_axis(window):
+    canvas = open_board(window).canvas
+    work = QRectF(0, 0, 900, 600)
+    moving = QRectF(100, 100, 100, 50)
+    # Right edge 5 px short of the workspace edge, and bottom edge 6 px short.
+    assert moving.right() + canvas._snap_axis(695, moving, [], work, True) == pytest.approx(900.0)
+    assert moving.bottom() + canvas._snap_axis(444, moving, [], work, False) == pytest.approx(600.0)
+    # Top edge 3 px past the workspace top, and a bottom edge that meets another card's top edge.
+    assert moving.top() + canvas._snap_axis(-103, moving, [], work, False) == pytest.approx(0.0)
+    others = [QRectF(0, 300, 80, 80)]
+    assert moving.bottom() + canvas._snap_axis(147, moving, others, work, False) == pytest.approx(300.0)
 
 
 def test_zoom_in_out_and_fit(window):

@@ -95,7 +95,7 @@ def test_all_series_plot_type_changes_all_and_undoes(qapp):
         sec = props.section("Plot type")
         tiles = {t.accessibleName(): t for t in sec.findChildren(KitPlotTile)}
         assert tiles["Line + Symbol"].isChecked() and not tiles["Column"].isChecked()
-        assert not tiles["Drop Lines"].available
+        assert tiles["Drop Lines"].available and not tiles["Line Series"].available
         tiles["Column"].click()
 
         assert g.settings["all_series"]["kind"] == "column"

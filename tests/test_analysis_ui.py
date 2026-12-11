@@ -557,6 +557,7 @@ def test_preview_overlay_follows_the_form_and_leaves_the_model_alone(window):
     analysis.run_command(window, analysis.OPS["signal.smooth"])
     curves = preview_curves(ed)
     assert len(curves) == 1 and curves[0]["color"] == "#E53935"
+    assert curves[0]["input_series"] == 0
     assert list(curves[0]["y"]) == pytest.approx(calc_analysis.smooth(X, DECAY, "sg", 5, 2, "none", False, 50.0))
     panel.fields["npts"][1].setValue(9)
     assert list(preview_curves(ed)[0]["y"]) == pytest.approx(
@@ -1511,6 +1512,53 @@ def test_result_opens_with_detached_windows_or_overview(window, placement):
         assert not window.overview_active
     editor.source_button.click()
     assert window.current_editor() is graph_editor
+
+
+def test_detached_graph_has_its_own_analysis_panel(window):
+    g = decay_graph(window)
+    main_panel, editor = window.analysis_panel, window.current_editor()
+    win = window.detach_tab(editor)
+    panel = win.analysis_panel
+    assert panel is not None and panel is not main_panel and panel.owner is g
+    assert window._analysis.widget is not main_panel or main_panel.owner is not g
+    assert win.analysis.widget is panel and win.analysis.collapsed
+    rec = analysis.run_command(window, analysis.OPS["fit.nl"])
+    assert not window.analysis_expanded and not win.analysis.collapsed
+    assert panel.current == rec["id"] and panel.list.count() == 1
+    assert [o for o in editor.overlays if "series" not in o]
+    # The form of the detached panel works on the detached editor.
+    panel.apply_button.click()
+    assert panel.record()["applied"] is not None
+    window.return_to_main(win)
+    assert win.analysis_panel is None and panel._disposed
+    assert not [o for o in editor.overlays if "series" not in o]
+    assert main_panel.owner is g and window._analysis.widget is main_panel
+
+
+def test_panel_goes_to_the_detached_window_only_for_its_own_owner(window):
+    g = decay_graph(window)
+    main_panel, editor = window.analysis_panel, window.current_editor()
+    win = window.detach_tab(editor)
+    assert window.active_detached_window is win
+    # The owner is the book, not the graph of the active detached window: the main panel shows it.
+    main_panel.show_record(window.book, "none")
+    assert main_panel.owner is window.book and win.analysis_panel.owner is g
+    rec = analysis.run_command(window, analysis.OPS["fit.nl"])
+    assert win.analysis_panel.current == rec["id"] and main_panel.owner is window.book
+
+
+def test_closing_a_detached_graph_retires_its_panel(window):
+    g = decay_graph(window)
+    editor = window.current_editor()
+    win = window.detach_tab(editor)
+    panel = win.analysis_panel
+    analysis.run_command(window, analysis.OPS["fit.nl"])
+    assert [o for o in editor.overlays if "series" not in o]
+    hooks = list(window.data_edit_hooks)
+    window.close_item(g)
+    assert window.detached_windows == [] and panel._disposed and win.analysis_panel is None
+    assert panel._hook not in window.data_edit_hooks and len(window.data_edit_hooks) == len(hooks) - 1
+    assert not [o for o in editor.overlays if "series" not in o]
 
 
 def test_result_sheet_shows_source_line(window):

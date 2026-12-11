@@ -67,12 +67,13 @@
 - DOE·Reliability 단계별 인터랙티브 가이드(웹 + 앱 내 Help 메뉴)를 추가했다(`tools/generate_guides.py`, `docs/img/guides/*.png`, `xyplane/ui/guides.py`, `xyplane/ui/mainwindow.py`, `packaging/xyplane.spec`, `docs/index.html`, `tests/test_guides.py`, `tests/test_mainwindow.py`): 실제 offscreen 실행 화면을 캡처한 DOE(`Full Factorial` → `Factorial` → `Effects Pareto`)·Reliability(`Bearing Life` → `Weibull` → `Probability Plot`) 4단계 스크린샷 8장을 생성하고, 자동 재생(`Play`/`Pause`)·클릭 이동(`1..4`, `Prev`/`Next`)을 지원하는 `GuidesDialog`(`Help ▸ DOE & Reliability Guides…`)와 `docs/index.html` `#guides` 위젯 및 PyInstaller 번들을 구현했으며 관련 3개 테스트 묶음 83개 통과를 확인했다.
 - Note 편집기를 구현하고 등록했다(`xyplane/ui/note.py`, `xyplane/app.py`, `tests/test_note.py`): `NoteEditor`(`editor_kind = "note"`)와 `_NoteProperties`(Sans-serif/Monospace 글꼴, 크기 9–24 pt, 자동 줄바꿈, 실시간 줄/단어/글자 통계), 타임스탬프 삽입, 클립보드 복사, 짧은 시간 병합 Undo/Redo(`_NoteTextCommand`), `.xyp` 저장/불러오기를 구현했고 전체 offscreen 테스트 **805개** 통과를 확인했다.
 - 화면을 목업 구조로 다시 짰다. 목업 부품을 `xyplane/ui/kit.py`(입력 칸, 분할 단추, 3열 섹션 격자, 패널 머리글, Copy·Export, 역할 칩, 배지, 말풍선, 팝오버)에 모으고 모든 화면이 이것을 쓴다. 메인 창 틀(`mainwindow.py`, `statusbar.py`, `theme.py`: 글자 12 px, 트리 24 px와 선택 막대, 패널 접기 빈 공간 수정), Book(`sheet.py`, `sheet_header.py`: 역할 칩, 고른 열 강조, COLUMN/VALUES/STATISTICS 패널, 탭 두 번 눌러 시트 이름 바꾸기), 그래프 탭(`graph.py`, `properties.py`, `analysis_panel.py`: 페이지 막대, Selection에서 Page 제거, 경로 줄, Frame 비율 상자, Copy graph format 줄, 패널 잘림 수정), 계열 기능(Error bars, Columns, 색 프리셋과 `color_picker.py`, All series 목록, 기호·선 목록, 점 패널. 옛 값은 가까운 새 값으로 읽는다), Overview(`board.py`: LAYOUT·FIGURE OPTIONS·PROPERTIES, 처음에 첫 그래프 선택), 선택판(`picker.py`), Assistant(`assistant.py`: 설정 팝오버, 답장 정렬 수정)를 바꿨다. API 키는 `xyplane/credentials.py`로 Windows 자격 증명 관리자에 저장한다. 테스트는 개발 PC의 실제 자격 증명을 읽지 않는다(`tests/conftest.py`). 전체 offscreen 테스트 **874개** 통과.
+- 목업 남은 차이와 그래프 종류를 마쳤다. 계열 Drop lines, Columns 방향·쌓기, Border, Add error columns to every series(`plot/settings.py`, `data.py`, `render.py`, `ui/properties.py`). 선택판 열 칩과 Options(`picker.py`). Settings 창 Remember key·Forget key(`settings_dialog.py`). 페이지 막대 세 단계 접기(`graph.py`). 시작할 때 마지막 프로젝트 다시 열기(`app.py`). Free 가장자리 붙기(`board.py`). 떨어진 창의 ANALYSIS·상태 줄(`mainwindow.py`, `analysis_panel.py`, `statusbar.py`). 선택판 53종을 모두 그린다: 종류 등록소 `plot/kinds/`(`stats.py`, `three_d.py`, `special.py`, `parallel.py`)와 여러 축 레이아웃 `plot/layout.py`. 검토 2회 후 전체 offscreen 테스트 **1229개** 통과.
 
 ### 이어서 할 일
 
 1. **지금**. 최신 로컬 커밋과 offscreen 테스트 기준선을 확인한다. 그다음 사용자가 승인한 작업부터 하나씩 진행한다.
 2. **다음 배포 전 확인**. Anthropic·Google은 모의 테스트까지 완료했다. 실제 연결과 도구 호출은 다음 배포 준비 단계에서 확인한다. 현재 앱 버전(`__version__`)은 `0.1.1`로 올렸고 직전 릴리스 태그는 `v0.1.0`이다. 남은 단계와 5단계 패키징을 마친 뒤 `v0.1.1` 릴리스 태그와 맞춘다.
-3. **목업 남은 차이**. Drop lines 섹션, Columns의 방향과 쌓기, Border의 색과 스타일, "Add error columns to every series", 선택판 머리줄의 열 칩과 Options 영역, Settings 창 Assistant 탭의 키 저장(지금은 세션 메모리만), 창 폭 약 700 px 미만에서 페이지 막대 잘림.
+3. **사용자 확인**. `DESIGN.md` 남은 결정 3(새 그래프 종류의 임시 정의, 3D 보기 각도와 글자 크기, Free 격자 스냅)을 사용자와 정한다.
 4. **Windows 환경에서 별도 진행**. 실제 화면의 125%·150% DPI, 모니터 이동, 탭 드래그와 Esc 취소, 독립 창의 최소화와 앞뒤 순서를 수동으로 확인한다. 자격 증명 관리자 저장의 실제 동작과 exe 빌드·실행 시험도 이 단계에 포함한다. GitHub Release 생성은 사용자 요청 후에 진행한다.
 
 ### 작업을 마칠 때
@@ -122,6 +123,8 @@
 | `xyplane/calc/` | 피팅, 회귀, 통계, 검정, 신호, 피크, 분석 계산. `doe.py`, `reliability.py`, `multivariate.py` |
 | `xyplane/io/` | CSV, Excel 읽기와 쓰기, `.opju` 가져오기 |
 | `xyplane/plot/` | 그래프 렌더러(`overlays`로 미리보기 곡선), 축 눈금, 데이터 찾기(`resolve`), 내보내기(`write_painted`) |
+| `xyplane/plot/kinds/` | 그래프 종류 모듈과 등록소. `__init__.py` 독스트링에 인터페이스가 있다. 새 종류는 이 폴더에 파일만 더한다 |
+| `xyplane/plot/layout.py` | 여러 축·패널 레이아웃(`settings["layout"]`), 패널 프레임 계산, 오프셋 |
 | `xyplane/ui/mainwindow.py` | 메인 창, 트리(번호 배지, 삭제 undo), 탭 분할, 떨어진 창, 도구 막대, Properties/ANALYSIS 패널, undo(`active_undo_stack`) |
 | `xyplane/ui/sheet.py` | 데이터 시트 탭, 출처 줄, 배율, 고른 셀 통계 |
 | `xyplane/ui/graph.py`, `properties.py`, `picker.py` | 그래프 탭, Properties, 그래프 선택판 |
@@ -191,13 +194,13 @@
 ## 7. 남은 결정
 
 - 개발용 Python을 Store판에서 일반 설치판으로 바꿀지(`DESIGN.md` 남은 결정 2).
+- 새 그래프 종류의 임시 정의, 3D 보기 각도와 글자 크기, Free 격자 스냅(`DESIGN.md` 남은 결정 3).
 
 ## 8. 알려진 작은 문제
 
 - 작업표시줄·시작메뉴·바탕화면용 앱 아이콘은 `tools/app_icon.py`로 생성한 최종안(원본 4분할 종이비행기 `3.70x` 기수 `912, 128` + 우하단 `536, 623` 각진 `XY` + 배경색 윤곽선; `16`–`32px` 바깥쪽 `24px`, `48px` 이상 바깥쪽 `16px`)을 `branding/windows/xyplane-light.ico`(`16`–`256px` 7프레임)에 적용했다. 다음 exe 빌드 뒤 실제 Windows 작업표시줄·시작메뉴·바탕화면 바로가기에서의 표시를 확인한다.
 - L16 9–15인자 등의 Taguchi 기본 배치는 기존 순서를 사용한다. 이번 기준표 반영 범위는 L16 6–8인자다.
 - Overview에서 여러 그래프를 고르면 마지막으로 고른 그래프가 Properties 대상이다.
-- 떨어진 창에는 ANALYSIS 패널과 상태 줄이 없다. 메인 창의 것을 쓴다.
 - 삭제를 undo하면 편집기를 새로 만든다. 시트 선택 같은 편집기 안 상태는 사라진다. 비어서 닫힌 분할 영역은 다시 만들지 않는다.
 - 보드 배율 범위는 10–800%다(시트와 그래프는 25–400%).
 - `.opju`의 사용자 함수와 수식은 가져오지 않는다. 가져오게 되면 `log(`를 `log10(`으로 바꿔야 한다(원래 프로그램은 상용로그).

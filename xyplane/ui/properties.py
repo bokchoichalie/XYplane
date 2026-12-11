@@ -11,6 +11,7 @@ Every section sits in one column that is never wider than the panel."""
 
 import copy
 
+import numpy as np
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
@@ -18,11 +19,13 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget, QWidgetAction,
 )
 
+from xyplane.plot import layout as plot_layout
 from xyplane.plot import scale as axis_scale
 from xyplane.plot import settings as st
 from xyplane.plot.data import ColumnIndex, resolve
 from xyplane.plot.render import _draw_markers, _pen
-from xyplane.plot.statistical import PLOT_KINDS
+from xyplane.plot import kinds as plot_kinds
+from xyplane.plot.statistical import is_stat_kind
 from xyplane.ui import theme
 from xyplane.ui.color_picker import COLOR_PRESETS, ColorPalette, ColorPicker, preset_colors
 from xyplane.ui.kit import (
@@ -59,11 +62,15 @@ SERIES_KEYS = {
     "Error bars": tuple(k for k in ("err_show", "err_style", "err_dir", "err_cap", "err_width", "err_color")),
     "Symbol": ("marker", "markersize", "marker_fill", "marker_pattern"),
     "Line": ("linewidth", "dash"),
+    "Drop lines": ("drop_to", "drop_width", "drop_dash"),
     "Fill": ("opacity", "fill_pattern"),
-    "Columns": ("bar_width",),
-    "Border": ("linewidth",),
+    "Columns": ("bar_width", "bar_dir", "stack"),
+    "Border": ("border_color", "border_width", "border_dash"),
     "Color": ("color", "marker_color"),
 }
+BAR_DIR_LABELS = {"vertical": "Vertical (Column)", "horizontal": "Horizontal (Bar)"}
+BORDER_COLOR_LABELS = {"black": "Black", "series": "Series color", "none": "None"}
+DROP_TO_LABELS = {"x": "X axis", "y": "Y axis", "both": "Both axes"}
 PLACE_LABELS = {"inside_top_left": "Inside top left", "inside_top_right": "Inside top right",
                 "inside_bottom_right": "Inside bottom right", "outside_left": "Outside left",
                 "outside_right": "Outside right"}
@@ -75,6 +82,14 @@ LABEL_FORMAT_LABELS = {
     "engineering": "Engineering",
     "thousands": "Thousands",
 }
+
+
+def _type_reason(ptype, columns):
+    """Why a plot type tile is dimmed, or "". A type this graph can draw already needs only what it needs
+    beyond X and Y: a second Y or a Label column."""
+    if ptype.kind in st.KINDS and ptype.needs not in ("y2", "label"):
+        return ""
+    return unavailable_reason(ptype, columns)
 
 
 def annotation_path(settings, ann_id, *tail):
@@ -734,11 +749,13 @@ class PropertiesPanel(QWidget):
         row = QHBoxLayout(bottom)
         row.setContentsMargins(8, 8, 8, 8)
         row.setSpacing(6)
-        row.addWidget(ElidedLabel("Copy graph format", color=theme.TEXT2, px=12))
+        # The label gives way first; the buttons keep the width their text needs.
+        row.addWidget(ElidedLabel("Copy graph format", color=theme.TEXT2, px=12, fill=True), 1)
         self.copy_seg = SegmentedButton(["Style", "All"], mode="press", equal=True)
         self.copy_seg.setAccessibleName("Copy graph format")
+        self.copy_seg.setMinimumWidth(self.copy_seg.sizeHint().width())
         self.copy_seg.activated.connect(lambda i: self.copy_format("style" if i == 0 else "all"))
-        row.addWidget(self.copy_seg, 1)
+        row.addWidget(self.copy_seg)
         self.paste = push_button("Paste", height=26, pad=4)
         self.paste.setFixedWidth(60)
         self.paste.setAccessibleName("Paste graph format")
@@ -810,18 +827,24 @@ class PropertiesPanel(QWidget):
             return f"{ed.graph.name} › Layer 1"
         if t[0] == "all_series":
             names = [s.get("name") or s.get("y", "") for s in ed.graph.settings.get("series", [])
-                     if isinstance(s, dict) and int(s.get("layer", 0) or 0) == 0]
+                     if st.in_view(ed.graph.settings, s)]
             return "Layer 1 › " + ", ".join(names)
         if t[0] == "series":
             ser = ed.graph.settings["series"][t[1]]
             book, sheet = resolve(ser, ed.project)[:2]
             book_name = book.name if book is not None else ser.get("book", "")
             sheet_name = sheet.name if sheet is not None else ser.get("sheet", "")
-            parts = ["Layer 1", book_name, sheet_name]
+            parts = [f"Layer {self._layer_of_series(ser) + 1}", book_name, sheet_name]
             if self._current_section() == "Points":
                 parts.append(f"Point {self._point_n}")
             return " › ".join(parts)
+        if t[0] == "axis":
+            return f"Layer {st.split_axis(t[1])[0] + 1}"
         return "Layer 1"
+
+    def _layer_of_series(self, ser):
+        """The layer a series is drawn on: 0 unless the graph has a layout."""
+        return int(ser.get("layer", 0) or 0) if st.active_layout(self.editor.graph.settings) else 0
 
     def _current_section(self):
         return self._last_section.get(self.editor.target[0])
@@ -837,11 +860,20 @@ class PropertiesPanel(QWidget):
             # The sections follow what the series draw, so a new plot type adds or drops sections.
             kind = tuple(sorted({st.canon_kind(s.get("kind") or all_s.get("kind"))
                                  for s in self.editor.graph.settings.get("series", [])
-                                 if isinstance(s, dict) and int(s.get("layer", 0) or 0) == 0}))
-        return (t, kind)
+                                 if st.in_view(self.editor.graph.settings, s)}))
+        elif t[0] == "frame":
+            # A registered kind adds its own sections to the Frame.
+            kind = self._registered_kind()
+        layout = st.active_layout(self.editor.graph.settings)
+        # The layout decides which axes follow another axis and which sections the Frame has.
+        return (t, kind, layout["kind"] if layout else None)
+
+    def _registered_kind(self):
+        spec = self.editor.graph.settings.get("stat_plot")
+        return plot_kinds.get(spec.get("kind")) if isinstance(spec, dict) else None
 
     def _rebuild(self, key):
-        target, kind = key
+        target, kind = key[:2]
         self._built_for = key
         self.setUpdatesEnabled(False)
         try:
@@ -890,12 +922,17 @@ class PropertiesPanel(QWidget):
         if k == "page":
             return [("Page", self._page)]
         if k == "frame":
-            return [("Frame", self._frame), ("Position", self._position)]
+            out = [("Frame", self._frame), ("Position", self._position)]
+            if st.active_layout(self.editor.graph.settings):
+                out.append(("Layout", self._layout))
+            if kind is not None and kind.sections is not None:
+                out += list(kind.sections(self.editor))
+            return out
         if k == "axis":
             ax = target[1]
             out = [("Scale", lambda s: self._axis_scale(s, ax)), ("Title", lambda s: self._axis_title(s, ax)),
                    ("Ticks", lambda s: self._axis_ticks(s, ax)), ("Labels", lambda s: self._axis_labels(s, ax))]
-            if ax in ("x", "y"):
+            if st.split_axis(ax)[1] in ("x", "y"):
                 out.append(("Grid", lambda s: self._axis_grid(s, ax)))
             return out
         if k == "legend":
@@ -903,27 +940,34 @@ class PropertiesPanel(QWidget):
         if k == "all_series":
             kinds = set(kind or ())
             out = [("Series", self._all_series_list), ("Plot type", self._all_series_type), ("Color", self._all_series_color)]
-            if kinds & {"scatter", "line+symbol"}:
+            if kinds & set(st.SYMBOL_KINDS):
                 out.append(("Symbol", self._all_series_symbol))
-            if kinds & {"line", "line+symbol", "area"}:
+            if kinds & set(st.LINE_KINDS):
                 out.append(("Line", self._all_series_line))
-            if kinds & {"column", "bar"}:
+            if "drop_lines" in kinds:
+                out.append(("Drop lines", self._all_series_drop))
+            if kinds & set(st.COLUMN_KINDS):
                 out.append(("Columns", self._all_series_columns))
-            if kinds & {"area"}:
+                out.append(("Border", self._all_series_border))
+            if kinds & set(st.FILL_KINDS):
                 out.append(("Fill", self._all_series_fill))
-            out.append(("Error bars", self._all_series_errors))
+            if not kinds or kinds - set(st.NO_ERROR_KINDS):
+                out.append(("Error bars", self._all_series_errors))
             return out
         if k == "series":
             i = target[1]
-            out = [("Data", lambda s: self._series_data(s, i)), ("Plot type", lambda s: self._series_type(s, i)),
-                   ("Error bars", lambda s: self._series_errors(s, i))]
-            if kind in ("scatter", "line+symbol"):
+            out = [("Data", lambda s: self._series_data(s, i)), ("Plot type", lambda s: self._series_type(s, i))]
+            if kind not in st.NO_ERROR_KINDS:
+                out.append(("Error bars", lambda s: self._series_errors(s, i)))
+            if kind in st.SYMBOL_KINDS:
                 out.append(("Symbol", lambda s: self._series_symbol(s, i)))
-            if kind in ("line", "line+symbol", "area"):
+            if kind in st.LINE_KINDS:
                 out.append(("Line", lambda s: self._series_line(s, i)))
-            if kind in ("column", "bar", "area"):
+            if kind == "drop_lines":
+                out.append(("Drop lines", lambda s: self._series_drop(s, i)))
+            if kind in st.COLUMN_KINDS or kind in st.FILL_KINDS:
                 out.append(("Fill", lambda s: self._series_fill(s, i)))
-            if kind in ("column", "bar"):
+            if kind in st.COLUMN_KINDS:
                 out.append(("Columns", lambda s: self._series_columns(s, i)))
                 out.append(("Border", lambda s: self._series_border(s, i)))
             out.append(("Color", lambda s: self._series_color(s, i)))
@@ -1202,9 +1246,21 @@ class PropertiesPanel(QWidget):
 
     # Axes
 
+    def _lp(self, ax, key):
+        """Settings path of an axis option: layer n of "y2" is 1, its options are stored as `y_<key>`."""
+        layer, base = st.split_axis(ax)
+        return ("layers", layer, f"{base}_{key}")
+
+    def _label_default(self, ax):
+        layer, base = st.split_axis(ax)
+        settings = self.editor.graph.settings
+        layout = st.active_layout(settings)
+        return plot_layout.label_default(layout, plot_layout.layer_count(settings, layout) if layout else 1, layer, base)
+
     def _axis_scale(self, s, ax):
         ed = self.editor
         statistical = ed.scene.statistical
+        base = st.split_axis(ax)[1]
         if statistical and (statistical.probability or statistical.cumulative is not None and ax == "right"):
             if statistical.probability:
                 s.note("Weibull probability paper uses logarithmic time and cumulative probability.")
@@ -1212,8 +1268,13 @@ class PropertiesPanel(QWidget):
                 s.note("The cumulative percentage runs from 0 to 100.")
             s.button("Rescale", lambda: ed.rescale(ax if ax in ("x", "y") else "both"))
             return
-        if ax in ("top", "right"):
-            s.note(f"This axis follows the {'X' if ax == 'top' else 'Y'} axis.")
+        if base in ("top", "right"):
+            s.note(f"This axis follows the {'X' if base == 'top' else 'Y'} axis.")
+            return
+        linked = ed.scene.axes[ax].link if ax in ed.scene.axes else ""
+        if linked:
+            s.note(f"This axis follows the {st.axis_label(linked)}.")
+            s.button("Rescale", lambda: ed.rescale(base))
             return
         scene_axis = lambda: ed.scene.axes[ax]
 
@@ -1221,70 +1282,75 @@ class PropertiesPanel(QWidget):
             a = scene_axis()
             new = [a.lo if lo is None else lo, a.hi if hi is None else hi]
             if axis_scale.valid_range(new, a.scale):
-                ed.set_value(("layers", 0, f"{ax}_range"), new, "Change axis range", key=("range", ax))
+                ed.set_value(self._lp(ax, "range"), new, "Change axis range", key=("range", ax))
 
         s.num("From", lambda: scene_axis().lo, lambda v: put_range(lo=v), -1e300, 1e300, 1, 6)
         s.num("To", lambda: scene_axis().hi, lambda v: put_range(hi=v), -1e300, 1e300, 1, 6)
-        step_path = ("layers", 0, f"{ax}_step")
+        step_path = self._lp(ax, "step")
         s.num("Step", lambda: self._get(step_path, 0.0) or scene_axis().ticks.step,
               lambda v: ed.set_value(step_path, v if v > 0 else st.DELETE, "Change tick step"), 0, 1e300, 1, 6)
-        self._cmb(s, "Type", list(SCALE_LABELS.items()), ("layers", 0, f"{ax}_scale"), "linear", "Change axis scale")
-        self._chk(s, "Reverse", ("layers", 0, f"{ax}_reverse"), False, "Reverse axis direction", "High to low")
+        self._cmb(s, "Type", list(SCALE_LABELS.items()), self._lp(ax, "scale"), "linear", "Change axis scale")
+        self._chk(s, "Reverse", self._lp(ax, "reverse"), False, "Reverse axis direction", "High to low")
         s.button("Rescale", lambda: ed.edit(
-            "Rescale axis", lambda d: [st.set_path(d, ("layers", 0, f"{ax}_{k}"), st.DELETE) for k in ("range", "step")]))
+            "Rescale axis", lambda d: [st.set_path(d, self._lp(ax, k), st.DELETE) for k in ("range", "step")]))
 
     def _axis_title(self, s, ax):
         ed = self.editor
-        path = ("layers", 0, f"{ax}_title")
+        path = self._lp(ax, "title")
         s.text("Text", lambda: self._get(path, ed.scene.axes[ax].title if ed.scene else ""),
                lambda v: ed.set_value(path, v, "Change axis title"), "Automatic")
         self._num(s, "Size", ("text", "title_pt"), st.DEFAULTS["text"]["title_pt"], 4, 100, 1, 1, " pt", "Change title size")
         s.button("Automatic title", lambda: ed.set_value(path, st.DELETE, "Reset axis title"))
 
     def _axis_ticks(self, s, ax):
-        self._chk(s, "Axis line", ("layers", 0, f"{ax}_line"), True, "Show axis line", "Show")
-        self._chk(s, "Ticks", ("layers", 0, f"{ax}_ticks"), True, "Show ticks", "Show")
-        self._cmb(s, "Direction", list(TICK_DIR_LABELS.items()), ("layers", 0, f"{ax}_tick_dir"), "in",
-                  "Change tick direction")
-        self._num(s, "Minor ticks", ("layers", 0, f"{ax}_minor"), 1, 0, 9, 1, 0, text="Change minor ticks")
+        lp = lambda key: self._lp(ax, key)
+        self._chk(s, "Axis line", lp("line"), True, "Show axis line", "Show")
+        self._chk(s, "Ticks", lp("ticks"), True, "Show ticks", "Show")
+        self._cmb(s, "Direction", list(TICK_DIR_LABELS.items()), lp("tick_dir"), "in", "Change tick direction")
+        self._num(s, "Minor ticks", lp("minor"), 1, 0, 9, 1, 0, text="Change minor ticks")
         d = st.DEFAULTS["ticks"]
         self._num(s, "Major length", ("ticks", "major_pt"), d["major_pt"], 0, 40, 1, 1, " pt")
         self._num(s, "Minor length", ("ticks", "minor_pt"), d["minor_pt"], 0, 40, 1, 1, " pt")
         self._num(s, "Width", ("ticks", "width_pt"), d["width_pt"], 0, 10, 0.25, 2, " pt", "Change tick width")
         s.color("Color",
-                lambda: self._get(("layers", 0, f"{ax}_tick_color"), "")
+                lambda: self._get(lp("tick_color"), "") or self._axis_color(ax)
                 or self._get(("frame", "color"), st.DEFAULTS["frame"]["color"]),
-                self._put(("layers", 0, f"{ax}_tick_color"), "Change tick color"))
+                self._put(lp("tick_color"), "Change tick color"))
+
+    def _axis_color(self, ax):
+        """The color of an axis that takes its series color (Double Y, Multiple Y Axes), or ''."""
+        scene = self.editor.scene
+        return scene.axes[ax].color if scene is not None and ax in scene.axes else ""
 
     def _axis_labels(self, s, ax):
-        self._chk(s, "Show", ("layers", 0, f"{ax}_labels"), ax in ("x", "y"), "Show tick labels", "Labels")
-        self._cmb(s, "Format", list(LABEL_FORMAT_LABELS.items()), ("layers", 0, f"{ax}_label_format"), "decimal",
-                  "Change label format")
+        lp = lambda key: self._lp(ax, key)
+        self._chk(s, "Show", lp("labels"), self._label_default(ax), "Show tick labels", "Labels")
+        self._cmb(s, "Format", list(LABEL_FORMAT_LABELS.items()), lp("label_format"), "decimal", "Change label format")
         self._cmb(s, "Decimals", [(-1, "Auto")] + [(n, str(n)) for n in range(7)],
-                  ("layers", 0, f"{ax}_label_decimals"), -1, "Change label decimals")
+                  lp("label_decimals"), -1, "Change label decimals")
         self._num(s, "Size", ("text", "tick_pt"), st.DEFAULTS["text"]["tick_pt"], 4, 100, 1, 1, " pt", "Change label size")
         self._num(s, "Gap", ("ticks", "label_gap_pt"), st.DEFAULTS["ticks"]["label_gap_pt"], 0, 60, 1, 1, " pt")
-        self._num(s, "Rotation", ("layers", 0, f"{ax}_label_rotation"), 0.0, -90.0, 90.0, 15.0, 0, " °",
-                  "Change label rotation")
+        self._num(s, "Rotation", lp("label_rotation"), 0.0, -90.0, 90.0, 15.0, 0, " °", "Change label rotation")
         s.color("Color",
-                lambda: self._get(("layers", 0, f"{ax}_label_color"), "")
+                lambda: self._get(lp("label_color"), "") or self._axis_color(ax)
                 or self._get(("text", "color"), st.DEFAULTS["text"]["color"]),
-                self._put(("layers", 0, f"{ax}_label_color"), "Change label color"))
-        self._chk(s, "Bold", ("layers", 0, f"{ax}_label_bold"), False, "Change label weight")
-        self._chk(s, "Italic", ("layers", 0, f"{ax}_label_italic"), False, "Change label slant")
+                self._put(lp("label_color"), "Change label color"))
+        self._chk(s, "Bold", lp("label_bold"), False, "Change label weight")
+        self._chk(s, "Italic", lp("label_italic"), False, "Change label slant")
 
     def _axis_grid(self, s, ax):
         d = st.AXIS_DEFAULTS
-        self._chk(s, "Major", ("layers", 0, f"{ax}_grid_major"), False, "Show major grid", "Show")
-        self._clr(s, "Major color", ("layers", 0, f"{ax}_grid_major_color"), d["grid_major_color"])
-        self._cmb(s, "Major style", list(DASH_LABELS.items()), ("layers", 0, f"{ax}_grid_major_dash"),
+        lp = lambda key: self._lp(ax, key)
+        self._chk(s, "Major", lp("grid_major"), False, "Show major grid", "Show")
+        self._clr(s, "Major color", lp("grid_major_color"), d["grid_major_color"])
+        self._cmb(s, "Major style", list(DASH_LABELS.items()), lp("grid_major_dash"),
                   d["grid_major_dash"], "Change major grid style")
-        self._num(s, "Major width", ("layers", 0, f"{ax}_grid_major_width"), d["grid_major_width"], 0.1, 10.0, 0.25, 2, " pt")
-        self._chk(s, "Minor", ("layers", 0, f"{ax}_grid_minor"), False, "Show minor grid", "Show")
-        self._clr(s, "Minor color", ("layers", 0, f"{ax}_grid_minor_color"), d["grid_minor_color"])
-        self._cmb(s, "Minor style", list(DASH_LABELS.items()), ("layers", 0, f"{ax}_grid_minor_dash"),
+        self._num(s, "Major width", lp("grid_major_width"), d["grid_major_width"], 0.1, 10.0, 0.25, 2, " pt")
+        self._chk(s, "Minor", lp("grid_minor"), False, "Show minor grid", "Show")
+        self._clr(s, "Minor color", lp("grid_minor_color"), d["grid_minor_color"])
+        self._cmb(s, "Minor style", list(DASH_LABELS.items()), lp("grid_minor_dash"),
                   d["grid_minor_dash"], "Change minor grid style")
-        self._num(s, "Minor width", ("layers", 0, f"{ax}_grid_minor_width"), d["grid_minor_width"], 0.1, 10.0, 0.25, 2, " pt")
+        self._num(s, "Minor width", lp("grid_minor_width"), d["grid_minor_width"], 0.1, 10.0, 0.25, 2, " pt")
 
     # Legend
 
@@ -1422,8 +1488,9 @@ class PropertiesPanel(QWidget):
         s.combo(label, items, lambda: self._series_style_default(i, key), self._put(path, f"Change {label.lower()}"))
 
     def _layer0(self):
-        return [(i, s) for i, s in enumerate(self.editor.graph.settings.get("series", []))
-                if isinstance(s, dict) and int(s.get("layer", 0) or 0) == 0]
+        """The series the graph draws: those of layer 0, or all of them when the graph has a layout."""
+        settings = self.editor.graph.settings
+        return [(i, s) for i, s in enumerate(settings.get("series", [])) if st.in_view(settings, s)]
 
     def _own_keys(self, i, keys):
         style = self.editor.graph.settings["series"][i].get("style")
@@ -1493,18 +1560,20 @@ class PropertiesPanel(QWidget):
         rows.setSpacing(0)
         s.add(host)
         previous = None
-        every_key = ("kind",) + tuple(k for name, keys in SERIES_KEYS.items() if name != "Border" for k in keys)
+        every_key = ("kind",) + tuple(k for keys in SERIES_KEYS.values() for k in keys)
 
         def summary(i, ser):
             style = st.series_style(ser, i, all_series=ed.graph.settings.get("all_series"))
             kind = st.canon_kind(ser.get("kind") or (ed.graph.settings.get("all_series") or {}).get("kind"))
             parts = []
-            if kind in ("scatter", "line+symbol"):
+            if kind in st.SYMBOL_KINDS:
                 parts.append(f"{MARKER_LABELS.get(style['marker'], style['marker'])} {style['markersize']:g} pt")
-            if kind in ("line", "line+symbol", "area"):
+            if kind in st.LINE_KINDS:
                 dash = "" if style["dash"] == "solid" else SERIES_DASH_LABELS[style["dash"]].lower() + " "
                 parts.append(f"{dash}line {style['linewidth']:g} pt")
-            if kind in ("column", "bar"):
+            if kind == "drop_lines":
+                parts.append(f"drop to {DROP_TO_LABELS[style['drop_to']].lower()}")
+            if kind in st.COLUMN_KINDS:
                 parts.append(f"width {style['bar_width']:g}%")
             return st.KIND_LABELS[kind] + (" · " + ", ".join(parts) if parts else ""), style["color"]
 
@@ -1515,7 +1584,7 @@ class PropertiesPanel(QWidget):
             return f"{book.name} / {sheet.name} · {y.name if y is not None else ser.get('y', '')}"
 
         def own_labels(i):
-            names = [name for name, keys in SERIES_KEYS.items() if name != "Border" and self._own_keys(i, keys)]
+            names = [name for name, keys in SERIES_KEYS.items() if self._own_keys(i, keys)]
             if self._kind_is_own(i):
                 names.insert(0, "Plot type")
             return names
@@ -1588,15 +1657,14 @@ class PropertiesPanel(QWidget):
         tiles = []
 
         def change(ptype):
-            if ptype.kind in PLOT_KINDS:
+            if is_stat_kind(ptype.kind) or st.is_layout_kind(ptype.kind):
                 self._convert_series_plot(first, ptype)
                 return
 
             def fn(settings):
                 st.set_path(settings, ("all_series", "kind"), ptype.kind)
-                for ser in settings.get("series", []):
-                    if isinstance(ser, dict):
-                        ser["kind"] = ptype.kind
+                self._set_kinds(settings, [n for n, ser in enumerate(settings.get("series", [])) if isinstance(ser, dict)],
+                                ptype.kind)
             ed.edit("Change all series plot type", fn)
 
         for category in CATEGORIES:
@@ -1622,11 +1690,12 @@ class PropertiesPanel(QWidget):
         def load():
             columns = self._plot_source(first)[2] if self._layer0() else []
             current = self._all_kind()
+            layout = st.active_layout(ed.graph.settings)
             for ptype, tile in tiles:
-                reason = "" if ptype.kind in st.KINDS else unavailable_reason(ptype, columns)
+                reason = _type_reason(ptype, columns)
                 tile.set_available(not reason, reason)
                 tile.blockSignals(True)
-                tile.setChecked(ptype.kind == current)
+                tile.setChecked(ptype.kind == current or (layout is not None and ptype.kind == layout["kind"]))
                 tile.blockSignals(False)
         s.loaders.append(load)
         load()
@@ -1818,7 +1887,39 @@ class PropertiesPanel(QWidget):
 
     def _all_series_columns(self, s):
         self._all_num(s, "Width", "bar_width", st.BAR_WIDTH_DEFAULT, 1, 100, 5, 0, " %")
-        s.note("Columns take this share of the space between points.")
+        s.note("Columns take this share of the space between points. Grouped Columns share one width.")
+        s.combo("Direction", list(BAR_DIR_LABELS.items()), lambda: self._all_get("bar_dir", "vertical"),
+                self._put(self._all_style_path("bar_dir"), "Change all series column direction"))
+        s.check("Stack", lambda: self._all_get("stack", False),
+                self._put(self._all_style_path("stack"), "Change all series column stacking"), "Stack on the series before")
+
+    def _listed_borders(self):
+        stored = self._get(("all_series", "borders"), None)
+        out = [st.canon_series_dash(d) for d in stored] if isinstance(stored, list) else []
+        return out or ["solid"]
+
+    def _all_series_border(self, s):
+        s.combo("Color", list(BORDER_COLOR_LABELS.items()), lambda: self._all_get("border_color", "black"),
+                self._put(self._all_style_path("border_color"), "Change all series border color"))
+        self._all_num(s, "Width", "border_width", 0.5, 0, 10, 0.25, 2, " pt")
+        s.note("Series take these border styles in turn, like the line styles.")
+
+        def sample(p, rect, entry, j):
+            p.setPen(_pen("#000000", 1.5, entry))
+            p.setBrush(QColor(self._tint(j)))
+            p.drawRect(rect.adjusted(2, 1, -2, -1))
+
+        self._turn_list(
+            s, "border style", self._listed_borders,
+            lambda entries: self._put_all_list("borders", entries, ("border_dash",), "Change all series border styles"),
+            [("Style", list(SERIES_DASH_LABELS.items()), lambda e: e, lambda e, v: v)], sample)
+
+    def _all_series_drop(self, s):
+        s.combo("Drop to", list(DROP_TO_LABELS.items()), lambda: self._all_get("drop_to", "x"),
+                self._put(self._all_style_path("drop_to"), "Change all series drop lines"))
+        self._all_num(s, "Width", "drop_width", 0.5, 0.05, 10, 0.25, 2, " pt")
+        s.combo("Style", list(SERIES_DASH_LABELS.items()), lambda: st.canon_series_dash(self._all_get("drop_dash", "dash")),
+                self._put(self._all_style_path("drop_dash"), "Change all series drop line style"))
 
     def _all_series_fill(self, s):
         self._all_num(s, "Opacity", "opacity", 1.0, 0, 1, 0.1, 2)
@@ -1827,7 +1928,57 @@ class PropertiesPanel(QWidget):
 
     def _all_series_errors(self, s):
         s.note("Error bars are drawn for series that have a YErr column.")
+        add = s.button("Add error columns to every series", self._add_error_columns)
+        add.set_tip("Each series uses the first YErr column to the right of its Y column")
+
+        def load():
+            add.setVisible(any(self._error_candidate(i, ser) is not None for i, ser in self._layer0()))
+        s.loaders.append(load)
+        load()
         self._error_rows(s, self._all_get, self._all_style_path, "all series ")
+
+    def _error_candidate(self, i, ser):
+        """The YErr column that series `ser` would take: the first one right of its Y column in the same sheet,
+        before the next Y column. None when the series has an error column already, cannot take one, or the
+        sheet has none."""
+        if st.draw_kind(*self._kind_and_style(i, ser)) in st.NO_ERROR_KINDS:
+            return None
+        _, sheet, _, ycol, ecol = resolve(ser, self.editor.project)
+        if ecol is not None or sheet is None or ycol is None:
+            return None
+        cols = list(sheet.columns)
+        start = next((n for n, c in enumerate(cols) if c.id == ycol.id), None)
+        if start is None:
+            return None
+        for c in cols[start + 1:]:
+            if c.role == "Y":
+                return None
+            if c.role == "YErr" and c.is_numeric:
+                return c
+        return None
+
+    def _kind_and_style(self, i, ser):
+        all_s = self.editor.graph.settings.get("all_series")
+        kind = st.canon_kind(ser.get("kind") or (all_s or {}).get("kind"))
+        return kind, st.series_style(ser, i, kind, all_series=all_s)
+
+    def _add_error_columns(self):
+        plan = [(i, c) for i, ser in self._layer0() if (c := self._error_candidate(i, ser)) is not None]
+        total = len(self._layer0())
+        if not plan:
+            self.editor.main_window.status_message("No series has a YErr column to the right of its Y column")
+            return
+
+        def fn(settings):
+            hidden = ((settings.get("all_series") or {}).get("style") or {}).get("err_show") is False
+            for i, col in plan:
+                ser = settings["series"][i]
+                ser["y_err"], ser["y_err_id"] = col.name, col.id
+                if hidden:
+                    # A column added on purpose shows even when All series hides error bars.
+                    ser.setdefault("style", {})["err_show"] = True
+        if self.editor.edit("Add error columns to every series", fn):
+            self.editor.main_window.status_message(f"Added error columns to {len(plan)} of {total} series")
 
     def _error_rows(self, s, get, path_of, who=""):
         """Show, direction, style, cap, line width and color, for one series or for All series."""
@@ -1854,17 +2005,19 @@ class PropertiesPanel(QWidget):
         previous = None
 
         def change(ptype):
-            if ptype.kind in PLOT_KINDS:
+            if is_stat_kind(ptype.kind) or st.is_layout_kind(ptype.kind):
                 self._convert_series_plot(i, ptype)
-            else:
-                self.editor.set_value(self._series_path(i, "kind"), ptype.kind, "Change plot type")
+                return
+            # Grouped Columns stand side by side, so they only make sense for every series of the layer together.
+            targets = [n for n, _ in self._layer0()] if ptype.kind == "grouped_columns" else [i]
+            self.editor.edit("Change plot type", lambda settings: self._set_kinds(settings, targets, ptype.kind))
 
         def load():
             nonlocal previous
             if s.isHidden():
                 return
             _, _, columns = self._plot_source(i)
-            reasons = tuple("" if t.kind in st.KINDS else unavailable_reason(t, columns) for t in types)
+            reasons = tuple(_type_reason(t, columns) for t in types)
             if reasons == previous:
                 return
             previous = reasons
@@ -1875,6 +2028,8 @@ class PropertiesPanel(QWidget):
                     item.hide()
                     item.deleteLater()
                 current = st.canon_kind(self.editor.graph.settings["series"][i].get("kind"))
+                layout = st.active_layout(self.editor.graph.settings)
+                layout_kind = layout["kind"] if layout else None
                 for category in CATEGORIES:
                     heading = QLabel(category, host)
                     heading.setObjectName("PanelTitle")
@@ -1885,9 +2040,10 @@ class PropertiesPanel(QWidget):
                     grid.setSpacing(4)
                     choices = [(t, reason) for t, reason in zip(types, reasons) if t.category == category]
                     for n, (ptype, reason) in enumerate(choices):
-                        caption = "Changes all series and axes" if ptype.kind in PLOT_KINDS else ""
+                        caption = ("Changes all series and axes"
+                                   if is_stat_kind(ptype.kind) or st.is_layout_kind(ptype.kind) else "")
                         tile = PlotTile(ptype, reason, change, width=64, caption=caption, parent=widget)
-                        if ptype.kind == current:
+                        if ptype.kind == current or ptype.kind == layout_kind:
                             tile.tile.setStyleSheet(tile.tile.styleSheet() +
                                                     f"QToolButton {{border-color: {theme.ACCENT}; background: {theme.ACCENT_BG};}}")
                         grid.addWidget(tile, n // 3, n % 3, Qt.AlignTop | Qt.AlignHCenter)
@@ -1896,6 +2052,25 @@ class PropertiesPanel(QWidget):
                 host.setUpdatesEnabled(True)
 
         s.loaders.append(load)
+
+    def _set_kinds(self, settings, indices, kind):
+        """Give these series the plot type. A type with a second Y or a Label takes the first fitting column of the
+        sheet when the series has none yet."""
+        for n in indices:
+            ser = settings["series"][n]
+            ser["kind"] = kind
+            _, sheet, _, ycol, _ = resolve(ser, self.editor.project)
+            if sheet is None:
+                continue
+            if kind in st.NO_ERROR_KINDS and not ser.get("y2_id"):
+                other = next((c for c in sheet.columns if c.role == "Y" and c.is_numeric
+                              and (ycol is None or c.id != ycol.id)), None)
+                if other is not None:
+                    ser["y2"], ser["y2_id"] = other.name, other.id
+            if kind == "line_series" and not ser.get("label_id"):
+                label = next((c for c in sheet.columns if c.role == "Label"), None)
+                if label is not None:
+                    ser["label"], ser["label_id"] = label.name, label.id
 
     def _plot_source(self, i):
         ed = self.editor
@@ -1918,10 +2093,19 @@ class PropertiesPanel(QWidget):
             return False
 
         def apply(settings):
-            settings["stat_plot"] = replacement["stat_plot"]
-            settings["series"] = []
-            settings["layers"] = [{}]
+            # A layout kind brings series and layers of its own; a statistical kind brings none.
+            # Text size, legend and page width the old layout set go back first, so a new layout sets its own.
+            plot_layout.remove_layout(settings)
+            settings.pop("stat_plot", None)
+            if "stat_plot" in replacement:
+                settings["stat_plot"] = replacement["stat_plot"]
+            settings["series"] = copy.deepcopy(replacement.get("series", []))
+            settings["layers"] = copy.deepcopy(replacement.get("layers", [{}]))
             settings.setdefault("legend", {})["show"] = replacement.get("legend", {}).get("show", True)
+            for key, value in replacement.items():
+                # Settings a registered kind brings, such as its own series defaults.
+                if key not in ("stat_plot", "series", "layers", "legend"):
+                    settings[key] = copy.deepcopy(value)
 
         changed = ed.edit(f"Change plot type to {ptype.label}", apply)
         overview_undo = getattr(ed.parentWidget(), "use_project_undo", None)
@@ -1976,8 +2160,151 @@ class PropertiesPanel(QWidget):
         s.text("Name", lambda: self._get(self._series_path(i, "name"), self._auto_name(i)),
                lambda v: ed.set_value(self._series_path(i, "name"), v.strip() or st.DELETE, "Change series name"),
                self._auto_name(i))
+        layout = st.active_layout(ed.graph.settings)
+        if layout is not None and layout["kind"] in ("double-y", "multi-y", "panels", "stacked-panels"):
+            self._layer_choice(s, i, layout)
 
-        s.info("Y error", lambda: column_name(ser().get("y_err"), found()[4], "None"))
+        kind = self._series_kind(i)
+        if kind in st.NO_ERROR_KINDS:
+            self._column_choice(s, i, "Second Y", "y2", lambda c: c.role == "Y" and c.is_numeric, "None")
+        else:
+            s.info("Y error", lambda: column_name(ser().get("y_err"), found()[4], "None"))
+        if kind == "line_series":
+            self._column_choice(s, i, "Label", "label", lambda c: c.role == "Label", "None")
+            self._color_by_choice(s, i)
+
+    def _color_by_choice(self, s, i):
+        """Color by of a Line Series: a Z column of the sheet, kept as the style key color_by."""
+        ed = self.editor
+        path = self._series_path(i, "style", "color_by")
+        combo = Dropdown()
+        combo.setAccessibleName("Color by")
+
+        def load():
+            _, sheet, _, _, _ = resolve(ed.graph.settings["series"][i], ed.project)
+            current = self._get(path, None)
+            cols = [c for c in (sheet.columns if sheet else []) if c.role == "Z" and c.is_numeric]
+            combo.blockSignals(True)
+            combo.clear()
+            combo.addItem("None", None)
+            for c in cols:
+                combo.addItem(c.name, c.id)
+            combo.setCurrentIndex(max(combo.findData(current), 0))
+            combo.blockSignals(False)
+
+        def put(n):
+            value = combo.itemData(n)
+            ed.set_value(path, st.DELETE if value is None else value, "Change color by")
+        combo.currentIndexChanged.connect(put)
+        s.row("Color by", combo, load)
+
+    def _layer_choice(self, s, i, layout):
+        """Which Y axis (Double Y, Multiple Y Axes) or panel (Panels, Stacked Panels) the series belongs to. The
+        list always offers one more entry than the graph has, to start a new axis or panel."""
+        ed = self.editor
+        word = "Y axis" if layout["kind"] in st.Y_AXIS_LAYOUTS else "Panel"
+        limit = 2 if layout["kind"] == "double-y" else plot_layout.MAX_LAYERS
+        combo = Dropdown()
+        combo.setAccessibleName(word)
+
+        def load():
+            settings = ed.graph.settings
+            count = min(plot_layout.layer_count(settings, layout) + 1, limit)
+            current = plot_layout.clamp_layer(settings["series"][i].get("layer"), count)
+            combo.blockSignals(True)
+            combo.clear()
+            for n in range(count):
+                combo.addItem(f"{word} {n + 1}", n)
+            combo.setCurrentIndex(current)
+            combo.blockSignals(False)
+
+        def put(n):
+            value = combo.itemData(n)
+            if value is not None:
+                ed.edit(f"Change {word.lower()} of series", lambda settings: settings["series"][i].update(layer=int(value)))
+        combo.currentIndexChanged.connect(put)
+        s.row(word, combo, load)
+
+    def _layout(self, s):
+        """Options of the layout: panel grid, histogram bins, series offsets."""
+        ed = self.editor
+        layout = st.active_layout(ed.graph.settings)
+        kind = layout["kind"]
+        put = lambda key, text: self._put(("layout", key), text)
+
+        def put_whole(key, text):
+            return lambda v: ed.set_value(("layout", key), int(round(v)), text)
+
+        def drawn(layer):
+            return [ss for ss in ed.scene.series if ss.layer == layer]
+
+        def now():
+            return st.active_layout(ed.graph.settings) or {"kind": kind}
+        s.info("Type", lambda: plot_layout.LABELS[kind])
+        if kind in st.Y_AXIS_LAYOUTS:
+            s.note("Choose the Y axis of each series in its Data section. Each Y axis has its own entry in Selection.")
+        if kind in ("panels", "stacked-panels", "marginal"):
+            count = lambda: plot_layout.layer_count(ed.graph.settings, now())
+            if kind == "panels":
+                s.num("Columns", lambda: plot_layout.grid_shape(now(), count())[0],
+                      put_whole("cols", "Change panel columns"), 1, plot_layout.MAX_LAYERS, 1, 0)
+            s.num("Gap", lambda: plot_layout.gap_mm(now()), put("gap_mm", "Change panel gap"), 0, 200, 1, 1, " mm")
+        if kind == "stacked-panels":
+            s.check("Share X", lambda: bool(now().get("share_x", True)), put("share_x", "Share the X axis"),
+                    "One X axis for all panels")
+        if kind == "marginal":
+            s.num("Bins", lambda: len(drawn(1)[0].px) if drawn(1) else 10, put_whole("bins", "Change histogram bins"),
+                  1, 200, 1, 0)
+            s.num("Histogram size", lambda: now().get("ratio", plot_layout.MARGINAL_RATIO),
+                  put("ratio", "Change histogram size"), 0.05, 0.5, 0.05, 2)
+            s.button("Automatic bins", lambda: ed.set_value(("layout", "bins"), st.DELETE, "Reset histogram bins"))
+        if kind in st.OFFSET_LAYOUTS:
+            def step(axis):
+                shifts = [ss.shift for ss in ed.scene.series]
+                return shifts[1][axis] - shifts[0][axis] if len(shifts) > 1 else 0.0
+            s.num("X offset", lambda: self._get(("layout", "x_offset"), step(0)), put("x_offset", "Change X offset"),
+                  -1e300, 1e300, 1, 6)
+            s.num("Y offset", lambda: self._get(("layout", "y_offset"), step(1)), put("y_offset", "Change Y offset"),
+                  -1e300, 1e300, 1, 6)
+            s.button("Automatic offsets", lambda: ed.edit("Reset series offsets", lambda d: [
+                st.set_path(d, ("layout", key), st.DELETE) for key in ("x_offset", "y_offset")]))
+            s.note("Series k moves by k times the offset.")
+        s.button("Use one axis set", lambda: ed.edit("Remove layout", plot_layout.remove_layout))
+
+    def _column_choice(self, s, i, label, key, accept, none_text):
+        """A dropdown of the sheet's columns that fit, stored as `key` and `key_id` on the series."""
+        ed = self.editor
+        combo = Dropdown()
+        combo.setAccessibleName(label)
+
+        def load():
+            ser = ed.graph.settings["series"][i]
+            _, sheet, _, ycol, _ = resolve(ser, ed.project)
+            cols = [c for c in (sheet.columns if sheet else []) if accept(c) and (ycol is None or c.id != ycol.id)]
+            current = ColumnIndex(ed.project).find(ser.get(f"{key}_id"), ser.get("book"), ser.get("sheet"), ser.get(key))
+            if current is not None and all(c.id != current.id for c in cols):
+                cols.append(current)
+            combo.blockSignals(True)
+            combo.clear()
+            combo.addItem(none_text, None)
+            for c in cols:
+                combo.addItem(c.name, c.id)
+            combo.setCurrentIndex(0 if current is None else combo.findData(current.id))
+            combo.blockSignals(False)
+
+        def put(n):
+            col = ColumnIndex(ed.project).by_id.get(combo.itemData(n))
+
+            def fn(settings):
+                ser = settings["series"][i]
+                if col is None:
+                    ser.pop(key, None)
+                    ser.pop(f"{key}_id", None)
+                else:
+                    ser[key], ser[f"{key}_id"] = col.name, col.id
+            ed.edit(f"Change {label.lower()}", fn)
+        combo.currentIndexChanged.connect(put)
+        s.row(label, combo, load)
 
     def _series_errors(self, s, i):
         ed = self.editor
@@ -2023,6 +2350,8 @@ class PropertiesPanel(QWidget):
                 ser.pop("y_err_id", None)
             else:
                 ser["y_err"], ser["y_err_id"] = col.name, col.id
+                if ((settings.get("all_series") or {}).get("style") or {}).get("err_show") is False:
+                    ser.setdefault("style", {})["err_show"] = True
         self.editor.edit("Change error bars", fn)
 
     def _series_line(self, s, i):
@@ -2044,12 +2373,44 @@ class PropertiesPanel(QWidget):
 
     def _series_columns(self, s, i):
         self._own_bar(s, i, SERIES_KEYS["Columns"])
+        kind = self._series_kind(i)
+        if kind == "grouped_columns":
+            self._grouped_width(s, i)
+            s.note("Grouped Columns share one width. The columns of a category stand side by side.")
+            return
         self._style_num(s, "Width", i, "bar_width", 1, 100, 5, 0, " %")
         s.note("Columns take this share of the space between points.")
+        if kind in ("column", "bar"):
+            self._style_combo(s, "Direction", i, "bar_dir", list(BAR_DIR_LABELS.items()))
+            path = self._series_path(i, "style", "stack")
+            s.check("Stack", lambda: bool(self._series_style_default(i, "stack")), self._put(path, "Change column stacking"),
+                    "Stack on the series before")
+
+    def _series_kind(self, i):
+        return self._kind_and_style(i, self.editor.graph.settings["series"][i])[0]
+
+    def _grouped_width(self, s, i):
+        """The width of Grouped Columns goes to every grouped series, so the group keeps one column width."""
+        def put(value):
+            def fn(settings):
+                all_kind = (settings.get("all_series") or {}).get("kind")
+                for ser in settings["series"]:
+                    if isinstance(ser, dict) and st.canon_kind(ser.get("kind") or all_kind) == "grouped_columns":
+                        ser.setdefault("style", {})["bar_width"] = value
+            self.editor.edit("Change grouped columns width", fn, key=("set", "grouped", "bar_width"))
+        s.num("Width", lambda: self._series_style_default(i, "bar_width"), put, 1, 100, 5, 0, " %")
 
     def _series_border(self, s, i):
         self._own_bar(s, i, SERIES_KEYS["Border"])
-        self._style_num(s, "Border width", i, "linewidth", 0, 10, 0.25, 2, " pt")
+        self._style_combo(s, "Color", i, "border_color", list(BORDER_COLOR_LABELS.items()))
+        self._style_num(s, "Width", i, "border_width", 0, 10, 0.25, 2, " pt")
+        self._style_combo(s, "Style", i, "border_dash", list(SERIES_DASH_LABELS.items()))
+
+    def _series_drop(self, s, i):
+        self._own_bar(s, i, SERIES_KEYS["Drop lines"])
+        self._style_combo(s, "Drop to", i, "drop_to", list(DROP_TO_LABELS.items()))
+        self._style_num(s, "Width", i, "drop_width", 0.05, 10, 0.25, 2, " pt")
+        self._style_combo(s, "Style", i, "drop_dash", list(SERIES_DASH_LABELS.items()))
 
     def _series_color(self, s, i):
         """The series color: presets, shades of it, fine steps and the free picker. The symbol follows the color."""
@@ -2152,8 +2513,11 @@ class PropertiesPanel(QWidget):
             if not (0 <= i < len(series_list)):
                 return
             ser = series_list[i]
-            ss = ed.scene.series_by_index(i) if ed.scene else None
-            count = len(ss.px) if ss is not None else 1
+            # A Line Series draws one curve per label; a point is named by its sheet row, which is what a click on
+            # the graph reports too.
+            parts = ed.scene.series_parts(i) if ed.scene else []
+            count = max((int(p.rows.max()) + 1 if p.rows is not None and len(p.rows) else len(p.px) for p in parts),
+                        default=1)
             pt_spin.blockSignals(True)
             pt_spin.setRange(1, max(1, count))
             pt_spin.blockSignals(False)
@@ -2163,15 +2527,24 @@ class PropertiesPanel(QWidget):
             override = styles.get(idx_key) if isinstance(styles.get(idx_key), dict) else {}
             base = st.series_style(ser, i, all_series=ed.graph.settings.get("all_series"))
 
-            default_color = base["color"] if st.canon_kind(ser.get("kind")) in ("column", "bar") else base["marker_color"]
+            default_color = base["color"] if st.canon_kind(ser.get("kind")) in st.COLUMN_KINDS else base["marker_color"]
             palette.set_color(override.get("color", default_color))
 
             self._point_n = cur_idx() + 1
             self.path.setText(self._path_text())
-            data = ss.data if ss is not None else None
-            for label, values in ((x_lbl, getattr(data, "x", None)), (y_lbl, getattr(data, "y", None))):
-                n = cur_idx()
-                label.setText(f"{values[n]:.6g}" if values is not None and 0 <= n < len(values) else "")
+            at = None
+            for part in parts:
+                if part.rows is None:
+                    local = cur_idx() if 0 <= cur_idx() < len(part.px) else None
+                else:
+                    found = np.flatnonzero(part.rows == cur_idx())
+                    local = int(found[0]) if found.size else None
+                if local is not None:
+                    at = (part, local)
+                    break
+            # The drawn data of Offset Lines and Waterfall carries the shift of its curve; the sheet does not.
+            for label, axis, values in ((x_lbl, 0, "x"), (y_lbl, 1, "y")):
+                label.setText(f"{getattr(at[0].data, values)[at[1]] - at[0].shift[axis]:.6g}" if at else "")
             state_lbl.setText("This point has its own style." if override else "This point uses the series style.")
 
             size_spin.blockSignals(True)

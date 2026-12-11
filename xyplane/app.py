@@ -6,7 +6,7 @@ from pathlib import Path
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
-from xyplane import crashlog
+from xyplane import crashlog, prefs
 from xyplane.model import Book, Column, Folder, Project, Sheet
 from xyplane.ui import theme
 from xyplane.ui.splash import SplashScreen
@@ -72,6 +72,40 @@ def open_startup_arg(window, argv):
     return False
 
 
+def last_recent_path():
+    """The first entry of the recent list, or None. Read it before building a window: the window prunes
+    missing files from the list, which would make an older project look like the last one."""
+    recent = prefs.recent_files()
+    return Path(recent[0]) if recent else None
+
+
+def reopen_last_project(window, path):
+    """Reopen the project `path` (from last_recent_path). Return False and keep the current project on any
+    problem."""
+    if path is None:
+        return False
+    path = Path(path)
+    # Data files in the recent list are not projects, so only .xyp is reopened.
+    if path.suffix.lower() != ".xyp":
+        return False
+    if not path.is_file():
+        window.status_message(f"Could not reopen {path.name}: file not found.")
+        return False
+    # A modal dialog must not open at startup, so a bad file goes to the status bar.
+    return bool(window.open_project(
+        path, on_error=lambda p, text: window.status_message(f"Could not reopen {Path(p).name}: {text}")))
+
+
+def open_startup_project(window, argv, last_path):
+    """Open what the program starts with. Priority: a file on the command line, a recovered backup, the last
+    project. Without any of them the starter project stays."""
+    if startup_file_arg(argv) is not None:
+        return open_startup_arg(window, argv)
+    if window.check_recovery():
+        return True
+    return reopen_last_project(window, last_path)
+
+
 def main():
     if sys.platform == "win32":
         # Without its own AppUserModelID, Windows groups the window under
@@ -95,6 +129,7 @@ def main():
         step("Starting…", 5)
         step("Loading interface…", 25)
         step("Preparing the project…", 60)
+        last_path = last_recent_path()
         window = build_window()
         window._persist_window_state = True
         window.restore_window_state()
@@ -108,8 +143,10 @@ def main():
 
     step("Ready", 100)
     splash.finish(window)
-    opened_from_cli = open_startup_arg(window, sys.argv)
+    try:
+        open_startup_project(window, sys.argv, last_path)
+    except Exception:
+        crashlog.write_crash_log(*sys.exc_info(), context="startup")
+        window.status_message("Could not open the startup project.")
     window.start_autosave()
-    if not opened_from_cli:
-        window.check_recovery()
     return app.exec()

@@ -15,6 +15,13 @@ class SeriesData:
     err: Optional[np.ndarray]
     xcol: object
     ycol: object
+    # Second Y (Fill Between, Floating Column) and the Label values (Line Series). `rows` and `group` are set on
+    # one curve of a Line Series: the rows of the sheet it holds, its label and its position among the labels.
+    y2: Optional[np.ndarray] = None
+    labels: Optional[np.ndarray] = None
+    rows: Optional[np.ndarray] = None
+    group: Optional[str] = None
+    group_index: int = 0
 
 
 class ColumnIndex:
@@ -87,7 +94,25 @@ def resolve_series(index, s):
     if ecol is not None and ecol.is_numeric:
         err = np.abs(ecol.values)
     n = min(len(x), len(y))
-    return SeriesData(x[:n], y[:n], None if err is None else _fit(err, n), xcol, ycol)
+    y2 = None
+    y2col = index.find(s.get("y2_id"), s.get("book"), s.get("sheet"), s.get("y2"))
+    if y2col is not None and y2col.is_numeric:
+        y2 = _fit(y2col.values, n)
+    labels = None
+    lcol = index.find(s.get("label_id"), s.get("book"), s.get("sheet"), s.get("label"))
+    if lcol is not None:
+        raw = lcol.values
+        text = raw if not lcol.is_numeric else np.array(["" if np.isnan(v) else f"{v:g}" for v in raw], dtype=str)
+        labels = _fit_text(text, n)
+    return SeriesData(x[:n], y[:n], None if err is None else _fit(err, n), xcol, ycol, y2, labels)
+
+
+def _fit_text(a, n):
+    if a.dtype.kind not in "USO":
+        a = a.astype(str)
+    if len(a) >= n:
+        return a[:n]
+    return np.concatenate([a, np.full(n - len(a), "", dtype=a.dtype)])
 
 
 def _fit(a, n):

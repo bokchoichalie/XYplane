@@ -4,7 +4,7 @@ Tiles that cannot be drawn from the selected columns are dimmed and say why."""
 from dataclasses import dataclass
 from typing import Callable, Optional
 
-from PySide6.QtCore import QRectF, QSize, Qt
+from PySide6.QtCore import QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
@@ -13,9 +13,11 @@ from PySide6.QtWidgets import (
 
 from xyplane import plot
 from xyplane.model import Graph
+from xyplane.plot import layout as plot_layout
 from xyplane.plot import settings as st
-from xyplane.plot import statistical
+from xyplane.plot import kinds, statistical
 from xyplane.ui import theme
+from xyplane.ui.kit import ColumnChip, SegmentedButton
 
 PLOT48_DIR = theme.ROOT / "icons" / "plot48"
 COLUMNS = 5
@@ -42,7 +44,10 @@ class PlotType:
 
     @property
     def implemented(self):
-        return self.kind is not None
+        """True when the renderer can draw the kind: a series kind, a built-in statistical kind, or one that a
+        module of `xyplane.plot.kinds` registered. The other tiles keep their kind name for that module."""
+        return self.kind is not None and (self.kind in st.KINDS or st.is_layout_kind(self.kind)
+                                          or statistical.is_stat_kind(self.kind))
 
 
 def _t(label, icon, category, kind=None, needs="", plot_id=None):
@@ -53,32 +58,34 @@ PLOT_TYPES = (
     _t("Line", "Line", "2D", "line", "y"),
     _t("Scatter", "Scatter", "2D", "scatter", "y"),
     _t("Line + Symbol", "Line_and_Symbol", "2D", "line+symbol", "y"),
-    _t("Line Series", "Line_Series", "2D", None, "label"),
-    _t("Drop Lines", "Drop_Lines", "2D", None, "y"),
+    _t("Line Series", "Line_Series", "2D", "line_series", "label"),
+    _t("Drop Lines", "Drop_Lines", "2D", "drop_lines", "y"),
     _t("Area", "Area", "2D", "area", "y"),
-    _t("Fill Between", "Fill_Between", "2D", None, "y2"),
+    _t("Fill Between", "Fill_Between", "2D", "fill_between", "y2"),
     _t("Column", "Column", "2D", "column", "y"),
-    _t("Grouped Columns", "Grouped_Columns", "2D", None, "y2"),
-    _t("Floating Column", "Floating_Column", "2D", None, "y2"),
-    _t("Double Y", "Double_Y", "Multi-axis & Panels", None, "y2"),
-    _t("Multiple Y Axes", "Multiple_Y_Axes", "Multi-axis & Panels", None, "y3"),
-    _t("Panels", "Panels", "Multi-axis & Panels", None, "y2"),
-    _t("Stacked Panels", "Stacked_Panels", "Multi-axis & Panels", None, "y2"),
-    _t("Offset Lines", "Offset_Lines", "Multi-axis & Panels", None, "y2"),
-    _t("Waterfall", "Waterfall", "Multi-axis & Panels", None, "y2"),
-    _t("Box", "Box", "Statistics & Quality", None, "y"),
-    _t("Grouped Box", "Grouped_Box", "Statistics & Quality", None, "label"),
-    _t("Violin", "Violin", "Statistics & Quality", None, "y"),
-    _t("Histogram", "Histogram", "Statistics & Quality", None, "y"),
-    _t("Strip", "Strip", "Statistics & Quality", None, "y"),
-    _t("Interval Plot", "Interval_Plot", "Statistics & Quality", None, "y"),
+    _t("Grouped Columns", "Grouped_Columns", "2D", "grouped_columns", "y2"),
+    _t("Floating Column", "Floating_Column", "2D", "floating_column", "y2"),
+    # Tiles of the layout kinds draw through `xyplane.plot.layout`. A tile of any other kind below is on once
+    # a module in `xyplane.plot.kinds` registers its name.
+    _t("Double Y", "Double_Y", "Multi-axis & Panels", "double-y", "y2"),
+    _t("Multiple Y Axes", "Multiple_Y_Axes", "Multi-axis & Panels", "multi-y", "y3"),
+    _t("Panels", "Panels", "Multi-axis & Panels", "panels", "y2"),
+    _t("Stacked Panels", "Stacked_Panels", "Multi-axis & Panels", "stacked-panels", "y2"),
+    _t("Offset Lines", "Offset_Lines", "Multi-axis & Panels", "offset-lines", "y2"),
+    _t("Waterfall", "Waterfall", "Multi-axis & Panels", "waterfall", "y2"),
+    _t("Box", "Box", "Statistics & Quality", "box-plot", "y"),
+    _t("Grouped Box", "Grouped_Box", "Statistics & Quality", "grouped-box", "label"),
+    _t("Violin", "Violin", "Statistics & Quality", "violin", "y"),
+    _t("Histogram", "Histogram", "Statistics & Quality", "histogram", "y"),
+    _t("Strip", "Strip", "Statistics & Quality", "strip", "y"),
+    _t("Interval Plot", "Interval_Plot", "Statistics & Quality", "interval", "y"),
     _t("Pareto", "Pareto", "Statistics & Quality", "pareto"),
     _t("Effects Pareto", "Pareto", "Statistics & Quality", "effects-pareto", plot_id="Effects_Pareto"),
-    _t("Control Chart", "Control_Chart", "Statistics & Quality", None, "y"),
+    _t("Control Chart", "Control_Chart", "Statistics & Quality", "control-chart", "y"),
     _t("Weibull Plot", "Probability_Plot", "Statistics & Quality", "probability"),
-    _t("Q-Q Plot", "Q-Q_Plot", "Statistics & Quality", None, "y"),
-    _t("2D Kernel Density", "2D_Kernel_Density", "Statistics & Quality", None, "y2"),
-    _t("Marginal Plot", "Marginal_Plot", "Statistics & Quality", None, "y"),
+    _t("Q-Q Plot", "Q-Q_Plot", "Statistics & Quality", "qq-plot", "y"),
+    _t("2D Kernel Density", "2D_Kernel_Density", "Statistics & Quality", "kde-2d", "y2"),
+    _t("Marginal Plot", "Marginal_Plot", "Statistics & Quality", "marginal", "y"),
     _t("Scatter Matrix", "Scatter_Matrix", "Statistics & Quality", "scatter-matrix"),
     _t("PCA Scores", "Scatter", "Statistics & Quality", "pca-scores", plot_id="PCA_Scores"),
     _t("PCA Loadings", "Vector", "Statistics & Quality", "pca-loadings", plot_id="PCA_Loadings"),
@@ -88,21 +95,21 @@ PLOT_TYPES = (
     _t("Main Effects", "Line_and_Symbol", "Statistics & Quality", "main-effects", plot_id="Main_Effects"),
     _t("Interaction", "Line_Series", "Statistics & Quality", "interaction", plot_id="Interaction"),
     _t("Response Surface", "3D_Surface", "Statistics & Quality", "surface", plot_id="Response_Surface"),
-    _t("Parallel Plot", "Parallel_Plot", "Statistics & Quality", None, "num3"),
+    _t("Parallel Plot", "Parallel_Plot", "Statistics & Quality", "parallel", "num3"),
     _t("Contour", "Contour", "Contour & 3D", "contour"),
-    _t("Heatmap", "Heatmap", "Contour & 3D", None, "z"),
+    _t("Heatmap", "Heatmap", "Contour & 3D", "heatmap", "z"),
     _t("3D Surface", "3D_Surface", "Contour & 3D", "surface"),
-    _t("3D Scatter", "3D_Scatter", "Contour & 3D", None, "z"),
-    _t("3D Bars", "3D_Bars", "Contour & 3D", None, "z"),
-    _t("3D Trajectory", "3D_Trajectory", "Contour & 3D", None, "z"),
-    _t("3D Vector", "3D_Vector", "Contour & 3D", None, "z"),
-    _t("3D Waterfall", "3D_Waterfall", "Contour & 3D", None, "z"),
-    _t("Polar", "Polar", "Special Coordinates", None, "y"),
-    _t("Polar Contour", "Polar_Contour", "Special Coordinates", None, "z"),
-    _t("Smith Chart", "Smith_Chart", "Special Coordinates", None, "y2"),
-    _t("Ternary", "Ternary", "Special Coordinates", None, "num3"),
-    _t("Ternary Contour", "Ternary_Contour", "Special Coordinates", None, "z"),
-    _t("Vector", "Vector", "Special Coordinates", None, "y2"),
+    _t("3D Scatter", "3D_Scatter", "Contour & 3D", "scatter-3d", "z"),
+    _t("3D Bars", "3D_Bars", "Contour & 3D", "bars-3d", "z"),
+    _t("3D Trajectory", "3D_Trajectory", "Contour & 3D", "trajectory-3d", "z"),
+    _t("3D Vector", "3D_Vector", "Contour & 3D", "vector-3d", "z"),
+    _t("3D Waterfall", "3D_Waterfall", "Contour & 3D", "waterfall-3d", "z"),
+    _t("Polar", "Polar", "Special Coordinates", "polar", "y"),
+    _t("Polar Contour", "Polar_Contour", "Special Coordinates", "polar-contour", "z"),
+    _t("Smith Chart", "Smith_Chart", "Special Coordinates", "smith", "y2"),
+    _t("Ternary", "Ternary", "Special Coordinates", "ternary", "num3"),
+    _t("Ternary Contour", "Ternary_Contour", "Special Coordinates", "ternary-contour", "z"),
+    _t("Vector", "Vector", "Special Coordinates", "vector", "y2"),
 )
 BY_ID = {t.id: t for t in PLOT_TYPES}
 
@@ -140,10 +147,10 @@ def category_groups(category):
 def unavailable_reason(ptype, columns):
     """Why the type cannot be drawn from these columns, or '' when it can."""
     cols = columns or []
-    if ptype.kind in statistical.PLOT_KINDS:
+    if statistical.is_stat_kind(ptype.kind):
         if not cols:
             return "Select columns in a sheet first."
-        return "" if statistical.selected_inputs(ptype.kind, cols) else statistical.NEEDS[ptype.kind]
+        return "" if statistical.selected_inputs(ptype.kind, cols) else statistical.needs_text(ptype.kind)
     numeric = [c for c in cols if c.is_numeric]
     ys = [c for c in cols if c.role == "Y" and c.is_numeric]
     count = {"y": len(ys) >= 1, "y2": len(ys) >= 2, "y3": len(ys) >= 3,
@@ -186,13 +193,101 @@ def preview_image(book, sheet, columns, kind, size=QSize(300, 225), project=None
     return image
 
 
+ERR_KINDS = ("line", "scatter", "line+symbol", "column")
+MARK_KINDS = ("scatter", "line+symbol")
+DEFAULT_OPTIONS = {"err_style": "bars", "size_by": False, "color_by": False, "display": "points",
+                   "series_color_by": False}
+
+
+class ChosenColumns(list):
+    """The columns the picker chips leave on. The Plot click hands `selection` to code that calls
+    `plot_settings(book, sheet, columns, kind)`, so the Options travel on the list itself."""
+
+    def __init__(self, columns=(), options=None):
+        super().__init__(columns)
+        self.options = dict(DEFAULT_OPTIONS, **(options or {}))
+
+
+def column_letter(index):
+    letters, n = "", index + 1
+    while n:
+        n, rest = divmod(n - 1, 26)
+        letters = chr(65 + rest) + letters
+    return letters
+
+
+def _apply_options(series, columns, kind, options):
+    z = next((c for c in columns if c.role == "Z" and c.is_numeric), None)
+    for s in series:
+        style = s.setdefault("style", {})
+        if kind in ERR_KINDS and kind != "column" and options["err_style"] == "band" and s.get("y_err"):
+            style["err_style"] = "band"
+        if kind in MARK_KINDS and z is not None:
+            if options["size_by"]:
+                style["size_by"] = z.id
+            if options["color_by"]:
+                style["color_by"] = z.id
+        if kind == "line_series" and z is not None and options["series_color_by"]:
+            style["color_by"] = z.id
+        if kind in MARK_KINDS and options["display"] == "density":
+            style["display"] = "density"
+
+
 def plot_settings(book, sheet, columns, kind):
-    if kind in statistical.PLOT_KINDS:
+    if statistical.is_stat_kind(kind):
         settings = statistical.settings_for(kind, columns)
-        if kind not in ("interaction", "probability", "effects-pareto"):
+        registered = kinds.get(kind)
+        if registered is not None:
+            if "legend" not in settings:
+                settings["legend"] = {"show": registered.legend}
+        elif kind not in ("interaction", "probability", "effects-pareto"):
             settings["legend"] = {"show": False}
         return settings
-    return {"series": st.make_series(book, sheet, columns, kind), "layers": [{}]}
+    if st.is_layout_kind(kind):
+        return plot_layout.layout_settings(book, sheet, columns, kind)
+    if kind not in st.KINDS and any(t.kind == kind for t in PLOT_TYPES):
+        # Without this a tile kind that nothing draws yet would plot as Line + Symbol.
+        raise ValueError("Not available yet.")
+    series = st.make_series(book, sheet, columns, kind)
+    options = getattr(columns, "options", None)
+    if options:
+        _apply_options(series, columns, st.canon_kind(kind), options)
+    return {"series": series, "layers": [{}]}
+
+
+class ChipToggle(ColumnChip):
+    """A column chip that a click turns on or off. A chip that cannot change has no mark."""
+
+    toggled = Signal(bool)
+
+    def __init__(self, letter, text, role, on, toggleable, parent=None):
+        super().__init__(letter, text, role, parent)
+        self._on, self._toggleable = on, toggleable
+        self.mark = QLabel("✓" if on else "+")
+        self.mark.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.mark.setVisible(toggleable)
+        self.layout().addWidget(self.mark)
+        self.setAccessibleName(f"{letter} {text}")
+        if toggleable:
+            self.setFocusPolicy(Qt.StrongFocus)
+            self.setCursor(Qt.PointingHandCursor)
+        if not on:
+            self.setStyleSheet(self.styleSheet() + f" QFrame#KitColumnChip {{ border-color: {theme.LINE2};"
+                               f" background: #FFFFFF; }}")
+
+    def isOn(self):
+        return self._on
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton and self._toggleable:
+            self.toggled.emit(not self._on)
+        super().mousePressEvent(event)
+
+    def keyPressEvent(self, event):
+        if self._toggleable and event.key() in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter):
+            self.toggled.emit(not self._on)
+            return
+        super().keyPressEvent(event)
 
 
 class PlotTile(QWidget):
@@ -289,6 +384,34 @@ class _CategoryDelegate(QStyledItemDelegate):
         painter.restore()
 
 
+class _ChipScroll(QScrollArea):
+    """A one-row scroll area without a scroll bar. The wheel moves it sideways, so many chips do not widen the
+    dialog."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setWidgetResizable(True)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.setFixedHeight(28)
+        self.setMinimumWidth(120)
+        self.setStyleSheet("QScrollArea { background: transparent; }")
+
+    def sizeHint(self):
+        return QSize(120, 28)
+
+    def wheelEvent(self, event):
+        bar = self.horizontalScrollBar()
+        delta = event.angleDelta().y() or event.angleDelta().x()
+        if bar.maximum() > 0 and delta:
+            bar.setValue(bar.value() - delta)
+            event.accept()
+        else:
+            event.ignore()
+
+
 class PlotPicker(QDialog):
     """Non-modal graph picker. `selection` is (book, sheet, columns) or None; `on_pick(ptype)` runs on a click."""
 
@@ -298,7 +421,10 @@ class PlotPicker(QDialog):
         self.setWindowTitle("Plot")
         self.setModal(False)
         self.resize(956, 682)
-        self.selection = selection
+        self._full = selection
+        self._chip_cols = []
+        self._chip_on = {}
+        self._opts = dict(DEFAULT_OPTIONS)
         self._on_pick = on_pick
         self.cells = {}
         self.selected_type = None
@@ -346,6 +472,14 @@ class PlotPicker(QDialog):
         self.summary.setWordWrap(True)
         self.summary.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         top.addWidget(self.summary, 1)
+        top.addStretch(1)
+        self.chip_bar = QWidget()
+        self.chip_layout = QHBoxLayout(self.chip_bar)
+        self.chip_layout.setContentsMargins(0, 0, 0, 0)
+        self.chip_layout.setSpacing(10)
+        self.chip_scroll = _ChipScroll()
+        self.chip_scroll.setWidget(self.chip_bar)
+        top.addWidget(self.chip_scroll, 3)
         outer.addWidget(header)
 
         body = QHBoxLayout()
@@ -411,12 +545,26 @@ class PlotPicker(QDialog):
         self.preview.setFixedSize(PREVIEW_SIZE + QSize(2, 2))
         self.preview.setStyleSheet(f"background: #FFFFFF; border: 1px solid {theme.LINE}; border-radius: 4px;")
         side.addWidget(self.preview)
-        map_title = QLabel("Column mapping")
-        map_title.setObjectName("PickerGroup")
-        side.addWidget(map_title)
-        self.mapping_label = QLabel()
-        self.mapping_label.setWordWrap(True)
-        side.addWidget(self.mapping_label)
+        self.options_box = QWidget()
+        options_layout = QVBoxLayout(self.options_box)
+        options_layout.setContentsMargins(0, 0, 0, 0)
+        options_layout.setSpacing(6)
+        options_title = QLabel("Options")
+        options_title.setObjectName("PickerGroup")
+        options_layout.addWidget(options_title)
+        self.options_rows = QVBoxLayout()
+        self.options_rows.setSpacing(6)
+        options_layout.addLayout(self.options_rows)
+        self.options_box.hide()
+        side.addWidget(self.options_box)
+        self.mapping_box = QWidget()
+        self.mapping_grid = QGridLayout(self.mapping_box)
+        self.mapping_grid.setContentsMargins(0, 0, 0, 0)
+        self.mapping_grid.setHorizontalSpacing(0)
+        self.mapping_grid.setVerticalSpacing(4)
+        self.mapping_grid.setColumnMinimumWidth(0, 44)
+        self.mapping_grid.setColumnStretch(1, 1)
+        side.addWidget(self.mapping_box)
         side.addStretch(1)
         body.addWidget(preview_panel)
 
@@ -449,41 +597,74 @@ class PlotPicker(QDialog):
         outer.addWidget(footer)
 
         self.set_graphs(graphs)
-        self._update_mapping()
+        self._rebuild_chips()
         self.categories.itemSelectionChanged.connect(self._category_changed)
         self.categories.itemClicked.connect(lambda _: self.search.clear())
         self.search.textChanged.connect(self.populate)
         self.populate()
 
+    @property
+    def selection(self):
+        """(book, sheet, columns) with only the columns whose chips are on, or None."""
+        if not self._full:
+            return None
+        book, sheet, _ = self._full
+        return book, sheet, ChosenColumns(self._chosen(), self._opts)
+
+    def _chosen(self):
+        return [c for c in self._chip_cols if self._chip_on.get(c.id)]
+
     def _columns(self):
-        return self.selection[2] if self.selection else []
+        return self._chosen()
 
     def _summary_text(self):
-        if not self.selection or not self.selection[2]:
-            return "No columns selected. Select columns in a sheet, then open the picker."
-        book, sheet, cols = self.selection
-        parts = ", ".join(f"{c.name} ({c.role})" for c in cols)
-        return f"{book.name} / {sheet.name}: {parts}"
+        return "No columns selected. Select columns in a sheet, then open the picker."
 
-    def _update_mapping(self):
-        cols = self._columns()
-        if not cols:
-            self.mapping_label.setText("Select columns in a sheet to map X, Y, YErr, or Z.")
+    def _rebuild_chips(self, state=None):
+        """One chip per selected column, plus the sheet's unselected YErr and Z columns as off chips, so a
+        column the user left out can still be added. `state` maps column id to on and keeps earlier toggles."""
+        while self.chip_layout.count():
+            item = self.chip_layout.takeAt(0)
+            if item.widget():
+                item.widget().hide()
+                item.widget().deleteLater()
+        self._chip_cols, self._chip_on = [], {}
+        has = bool(self._full and self._full[2])
+        self.summary.setVisible(not has)
+        self.chip_scroll.setVisible(has)
+        if not has:
+            self._update_mapping()
             return
-        by_role = {}
-        for c in cols:
-            by_role.setdefault(c.role, []).append(c.name)
-        lines = []
-        if "X" in by_role:
-            lines.append(f"X: {by_role['X'][0]}")
-        else:
-            lines.append("X: Row number")
-        if "Y" in by_role:
-            lines.append(f"Y: {', '.join(by_role['Y'])}")
-        for role in ("YErr", "Z", "Label"):
-            if role in by_role:
-                lines.append(f"{role}: {', '.join(by_role[role])}")
-        self.mapping_label.setText("\n".join(lines))
+        _, sheet, picked = self._full
+        picked_ids = {c.id for c in picked}
+        order = {c.id: n for n, c in enumerate(sheet.columns)}
+        extras = [c for c in sheet.columns if c.id not in picked_ids and c.role in ("YErr", "Z") and c.is_numeric]
+        self._chip_cols = sorted(list(picked) + extras, key=lambda c: order.get(c.id, 1 << 30))
+        self._chip_on = state or {c.id: c.id in picked_ids for c in self._chip_cols}
+        caption = QLabel("Columns")
+        caption.setObjectName("PickerLabel")
+        # The chips sit at the right of the header while they fit, as they did before the row could scroll.
+        self.chip_layout.addStretch(1)
+        self.chip_layout.addWidget(caption)
+        # The last Y that is on stays on, but a Y that is off can still be turned on.
+        sole_y = sum(c.role == "Y" and self._chip_on[c.id] for c in self._chip_cols) == 1
+        for c in self._chip_cols:
+            fixed = c.role == "X" or (c.role == "Y" and sole_y and self._chip_on[c.id])
+            chip = ChipToggle(column_letter(order.get(c.id, 0)), f"{c.name} · {c.role}", c.role,
+                              self._chip_on[c.id], not fixed)
+            chip.toggled.connect(lambda on, col=c: self._chip_toggled(col, on))
+            self.chip_layout.addWidget(chip)
+        self._update_mapping()
+
+    def _chip_toggled(self, col, on):
+        previous = self.selected_type
+        scroll = self.scroll.verticalScrollBar().value()
+        self._rebuild_chips(dict(self._chip_on, **{col.id: on}))
+        self.populate()
+        # The new tiles have no size until the layout runs, so a scroll position set now would be clamped.
+        QTimer.singleShot(0, lambda: self.scroll.verticalScrollBar().setValue(scroll))
+        if previous is not None and not unavailable_reason(previous, self._columns()):
+            self._hovered(previous)
 
     def set_graphs(self, graphs):
         prev = self.target_graph()
@@ -500,10 +681,134 @@ class PlotPicker(QDialog):
         return self.target_combo.currentData()
 
     def set_selection(self, selection):
-        self.selection = selection
-        self.summary.setText(self._summary_text())
-        self._update_mapping()
+        self._full = selection
+        self._rebuild_chips()
         self.populate()
+
+    def _mapping_rows(self):
+        """(role, text, plain text) rows for the chosen columns. The text carries the column letter."""
+        cols = self._columns()
+        if not cols:
+            return []
+        order = {c.id: n for n, c in enumerate(self._full[1].columns)}
+
+        def lettered(c):
+            return f"{column_letter(order.get(c.id, 0))} · {c.name}"
+        by_role = {}
+        for c in cols:
+            by_role.setdefault(c.role, []).append(c)
+        rows = [("X", lettered(by_role["X"][0]), by_role["X"][0].name) if "X" in by_role
+                else ("X", "Row number", "Row number")]
+        for role in ("Y", "YErr", "Z", "Label"):
+            if role in by_role:
+                rows.append((role, ", ".join(lettered(c) for c in by_role[role]),
+                             ", ".join(c.name for c in by_role[role])))
+        return rows
+
+    def mapping_text(self):
+        rows = self._mapping_rows()
+        if not rows:
+            return "Select columns in a sheet to map X, Y, YErr, or Z."
+        return "\n".join(f"{role}: {plain}" for role, _, plain in rows)
+
+    def _update_mapping(self):
+        while self.mapping_grid.count():
+            item = self.mapping_grid.takeAt(0)
+            if item.widget():
+                item.widget().hide()
+                item.widget().deleteLater()
+        rows = self._mapping_rows()
+        if not rows:
+            hint = QLabel(self.mapping_text())
+            hint.setObjectName("PickerLabel")
+            hint.setWordWrap(True)
+            self.mapping_grid.addWidget(hint, 0, 0, 1, 2)
+            return
+        for n, (role, text, _) in enumerate(rows):
+            tag = QLabel(role)
+            tag.setObjectName("PickerLabel")
+            value = QLabel(text)
+            value.setTextFormat(Qt.PlainText)
+            value.setWordWrap(True)
+            self.mapping_grid.addWidget(tag, n, 0, Qt.AlignTop)
+            self.mapping_grid.addWidget(value, n, 1)
+
+    def _option_rows(self, ptype):
+        """(key, label, items, current index, enabled, note) for the Options of `ptype`."""
+        cols = self._columns()
+        sheet = self._full[1] if self._full else None
+        order = {c.id: n for n, c in enumerate(sheet.columns)} if sheet else {}
+        yerr = next((c for c in cols if c.role == "YErr" and c.is_numeric), None)
+        z = next((c for c in cols if c.role == "Z" and c.is_numeric), None)
+
+        def add_hint(role):
+            off = next((c for c in self._chip_cols if c.role == role and not self._chip_on.get(c.id)), None)
+            return f" Add {column_letter(order[off.id])} above." if off is not None else ""
+
+        def z_text():
+            return f"{column_letter(order.get(z.id, 0))} {z.name}" if z is not None else "Z column"
+        z_note = "" if z is not None else "Needs a Z column." + add_hint("Z")
+        opts, rows = self._opts, []
+        kind = ptype.kind
+        if kind in ERR_KINDS:
+            band = opts["err_style"] == "band" and kind != "column"
+            note = (f"Drawn from {column_letter(order.get(yerr.id, 0))} (YErr)." if yerr is not None
+                    else "Add a YErr column to show errors." + add_hint("YErr"))
+            rows.append(("err_style", "Error bars", ["Bars", "Band"], int(band),
+                         yerr is not None and kind != "column", note))
+        if kind in MARK_KINDS:
+            rows.append(("size_by", "Size by", ["None", z_text()], int(bool(opts["size_by"] and z)),
+                         z is not None, z_note))
+            rows.append(("color_by", "Color by", ["None", z_text()], int(bool(opts["color_by"] and z)),
+                         z is not None, ""))
+            rows.append(("display", "Display", ["Points", "Density"], int(opts["display"] == "density"), True, ""))
+        if ptype.id == "Line_Series":
+            rows.append(("series_color_by", "Color by", ["None", z_text()],
+                         int(bool(opts["series_color_by"] and z)), z is not None, z_note))
+        return rows
+
+    def _refresh_options(self):
+        while self.options_rows.count():
+            item = self.options_rows.takeAt(0)
+            if item.widget():
+                item.widget().hide()
+                item.widget().deleteLater()
+        ptype = self.selected_type
+        rows = self._option_rows(ptype) if ptype is not None and not unavailable_reason(ptype, self._columns()) else []
+        self.options_box.setVisible(bool(rows))
+        for key, label, items, current, enabled, note in rows:
+            block = QWidget()
+            column = QVBoxLayout(block)
+            column.setContentsMargins(0, 0, 0, 0)
+            column.setSpacing(2)
+            line = QGridLayout()
+            line.setContentsMargins(0, 0, 0, 0)
+            line.setHorizontalSpacing(0)
+            line.setColumnMinimumWidth(0, 70)
+            line.setColumnStretch(1, 1)
+            name = QLabel(label)
+            name.setObjectName("PickerLabel")
+            control = SegmentedButton(items, current=current)
+            control.setAccessibleName(label)
+            control.setEnabled(enabled)
+            control.currentChanged.connect(lambda index, k=key: self._option_changed(k, index))
+            line.addWidget(name, 0, 0)
+            line.addWidget(control, 0, 1, Qt.AlignLeft)
+            column.addLayout(line)
+            if note:
+                hint = QLabel(note)
+                hint.setObjectName("PickerLabel")
+                hint.setWordWrap(True)
+                hint.setStyleSheet("font-size: 10px;")
+                hint.setContentsMargins(70, 0, 0, 0)
+                column.addWidget(hint)
+            self.options_rows.addWidget(block)
+
+    def _option_changed(self, key, index):
+        self._opts[key] = ("band" if index else "bars") if key == "err_style" else (
+            ("density" if index else "points") if key == "display" else bool(index))
+        if self.selected_type is not None:
+            self._draw_preview(self.selected_type)
 
     def _category_changed(self):
         if self.search.text():
@@ -580,6 +885,7 @@ class PlotPicker(QDialog):
         self.selected_type = ptype
         for cell in self.cells.values():
             cell.set_picked(cell.ptype is ptype)
+        self._refresh_options()
 
     def cell(self, ptype_id, category=None):
         return next(cell for (group, key), cell in self.cells.items()
@@ -602,6 +908,9 @@ class PlotPicker(QDialog):
             return
         self._pick(ptype)
         self.plot_button.setEnabled(True)
+        self._draw_preview(ptype)
+
+    def _draw_preview(self, ptype):
         book, sheet, cols = self.selection
         try:
             image = preview_image(book, sheet, cols, ptype.kind, PREVIEW_SIZE)

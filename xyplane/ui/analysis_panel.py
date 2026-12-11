@@ -2,8 +2,8 @@
 
 AnalysisPanel(window, apply, status)   `apply(window, owner, record)` runs and writes a record,
                                         `status(project, record, index)` gives its state.
-The panel puts itself into window.set_analysis_widget() while a graph or a book is the current editor and takes
-itself out for other editors. Its form edits the record directly (input column ids, parameters), so the record
+The panel puts itself into window.set_analysis_widget() while a graph or a book is the editor of the window and
+takes itself out for other editors. A detached window gets a panel of its own (`clone_for`) for its one editor. Its form edits the record directly (input column ids, parameters), so the record
 always holds the form; Apply writes the result and Revert goes back to the last applied form.
 
 While the record of a graph is a Preview (or Changed), the panel calculates it again on every form edit and shows
@@ -93,6 +93,9 @@ class _RowDelegate(QStyledItemDelegate):
 
 def _step(field):
     return 0.1 if field.hi - field.lo <= 10 else 1.0
+
+
+_ANY_OWNER = object()
 
 
 def owner_of(editor):
@@ -194,9 +197,13 @@ def _change_signal(field, w):
 
 
 class AnalysisPanel(QWidget):
-    def __init__(self, window, apply, status):
+    def __init__(self, window, apply, status, host=None):
+        """`host` is the window that shows the panel: the main window, or a detached window with one editor.
+        The project and the undo stack always come from `window`."""
         super().__init__()
         self._window, self._apply, self._status = window, apply, status
+        self._home = host if host is not None else window
+        self._disposed = False
         self.owner = None
         self._draft = None
         self.current = None
@@ -253,13 +260,60 @@ class AnalysisPanel(QWidget):
 
         window.undo_stack.indexChanged.connect(self.refresh)
         hub_for(window).graph_changed.connect(self._on_graph_changed)
-        window.current_editor_changed.connect(self.follow_editor)
         window.project_changed.connect(self.follow_editor)
+        if self._home is window:
+            window.current_editor_changed.connect(self.follow_editor)
+        else:
+            # The recalculation hook of the main panel refreshes only its own list.
+            self._hook = lambda book: self.refresh()
+            window.data_edit_hooks.append(self._hook)
 
     # Following the window
 
+    def clone_for(self, host):
+        """A panel of its own for the detached window `host`; the two panels share nothing but the project."""
+        return AnalysisPanel(self._window, self._apply, self._status, host)
+
+    def dispose(self):
+        """Retire a panel of a detached window: stop listening and take the overlays off its editor."""
+        if self._disposed:
+            return
+        self._disposed = True
+        self._timer.stop()
+        for signal, slot in ((self._window.undo_stack.indexChanged, self.refresh),
+                             (hub_for(self._window).graph_changed, self._on_graph_changed),
+                             (self._window.project_changed, self.follow_editor)):
+            try:
+                signal.disconnect(slot)
+            except (RuntimeError, TypeError):
+                pass
+        hook = getattr(self, "_hook", None)
+        if hook in self._window.data_edit_hooks:
+            self._window.data_edit_hooks.remove(hook)
+        editor = self._overlay_editor
+        self._overlay_editor = None
+        if editor is not None and isValid(editor):
+            editor.set_overlays([])
+        self.owner = None
+
+    def _routed(self, owner=_ANY_OWNER):
+        """The panel that shows `owner`. A command reaches the panel of the main window only, so it goes to the
+        panel of the active detached window when that window's editor belongs to the owner. A draft has no
+        owner to compare, so it follows the active window."""
+        if self._home is not self._window:
+            return self
+        win = getattr(self._window, "active_detached_window", None)
+        panel = getattr(win, "analysis_panel", None)
+        if panel is None:
+            return self
+        if owner is not _ANY_OWNER and owner_of(win.editor) is not owner:
+            return self
+        return panel
+
     def follow_editor(self, *_):
-        self.set_owner(owner_of(self._window.current_editor()))
+        if self._disposed:
+            return
+        self.set_owner(owner_of(self._home.own_editor()))
 
     def set_owner(self, owner):
         if owner is not self.owner:
@@ -267,7 +321,7 @@ class AnalysisPanel(QWidget):
                 self._draft = None
             self.owner = owner
             self.current = None
-        self._window.set_analysis_widget(self if owner is not None else None)
+        self._home.set_analysis_widget(self if owner is not None else None)
         self.refresh()
 
     # Records
@@ -289,17 +343,23 @@ class AnalysisPanel(QWidget):
 
     def show_record(self, owner, record_id):
         """Open the panel on `owner` and select its record."""
+        target = self._routed(owner)
+        if target is not self:
+            return target.show_record(owner, record_id)
         if owner is not self.owner:
             if owner is not self._draft:
                 self._draft = None
             self.owner = owner
         self.current = record_id
-        self._window.set_analysis_widget(self if owner is not None else None)
+        self._home.set_analysis_widget(self if owner is not None else None)
         self.refresh(force=True)
-        self._window.expand_analysis(True)
+        self._home.expand_analysis(True)
 
     def show_draft(self, record):
         """Keep a source-free design in the panel until Apply creates its book."""
+        target = self._routed()
+        if target is not self:
+            return target.show_draft(record)
         self._draft = Book("Design")
         store(self._draft).append(record)
         self.show_record(self._draft, record["id"])
@@ -393,7 +453,7 @@ class AnalysisPanel(QWidget):
     # Overlays on the graph
 
     def _graph_editor(self):
-        editor = self._window.current_editor()
+        editor = self._home.own_editor()
         if isinstance(editor, GraphEditor) and self.owner is not None and editor.graph is self.owner:
             return editor
         return None
@@ -449,6 +509,11 @@ class AnalysisPanel(QWidget):
         finally:
             self._preview_cost = time.perf_counter() - start
         x_col = chosen.get("x")
+        # On a Double Y or panel graph the curve must use the axes of the series it was calculated from.
+        y_id = getattr(chosen.get("y"), "id", None)
+        series = (getattr(self.owner, "settings", None) or {}).get("series", [])
+        source = next((i for i, s in enumerate(series) if isinstance(s, dict) and y_id and s.get("y_id") == y_id),
+                      None)
         out = []
         for curve in result.curves:
             if not curve.plot:
@@ -460,7 +525,10 @@ class AnalysisPanel(QWidget):
                 x = x_col.values[:len(y)]
             else:
                 x = range(1, len(y) + 1)
-            out.append({"x": x, "y": y, "color": PREVIEW_COLOR, "width": PREVIEW_WIDTH_PT})
+            overlay = {"x": x, "y": y, "color": PREVIEW_COLOR, "width": PREVIEW_WIDTH_PT}
+            if source is not None:
+                overlay["input_series"] = source
+            out.append(overlay)
         return out
 
     def _update_states(self):

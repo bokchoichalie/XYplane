@@ -29,6 +29,11 @@ def test_free_mode_drag_snaps_8px_and_alt_disables_snap(qapp):
     board_mod.install(w)
     try:
         editor = w.open_item(b1)
+        # A small default window leaves the card partly outside the workspace, where the edge limit, not the
+        # grid snap, decides the move.
+        w.resize(1600, 1000)
+        w.show()
+        QApplication.processEvents()
         canvas = editor.canvas
         geo = canvas.geometry_now()
         pl = geo.layout.placements[0]

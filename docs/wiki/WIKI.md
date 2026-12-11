@@ -40,10 +40,12 @@
 | 9 | 목업 부품 kit.py와 화면 재구성 | done | 메인 창, Book, 그래프 탭과 Properties, ANALYSIS, Overview, 선택판, Assistant. 커밋 6cbcfab. |
 | 9 | 계열 Error bars, Columns, 색 선택기, All series 목록 | done | 기호·선 목록, 점 패널 포함. 옛 값은 가까운 새 값으로 읽는다. |
 | 9 | Assistant 키를 자격 증명 관리자에 저장 | done | `xyplane/credentials.py`. Remember key, Forget key. 실제 Windows에서의 동작 확인은 남았다. |
-| 9 | 계열 목업 남은 섹션 | todo | Drop lines 섹션, Columns 방향과 쌓기, Border 색과 스타일, Add error columns to every series(열 대응 규칙 필요). |
-| 9 | 선택판 머리줄 열 칩과 Options 영역 | todo | 목업 PlotPickerB. 지금은 요약 글자와 Column mapping 글자만 있다. |
-| 9 | Settings 창 Assistant 탭의 키 저장 | todo | `settings_dialog.py`에서 넣은 키는 지금 세션 메모리만 쓴다. |
-| 9 | 좁은 창에서 페이지 막대 잘림 | todo | 창 폭 약 700 px 미만에서 잘린다. 예전 Page… 팝업이 없어졌다. DESIGN의 접는 순서와 맞춘다. |
+| 9 | 계열 목업 남은 섹션 | done | Drop lines(To X/Y 축·선 굵기·스타일), Columns 방향·쌓기, Border 색·굵기·스타일, Add error columns to every series(계열마다 빈 YErr 열을 Y 열 바로 오른쪽에). |
+| 9 | 선택판 머리줄 열 칩과 Options 영역 | done | 열 칩(빼기·넣기, X와 마지막 Y는 고정, 꺼진 YErr/Z는 +), 칩 줄 가로 스크롤, Options 영역과 열 매핑 격자. |
+| 9 | Settings 창 Assistant 탭의 키 저장 | done | Remember key(기본 켬)·Forget key를 Settings ▸ Assistant 탭에도 둔다. 로컬 공급자에서는 숨긴다. |
+| 9 | 좁은 창에서 페이지 막대 잘림 | done | 세 단계로 접는다: 약 695 px 아래 형식 드롭다운, 약 570 px 아래 Page… 팝오버. 잘림 없음. |
+| 9 | 새 그래프 종류 임시 정의 확인 | todo | DESIGN 남은 결정 3: 통계 정의, 3D 보기 각도 고정, 3D 글자 크기, Free 격자 스냅 범위. 사용자 확인 필요. |
+| 9 | Windows 수동 확인 | todo | 125%·150% DPI, 모니터 이동, 탭 드래그와 Esc, 자격 증명 관리자 실제 저장, exe 빌드·실행. |
 
 ## 결정
 
@@ -88,6 +90,10 @@
 | d37 | 데이터 | Book 열 머리는 열 글자 + 역할 칩(X, Y, Z, YErr, Label). 고른 열은 머리와 본문에 옅은 색. X1/Y1 번호 표시는 두지 않는다. Column 패널: 제목 "Column B"와 경로 줄, COLUMN(Name, Long name, Unit, Role), VALUES(Type, Decimals, Formula), STATISTICS. 시트 이름은 탭을 두 번 눌러 바꾼다. |
 | d38 | 그래프 서식 | 선 스타일 5종(Solid, Dash, Dot, Dash-dot, Long dash), 기호 채우기 Solid/Light/White/None. Error bars: Bars 또는 Band, 방향, 끝선 폭(기본 6 pt), 선 굵기, 색, 보이기. 색 프리셋 Default, Rainbow, Pastel, Deep, Grays, Shades of this color. 직접 고르는 색은 S/B 사각형 + 색상 막대 + hex 칸. 옛 값은 가까운 새 값으로 읽는다. 기본 그림은 d13–d15 그대로. |
 | d39 | 메뉴 | Help: Documentation, DOE & Reliability Guides…, Keyboard Shortcuts, Check for Updates, Report a Problem, Open Logs Folder, Search commands, About XYplane. 그래프 페이지 막대와 보드 내보내기에 SVG를 둔다. |
+| d40 | 그래프 종류 | 선택판 53종을 모두 그린다. 2D 10종은 계열(series), 여러 축·패널 7종은 레이아웃(settings["layout"], 계열 키 layer, 축 이름 y2·x3), 나머지(통계, 3D, 특수 좌표, Parallel)는 xyplane/plot/kinds/의 종류 모듈로 그린다. 새 종류는 파일만 더한다. 저장은 settings["stat_plot"] = {kind, columns, options}. 그리기 오류는 "This plot cannot be drawn."만 보이고 로그에 남긴다. |
+| d41 | 시작 | 시작 순서: 명령줄 파일 > 복구 > 마지막 프로젝트 > 새 프로젝트. 마지막 프로젝트는 창을 띄운 뒤 연다. 열지 못하면 창을 막지 않고 한 줄로 알린다. |
+| d42 | 보드 | Free의 창은 작업 공간 가장자리나 다른 창 가장자리에서 8 px 안이면 붙는다. 가장자리에 붙지 않으면 8 px 격자에 붙는다(Alt로 끔). 작업 공간(보이는 영역) 밖으로 나가지 않는다. |
+| d43 | 화면 | 떨어진 창도 ANALYSIS 패널과 상태 줄을 가진다. 상태 메시지와 분석 미리보기는 활성 창으로 간다. 선택판 머리줄은 열 칩과 Options 영역을 둔다. 페이지 막대는 약 695 px에서 형식 드롭다운, 약 570 px에서 Page… 팝오버로 접는다. |
 
 ### 남은 결정
 
@@ -96,6 +102,7 @@
 | o1 | 그래프 기본 서식 | 기호 모양 순서, 선 그래프 첫 색(검정 또는 #515151). | 열림 |
 | o2 | 개발용 Python | Store판을 계속 쓸지, 일반 설치판으로 바꿀지. | 열림 |
 | o3 | 글자와 도형 위치 기준 | 글자·사각형·타원은 Page, 선·화살표는 Data. | 정함 |
+| d44 | 그래프 종류 | 통계 종류의 임시 정의(Box 수염, Violin 대역폭, Control Chart σ 등), 3D 보기 각도 고정, 3D 글자 크기(18/22 pt보다 작게?), Free 격자 스냅을 남길지와 작업 공간 범위. DESIGN 남은 결정 3. | 열림 |
 
 ## 링크
 
@@ -151,3 +158,9 @@
 - UI를 목업 구조로 다시 짰다. 목업 부품을 `xyplane/ui/kit.py`에 모으고 모든 화면이 쓴다. 메인 창, Book(역할 칩, 고른 열 강조, Column 패널), 그래프 탭(페이지 막대, 경로 줄, Frame 비율 상자, Copy graph format 줄, 패널 잘림 수정), ANALYSIS, Overview(LAYOUT·FIGURE OPTIONS·PROPERTIES), 선택판, Assistant(설정 팝오버, 답장 정렬 수정).
 - 계열 Error bars 설정, Columns 폭, 색 프리셋과 색 선택기, All series 목록, 기호·선 목록, 점 패널.
 - API 키를 Windows 자격 증명 관리자에 저장. 테스트 874개 통과. 커밋 6cbcfab.
+
+### 2026-12-12
+- 계열 Drop lines, Columns 방향·쌓기, Border, Add error columns to every series. 선택판 열 칩과 Options. Settings 창 키 저장. 페이지 막대 세 단계 접기.
+- 시작할 때 마지막 프로젝트 다시 열기, Free 가장자리 붙기, 떨어진 창의 ANALYSIS·상태 줄.
+- 선택판 53종을 모두 그린다. 종류 등록소 `xyplane/plot/kinds/`(통계 9, 3D 6, 특수 좌표 6, Parallel)와 여러 축 레이아웃 `xyplane/plot/layout.py`(Double Y, Multiple Y, Panels, Stacked, Offset, Waterfall, Marginal). 2D 5종은 계열로.
+- 검토 2회. 전체 offscreen 테스트 1229개 통과.

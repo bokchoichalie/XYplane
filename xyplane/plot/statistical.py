@@ -1,5 +1,6 @@
 """Resolve the live sheet columns and compute coordinates for statistical graphs."""
 
+import copy
 from collections import Counter
 from dataclasses import dataclass, field
 
@@ -7,6 +8,7 @@ import numpy as np
 from scipy.spatial import Delaunay, QhullError
 
 from xyplane.calc import multivariate, reliability
+from xyplane.plot import kinds
 from xyplane.plot.data import SeriesData
 
 
@@ -15,7 +17,20 @@ PLOT_KINDS = {"pareto", "effects-pareto", "probability", "contour", "surface", "
               "main-effects", "interaction"} | PCA_KINDS
 
 
+def is_stat_kind(kind):
+    """True for the built-in kinds and for any kind a module of `xyplane.plot.kinds` registered."""
+    return kind in PLOT_KINDS or kinds.has(kind)
+
+
+def needs_text(kind):
+    registered = kinds.get(kind)
+    return registered.needs if registered else NEEDS[kind]
+
+
 def selected_inputs(kind, columns):
+    registered = kinds.get(kind)
+    if registered:
+        return list(registered.inputs(columns))
     numeric = [c for c in columns if c.is_numeric]
     if kind == "pareto":
         return [c for c in columns if c.role == "Label"][:1]
@@ -52,10 +67,16 @@ NEEDS = {
 def settings_for(kind, columns):
     inputs = selected_inputs(kind, columns)
     if not inputs:
-        raise ValueError(NEEDS[kind])
+        raise ValueError(needs_text(kind))
     spec = {"kind": kind, "columns": [c.id for c in inputs]}
+    registered = kinds.get(kind)
+    settings = {"stat_plot": spec}
+    if registered:
+        if registered.options:
+            spec["options"] = copy.deepcopy(registered.options)
+        settings.update(copy.deepcopy(registered.defaults))
     prepare(spec, inputs)
-    return {"stat_plot": spec}
+    return settings
 
 
 def _paired(columns):
@@ -79,6 +100,8 @@ class PlotData:
     geometry: object = None
     # Positive extents for panels with no ordinary series.
     extents: tuple = ((), ())
+    # The registered kind that made this data (see xyplane.plot.kinds); it draws `geometry` itself.
+    plot_kind: object = None
 
     def add(self, name, x, y, kind, style=None):
         data = SeriesData(np.asarray(x, float), np.asarray(y, float), None, None, None)
@@ -87,6 +110,11 @@ class PlotData:
 
 def prepare(spec, columns):
     kind, report = spec["kind"], spec.get("report")
+    registered = kinds.get(kind)
+    if registered:
+        data = registered.prepare(spec, columns)
+        data.plot_kind = registered
+        return data
     data = PlotData()
     if kind in ("pareto", "effects-pareto"):
         _pareto(data, columns, kind == "effects-pareto", report)

@@ -7,8 +7,10 @@ import copy
 import math
 import time
 
-from PySide6.QtCore import QObject, QPointF, QRectF, QSizeF, Qt, Signal
-from PySide6.QtGui import QActionGroup, QColor, QFont, QFontMetricsF, QGuiApplication, QPainter, QPen, QUndoCommand
+from PySide6.QtCore import QObject, QPointF, QRectF, QSize, QSizeF, Qt, Signal
+from PySide6.QtGui import (
+    QActionGroup, QColor, QFont, QFontMetrics, QFontMetricsF, QGuiApplication, QPainter, QPen, QUndoCommand,
+)
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QInputDialog, QLineEdit, QMenu, QVBoxLayout, QWidget
 
 from xyplane import plot, prefs
@@ -17,9 +19,12 @@ from xyplane.plot.render import highlight_series
 from xyplane.plot.export import pixel_size
 from xyplane.plot import scale as axis_scale
 from xyplane.plot import settings as st
+from xyplane.plot import statistical
 from xyplane.ui import theme
 from xyplane.ui.commands import Command
-from xyplane.ui.kit import CopyButton, Lbl, NumberField, SegmentedButton, VSeparator, export_button
+from xyplane.ui.kit import (
+    CopyButton, Dropdown, Lbl, NumberField, Popover, SegmentedButton, VSeparator, export_button, push_button,
+)
 from xyplane.ui.mainwindow import iter_nodes
 from xyplane.ui.picker import (
     BY_ID, CATEGORIES, PLOT_TYPES, PlotPicker, PlotType, icon_for, plot_settings, recent, remember, unavailable_reason,
@@ -40,7 +45,7 @@ VIEW_BACKGROUND = theme.VIEW_BACKGROUND
 EXPORT_FORMATS = (("png", "PNG"), ("tif", "TIF"), ("jpg", "JPG"), ("pdf", "PDF"), ("svg", "SVG"))
 FILE_FILTERS = {"png": "PNG image (*.png)", "tif": "TIFF image (*.tif)", "jpg": "JPEG image (*.jpg)",
                 "pdf": "PDF document (*.pdf)", "svg": "SVG image (*.svg)"}
-KIND_TO_PICKER = {t.kind: t.id for t in reversed(PLOT_TYPES) if t.implemented}
+KIND_TO_PICKER = {t.kind: t.id for t in reversed(PLOT_TYPES) if t.kind}
 
 # (command id, text, icon, tool name, tip)
 TOOLS = (
@@ -225,11 +230,14 @@ class GraphView(QWidget):
         if ed.show_selection:
             t = ed.target
             if t[0] == "series":
-                ss = scene.series_by_index(t[1])
-                if ss is not None:
+                parts = scene.series_parts(t[1])
+                if parts:
                     p.save()
-                    p.setClipRect(scene.frame.adjusted(-8, -8, 8, 8), Qt.IntersectClip)
-                    highlight_series(p, ss)
+                    for ss in parts:
+                        # A panel graph clips each series to its own panel.
+                        area = ss.frame if ss.frame is not None else scene.frame
+                        p.setClipRect(area.adjusted(-8, -8, 8, 8))
+                        highlight_series(p, ss)
                     p.restore()
             else:
                 rect = scene.bounds(t)
@@ -269,7 +277,8 @@ class GraphView(QWidget):
             p.drawRect(QRectF(a, b).normalized())
         if ed.tool == "data_reader" and ed.reader_point is not None:
             hit = ed.reader_point
-            frame = scene.frame
+            source = scene.series_by_index(hit.series_index)
+            frame = source.frame if source is not None and source.frame is not None else scene.frame
             p.save()
             cross = QPen(accent, 0.8, Qt.DashLine)
             cross.setCosmetic(True)
@@ -337,8 +346,9 @@ class GraphView(QWidget):
             if target[0] == "annot":
                 self._drag = ("annot", target[1], pt, copy.deepcopy(ed.annotation(target[1])))
         elif tool == "pan_scale":
-            if scene.frame.contains(pt):
-                self._drag = ("pan", pt, {n: (scene.axes[n].lo, scene.axes[n].hi) for n in ("x", "y")})
+            axes = scene.pan_axes(pt)
+            if axes:
+                self._drag = ("pan", pt, {src: (scene.axes[src].lo, scene.axes[src].hi, own) for src, own in axes})
         elif tool == "zoom":
             if scene.frame.contains(pt):
                 self._drag = ("zoom_box", pt, pt)
@@ -377,11 +387,11 @@ class GraphView(QWidget):
             self._pick_reader(pt)
         elif kind == "pan":
             _, start, ranges = self._drag
-            f = ed.scene.frame
             d = pt - start
             new = {}
-            for name, frac in (("x", -d.x() / f.width()), ("y", d.y() / f.height())):
-                lo, hi = ranges[name]
+            for name, (lo, hi, own) in ranges.items():
+                a = ed.scene.axes[own]
+                frac = -d.x() / a.frame.width() if a.horizontal else d.y() / a.frame.height()
                 new[name] = axis_scale.pan_range(lo, hi, frac, ed.scene.axes[name].scale)
             ed.set_ranges(new)
         elif kind == "annot":
@@ -628,16 +638,19 @@ class GraphEditor(QWidget):
 
     def targets(self):
         out = [("Plot frame", ("frame",))]
-        out += [(st.AXIS_LABELS[a], ("axis", a)) for a in st.AXES]
-        out.append(("Legend", ("legend",)))
         scene = self.scene
+        out += [(st.axis_label(name), ("axis", name)) for name, ax in scene.axes.items() if ax.selectable]
+        out.append(("Legend", ("legend",)))
         layer0 = [(i, s) for i, s in enumerate(self.graph.settings.get("series", []))
-                  if int(s.get("layer", 0) or 0) == 0]
+                  if st.in_view(self.graph.settings, s)]
         if len(layer0) >= 2:
             out.append(("All series", ("all_series",)))
         for i, s in layer0:
             ss = scene.series_by_index(i)
-            name = s.get("name") or (ss.name if ss else s.get("y", ""))
+            # A Line Series draws one curve for each label, so its first curve's name is not the series name.
+            column = ss.data.ycol if ss is not None and ss.data is not None else None
+            name = s.get("name") or (column.comments or column.name if column is not None
+                                     else ss.name if ss else s.get("y", ""))
             out.append((f"Series {i + 1}: {name}", ("series", i)))
         for a in self.graph.settings.get("annotations", []):
             if a.get("type") in st.ANNOTATION_TYPES:
@@ -689,35 +702,46 @@ class GraphEditor(QWidget):
         return self.edit(text, lambda s: st.set_path(s, path, value), key if key is not None else ("set",) + path)
 
     def set_ranges(self, ranges):
+        """`ranges` maps axis names ("x", "y", "y2", ...) to [low, high]."""
         def fn(s):
             for name, rng in ranges.items():
-                st.set_path(s, ("layers", 0, f"{name}_range"), [float(rng[0]), float(rng[1])])
-                st.set_path(s, ("layers", 0, f"{name}_step"), st.DELETE)
+                layer, base = st.split_axis(name)
+                st.set_path(s, ("layers", layer, f"{base}_range"), [float(rng[0]), float(rng[1])])
+                st.set_path(s, ("layers", layer, f"{base}_step"), st.DELETE)
         return self.edit("Scale axes", fn, key=("scale",))
 
     def rescale(self, which="both"):
+        """Fit the axes of every layer to the data: both, only X, or only Y."""
         axes = {"both": ("x", "y"), "x": ("x",), "y": ("y",)}[which]
+        layers = self.graph.settings.get("layers")
 
         def fn(s):
-            for a in axes:
-                for k in ("range", "step"):
-                    st.set_path(s, ("layers", 0, f"{a}_{k}"), st.DELETE)
+            for n in range(max(len(layers) if isinstance(layers, list) else 0, 1)):
+                for a in axes:
+                    for k in ("range", "step"):
+                        st.set_path(s, ("layers", n, f"{a}_{k}"), st.DELETE)
         return self.edit("Rescale", fn)
 
     def zoom_to_rect(self, rect):
-        """Zoom X and Y axes to fit the normalized page-space `rect` clamped to the plot frame."""
+        """Zoom the X and Y axes of the frame under `rect` (page space) to fit it, clamped to that frame."""
         scene = self.scene
-        r = rect.normalized().intersected(scene.frame)
+        rect = rect.normalized()
+        layer = scene.layer_at(rect.center()) or next(
+            (l for l in reversed(scene.layer_list) if l.frame.intersects(rect)), None)
+        if layer is None:
+            return False
+        r = rect.intersected(layer.frame)
         if r.width() < 4 or r.height() < 4:
             return False
-        ax, ay = scene.axes["x"], scene.axes["y"]
-        x1, x2 = ax.value(r.left()), ax.value(r.right())
-        y1, y2 = ay.value(r.bottom()), ay.value(r.top())
-        xr = [min(x1, x2), max(x1, x2)]
-        yr = [min(y1, y2), max(y1, y2)]
-        if not (axis_scale.valid_range(xr, ax.scale) and axis_scale.valid_range(yr, ay.scale)):
-            return False
-        return self.set_ranges({"x": xr, "y": yr})
+        new = {}
+        for source, own in scene.pan_axes(r.center()):
+            a, target = scene.axes[own], scene.axes[source]
+            v1, v2 = (a.value(r.left()), a.value(r.right())) if a.horizontal else (a.value(r.bottom()), a.value(r.top()))
+            rng = [min(v1, v2), max(v1, v2)]
+            if not axis_scale.valid_range(rng, target.scale):
+                return False
+            new[source] = rng
+        return self.set_ranges(new) if new else False
 
     def has_masked_points(self):
         return any(bool(s.get("masked")) for s in self.graph.settings.get("series", []) if isinstance(s, dict))
@@ -751,20 +775,33 @@ class GraphEditor(QWidget):
 
     def wheel_axis(self, axis, steps, pt):
         """Zoom one axis around the data value under the pointer. The span stays within 1/1000 to 100 of the auto span."""
-        ax = self.scene.axes[axis]
-        anchor = ax.value(pt.x() if ax.horizontal else pt.y())
-        lo, hi = axis_scale.zoom_range(ax.lo, ax.hi, anchor, WHEEL_STEP ** steps, ax.scale)
-        if not axis_scale.valid_range([lo, hi], ax.scale):
+        scene = self.scene
+        new = {}
+        # Every axis of this direction in the frame under the pointer scales together (Double Y has two Y axes).
+        for source, own in scene.pan_axes(pt):
+            a, target = scene.axes[own], scene.axes[source]
+            if a.base != axis:
+                continue
+            anchor = a.value(pt.x() if a.horizontal else pt.y())
+            lo, hi = axis_scale.zoom_range(target.lo, target.hi, anchor, WHEEL_STEP ** steps, target.scale)
+            if not axis_scale.valid_range([lo, hi], target.scale):
+                continue
+
+            def span(p, q):
+                return math.log10(q / p) if target.scale == "log10" else q - p
+            auto_span = span(*target.auto)
+            if auto_span > 0 and not RANGE_LIMITS[0] <= span(lo, hi) / auto_span <= RANGE_LIMITS[1]:
+                continue
+            new[source] = [lo, hi]
+        if not new:
             return False
 
-        def span(a, b):
-            return math.log10(b / a) if ax.scale == "log10" else b - a
-        auto_span = span(*ax.auto)
-        if auto_span > 0 and not RANGE_LIMITS[0] <= span(lo, hi) / auto_span <= RANGE_LIMITS[1]:
-            return False
-        return self.edit("Scale axis", lambda s: [st.set_path(s, ("layers", 0, f"{axis}_range"), [lo, hi]),
-                                                   st.set_path(s, ("layers", 0, f"{axis}_step"), st.DELETE)],
-                         key=("scale",))
+        def fn(s):
+            for name, rng in new.items():
+                layer, base = st.split_axis(name)
+                st.set_path(s, ("layers", layer, f"{base}_range"), rng)
+                st.set_path(s, ("layers", layer, f"{base}_step"), st.DELETE)
+        return self.edit("Scale axis", fn, key=("scale",))
 
     # Annotations
 
@@ -838,58 +875,152 @@ class GraphEditor(QWidget):
 
 class _PageBar(QWidget):
     """The page row above the graph: page size, export format, resolution, pixel size, Copy and Export.
-    It is one 36 px row. When the width is short, the pixel size shrinks with "…" and then goes away; the
-    fields and buttons never wrap."""
+    It is one 36 px row. The input boxes and buttons never shrink or wrap. When the width is short, the
+    row folds the least important part first: the pixel size shrinks with "…", the format buttons become a
+    drop-down, then W, H and dpi move into a "Page…" pop-up. Copy and Export stay in view."""
 
     HEIGHT = 36
     GAP = 6
+    MARGIN = 10
+    FULL, DROPDOWN, PAGE_BUTTON = range(3)
 
     def __init__(self, editor):
         super().__init__()
         self.editor = editor
+        self.stage = self.FULL
         self.setObjectName("PageBar")
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setStyleSheet(f"QWidget#PageBar {{ background: {theme.WORK}; border-bottom: 1px solid {theme.LINE}; }}")
         self.setFixedHeight(self.HEIGHT)
         self.setAccessibleName("Page and export")
-        row = QHBoxLayout(self)
-        row.setContentsMargins(10, 0, 10, 0)
-        row.setSpacing(self.GAP)
-        self.width_mm = self._size_field("W", "Page width", "width_mm", row)
-        self.height_mm = self._size_field("H", "Page height", "height_mm", row)
-        row.addWidget(VSeparator())
+        self._row = QHBoxLayout(self)
+        self._row.setContentsMargins(self.MARGIN, 0, self.MARGIN, 0)
+        self._row.setSpacing(self.GAP)
+        # The bar must be able to get narrower than its current row so that the resize can fold the next part.
+        self._row.setSizeConstraint(QHBoxLayout.SetNoConstraint)
+        self.label_w = Lbl("W")
+        self.width_mm = self._size_field("Page width", "width_mm")
+        self.label_h = Lbl("H")
+        self.height_mm = self._size_field("Page height", "height_mm")
+        self.separator = VSeparator()
 
-        self.format = SegmentedButton([label for _, label in EXPORT_FORMATS],
-                                      current=[v for v, _ in EXPORT_FORMATS].index(editor.export_format))
+        formats = [v for v, _ in EXPORT_FORMATS]
+        self.format = SegmentedButton([label for _, label in EXPORT_FORMATS], current=formats.index(editor.export_format))
         self.format.setAccessibleName("Export format")
         self.format.currentChanged.connect(self._format_changed)
-        row.addWidget(self.format)
+        self.format_menu = Dropdown([label for _, label in EXPORT_FORMATS])
+        self.format_menu.setCurrentIndex(formats.index(editor.export_format))
+        self.format_menu.setAccessibleName("Export format")
+        fm = QFontMetrics(self.format_menu.font())
+        # Text, 8 px left padding, 22 px right padding, the 18 px arrow box that the style also takes from the
+        # text area, and the border.
+        self.format_menu.setFixedWidth(max(fm.horizontalAdvance(label) for _, label in EXPORT_FORMATS) + 8 + 22 + 18 + 4)
+        self.format_menu.currentIndexChanged.connect(self._format_changed)
 
         self.dpi = NumberField(editor.export_dpi, unit="dpi", minimum=1, maximum=2400, step=1, decimals=0)
         self.dpi.setAccessibleName("Resolution")
         self.dpi.setInputChars(4)
         self.dpi.valueChanged.connect(self._dpi_changed)
-        row.addWidget(self.dpi)
         self.pixels = ElidedLabel(color=theme.TEXT2, px=11, fill=True)
-        row.addWidget(self.pixels, 1)
+
+        self.page_button = push_button("Page…", height=26, pad=12, tip="Page width, page height and resolution")
+        self.page_button.setAccessibleName("Page and resolution")
+        self.page_button.clicked.connect(self._open_page_popover)
+        self.page_popover = Popover(self)
+        self._popover_lines = []
+        for _ in range(3):
+            line = QHBoxLayout()
+            line.setSpacing(self.GAP)
+            self.page_popover.body_layout.addLayout(line)
+            self._popover_lines.append(line)
 
         self.copy = CopyButton()
         self.copy.set_tip("Copy the graph to the clipboard")
         self.copy.clicked.connect(self._copy)
-        row.addWidget(self.copy)
         self.export = export_button("Export…")
         self.export.clicked.connect(lambda: editor.export_dialog())
-        row.addWidget(self.export)
+        self._arrange()
         self.load()
 
-    def _size_field(self, label, name, key, row):
-        row.addWidget(Lbl(label))
+    def _size_field(self, name, key):
         field = NumberField(unit="mm", minimum=20, maximum=2000, step=1, decimals=2)
         field.setAccessibleName(name)
         field.setInputChars(7)
         field.valueChanged.connect(lambda v: self.editor.set_value(("page", key), float(v), "Change page size"))
-        row.addWidget(field)
         return field
+
+    @staticmethod
+    def _fixed_width(widget):
+        # A fixed-size box reports its size as the minimum; anything else asks for its hint.
+        if widget.minimumWidth() and widget.minimumWidth() == widget.maximumWidth():
+            return widget.minimumWidth()
+        return max(widget.sizeHint().width(), widget.minimumSizeHint().width())
+
+    def _widgets_for(self, stage):
+        """The widgets that stay in the row at `stage`, left to right. The pop-up holds the rest."""
+        tail = [self.pixels, self.copy, self.export]
+        if stage == self.PAGE_BUTTON:
+            return [self.page_button, self.separator, self.format_menu] + tail
+        fmt = self.format if stage == self.FULL else self.format_menu
+        return [self.label_w, self.width_mm, self.label_h, self.height_mm, self.separator, fmt, self.dpi] + tail
+
+    def _needed(self, stage):
+        # A hidden dpi box takes no room, so the vector formats fold later.
+        widgets = [w for w in self._widgets_for(stage) if w is not self.dpi or self._dpi_shown]
+        # The pixel size label can shrink to nothing, so it adds only its gap.
+        total = sum(0 if w is self.pixels else self._fixed_width(w) for w in widgets)
+        return total + self.GAP * (len(widgets) - 1) + 2 * self.MARGIN
+
+    @property
+    def _dpi_shown(self):
+        return self.editor.export_format not in ("pdf", "svg")
+
+    def minimumSizeHint(self):
+        return QSize(self._needed(self.PAGE_BUTTON), self.HEIGHT)
+
+    def _stage_for(self, width):
+        if width >= self._needed(self.FULL):
+            return self.FULL
+        return self.DROPDOWN if width >= self._needed(self.DROPDOWN) else self.PAGE_BUTTON
+
+    def update_stage(self):
+        stage = self._stage_for(self.width())
+        if stage != self.stage:
+            self.stage = stage
+            self._arrange()
+
+    def _arrange(self):
+        """Put the widgets of the current stage in the row and the others out of sight."""
+        self.page_popover.hide()
+        # A widget lives in one layout only, so empty both before filling either.
+        for layout in [self._row] + self._popover_lines:
+            while layout.count():
+                layout.takeAt(0)
+        keep = self._widgets_for(self.stage)
+        for widget in keep:
+            self._row.addWidget(widget, 1 if widget is self.pixels else 0)
+        if self.stage == self.PAGE_BUTTON:
+            pairs = ((self.label_w, self.width_mm), (self.label_h, self.height_mm), (None, self.dpi))
+            for line, (label, field) in zip(self._popover_lines, pairs):
+                if label is not None:
+                    line.addWidget(label)
+                line.addWidget(field)
+            keep = keep + [self.label_w, self.width_mm, self.label_h, self.height_mm, self.dpi]
+        for widget in (self.label_w, self.width_mm, self.label_h, self.height_mm, self.separator, self.format,
+                       self.format_menu, self.dpi, self.page_button):
+            widget.setVisible(widget in keep and (widget is not self.dpi or self._dpi_shown))
+        self.updateGeometry()
+
+    def _open_page_popover(self):
+        self.page_popover.popup_below(self.page_button)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.update_stage()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.update_stage()
 
     def _format_changed(self, index):
         self.editor.export_format = EXPORT_FORMATS[index][0]
@@ -912,10 +1043,11 @@ class _PageBar(QWidget):
             w.blockSignals(False)
         vector = ed.export_format in ("pdf", "svg")
         index = [v for v, _ in EXPORT_FORMATS].index(ed.export_format)
-        if self.format.currentIndex() != index:
-            self.format.blockSignals(True)
-            self.format.setCurrentIndex(index)
-            self.format.blockSignals(False)
+        for chooser in (self.format, self.format_menu):
+            if chooser.currentIndex() != index:
+                chooser.blockSignals(True)
+                chooser.setCurrentIndex(index)
+                chooser.blockSignals(False)
         if vector:
             self.pixels.setText("Vector, same page size")
             self.pixels.setToolTip("")
@@ -924,6 +1056,8 @@ class _PageBar(QWidget):
             self.pixels.setText(f"{w_px} × {h_px} px")
             self.pixels.setToolTip(self.pixels.text())
         self.dpi.setVisible(not vector)
+        # The dpi box counts in the width the row needs, so a format change can change the stage.
+        self.update_stage()
 
 
 # Plot commands
@@ -979,7 +1113,10 @@ def add_data_to_graph(window, graph, book, sheet, columns, kind=None):
     old = [s for s in graph.settings.get("series", []) if isinstance(s, dict)]
     if kind is None:
         kind = old[-1].get("kind") if old else "line+symbol"
-    series = st.make_series(book, sheet, columns, kind)
+    if statistical.is_stat_kind(kind):
+        raise ValueError("Use the Plot picker to create a statistical graph from these columns.")
+    # The picker path also applies the Options (Band, Size by, ...) the columns carry.
+    series = plot_settings(book, sheet, columns, kind)["series"]
     push_settings(window, graph, "Add data to graph", lambda s: s.setdefault("series", []).extend(series))
     window.status_message(f"Added {len(series)} series to {graph.name}")
     return series
