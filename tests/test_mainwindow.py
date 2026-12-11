@@ -5,6 +5,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QUndoCommand
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel
 
 from xyplane import xypfile
@@ -50,6 +51,55 @@ def test_assistant_expands(window):
     assert window._assistant.maximumHeight() > 1000
     window._assistant.set_collapsed(True)
     assert window._assistant.maximumHeight() == window._assistant.header.height()
+
+
+def test_folding_a_panel_gives_its_space_to_the_neighbour(window):
+    QApplication.processEvents()
+    for panel, split, position in ((window._assistant, window._left_split, 1),
+                                   (window._analysis, window._right_split, 0)):
+        panel.set_collapsed(False)
+        QApplication.processEvents()
+        assert split.sizes()[position] > panel.header.height()
+        panel.set_collapsed(True)
+        QApplication.processEvents()
+        sizes = split.sizes()
+        assert sizes[position] == panel.header.height()
+        assert sizes[1 - position] == pytest.approx(split.height() - split.handleWidth() - panel.header.height(), abs=2)
+
+
+def test_selected_tree_row_has_accent_bar(window):
+    window.new_item("folder")
+    item = window._tree.currentItem()
+    window._tree.setCurrentItem(item)
+    QApplication.processEvents()
+    rect = window._tree.visualItemRect(item)
+    image = window._tree.viewport().grab().toImage()
+    assert image.pixelColor(0, rect.center().y()).name().upper() == theme.ACCENT
+
+
+def test_panel_titles_are_letter_spaced(window):
+    spacing = window._project_panel.title.font().letterSpacing()
+    assert spacing == pytest.approx(theme.PANEL_TITLE_SPACING_PX, abs=0.02)
+
+
+def test_number_fields_have_no_arrow_buttons(qapp):
+    from PySide6.QtWidgets import QDoubleSpinBox, QSpinBox
+    theme.apply(qapp)
+    for box in (QSpinBox(), QDoubleSpinBox()):
+        box.show()
+        assert box.buttonSymbols() == box.ButtonSymbols.NoButtons
+        box.setValue(5)
+        QTest.keyClick(box, Qt.Key_Up)
+        assert box.value() == 6
+
+
+def test_theme_has_no_extra_tab_hover_or_pressed_colors_and_marks_labeled_buttons(window):
+    assert "QTabBar::tab:hover" not in theme.stylesheet()
+    assert "#CDEAEE" not in theme.stylesheet()
+    assert CommandButton(window.commands, "file.save").property("labeled") is False
+    button = CommandButton(window.commands, "file.save")
+    button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+    assert button.property("labeled") is True
 
 
 def test_registered_editor_opens_tab(window):
@@ -586,6 +636,60 @@ def test_tab_drop_signal_and_shield(window):
 
 
 # Overview and tree numbers
+
+def test_toolbar_buttons_are_kit_buttons_and_labels_are_not_cut(window):
+    from xyplane.ui import kit
+    save = window.add_to_toolbar("file.save")
+    assert isinstance(save, CommandButton)
+    assert (save.width(), save.height()) == (32, 32)
+    assert save.look == kit.toolbar_button("").look
+    overview = window._toolbar_buttons["view.overview"]
+    assert overview.height() == 32 and overview.look == kit.overview_toggle().look
+    # A module may set a width that is too small for the text; the label must still fit.
+    window.commands.register(Command("test.wide", "Save as board", "Save", "", "tip", lambda: None))
+    wide = window.add_to_toolbar("test.wide")
+    wide.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+    wide.setFixedWidth(wide.fontMetrics().horizontalAdvance(wide.text()) + 44)
+    assert wide.width() >= wide.sizeHint().width()
+    assert wide.look == kit.tool_text_button("").look
+
+
+def test_toolbar_separators_never_double_or_sit_at_an_edge(window):
+    from xyplane.ui import kit
+    window.commands.register(Command("test.a", "A", "Save", "", "tip", lambda: None))
+    window.add_toolbar_separator("book")
+    window.add_toolbar_separator()
+    window.add_to_toolbar("test.a", "book")
+    window.add_toolbar_separator("book")
+    window.register_editor("note", lambda item, win: QLabel("note"))
+    window.new_item("note")
+    QApplication.processEvents()
+    visible = [a for a in window._toolbar.actions() if a.isVisible()]
+    kinds = ["sep" if isinstance(window._toolbar.widgetForAction(a), kit.VSeparator) else "btn" for a in visible]
+    assert kinds[0] == "btn" and kinds[-1] == "btn"
+    assert all(not (x == y == "sep") for x, y in zip(kinds, kinds[1:]))
+
+
+def test_side_panel_headers_are_kit_headers(window):
+    from xyplane.ui import kit
+    for panel in (window._project_panel, window._assistant, window._analysis, window._properties):
+        assert isinstance(panel.header, kit.PanelHeader) and panel.header.height() == 32
+    assert window._analysis.header.fold is window._analysis._toggle
+    window._analysis._toggle.click()
+    assert not window._analysis.collapsed and window._analysis._toggle.text() == "▾"
+    window._analysis._toggle.click()
+    assert window._analysis.collapsed and window._analysis._toggle.text() == "▸"
+    assert window._project_panel.add_button.menu() is not None
+
+
+def test_menu_row_history_buttons_and_search_box_follow_the_design(window):
+    from PySide6.QtWidgets import QPushButton
+    row = window.menuWidget()
+    undo, redo = [b for b in row.findChildren(CommandButton) if b.command.id in ("edit.undo", "edit.redo")]
+    assert (undo.width(), undo.height()) == (24, 24) and undo.iconSize().width() == 18
+    search = row.findChild(QPushButton, "SearchButton")
+    assert (search.width(), search.height()) == (280, 22)
+
 
 def test_overview_button_is_a_toggle_after_the_file_buttons(window):
     action = window.commands.action("view.overview")

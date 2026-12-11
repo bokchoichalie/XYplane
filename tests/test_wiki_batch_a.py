@@ -7,12 +7,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QComboBox, QDoubleSpinBox, QFormLayout, QPushButton
+from PySide6.QtWidgets import QApplication, QComboBox, QToolButton
 
 from xyplane import plot, xypfile
 from xyplane.model import Book, Column, Folder, Project, Sheet
 from xyplane.plot import settings as st
 from xyplane.ui import board, graph, sheet
+from xyplane.ui.kit import PlotTile as KitPlotTile
 from xyplane.ui.mainwindow import MainWindow, iter_nodes
 from xyplane.ui.properties import _FrameMinimap
 
@@ -59,22 +60,22 @@ def test_all_series_target_priority_and_reset_overrides(qapp):
 
         ed.select(("all_series",))
         props = ed.properties
-        assert props.section_names() == ["Plot type", "Line", "Symbol", "Fill"]
+        assert props.section_names() == ["Series", "Plot type", "Color", "Symbol", "Line", "Error bars"]
         props.show_section("Line")
         sec = props.section("Line")
-        width_spin = next(sp for sp in sec.findChildren(QDoubleSpinBox))
-        width_spin.setValue(2.0)
+        sec.field("Width").setValue(2.0)
 
         assert ed.scene.series[0].style["linewidth"] == 2.0
         assert ed.scene.series[1].style["linewidth"] == 4.0
 
-        # 2. Reset series overrides clears per-series style overrides in 1 Undo step
-        props.show_section("Plot type")
-        type_sec = props.section("Plot type")
-        rst_btn = next(b for b in type_sec.findChildren(QPushButton) if b.text() == "Reset series overrides")
+        # 2. Use All series for every series clears per-series style overrides in 1 Undo step
+        props.show_section("Series")
+        list_sec = props.section("Series")
+        rst_btn = next(b for b in list_sec.findChildren(QToolButton) if b.text() == "Use All series for every series")
+        assert not rst_btn.isHidden()
         rst_btn.click()
 
-        assert "style" not in g.settings["series"][1]
+        assert not g.settings["series"][1].get("style")
         assert ed.scene.series[1].style["linewidth"] == 2.0
 
         w.undo_stack.undo()
@@ -92,11 +93,13 @@ def test_all_series_plot_type_changes_all_and_undoes(qapp):
         props = ed.properties
         props.show_section("Plot type")
         sec = props.section("Plot type")
-        cmb = next(c for c in sec.findChildren(QComboBox) if c.accessibleName() == "All series plot type")
-        idx_col = cmb.findData("column")
-        cmb.setCurrentIndex(idx_col)
+        tiles = {t.accessibleName(): t for t in sec.findChildren(KitPlotTile)}
+        assert tiles["Line + Symbol"].isChecked() and not tiles["Column"].isChecked()
+        assert not tiles["Drop Lines"].available
+        tiles["Column"].click()
 
         assert g.settings["all_series"]["kind"] == "column"
+        assert tiles["Column"].isChecked()
         assert [s["kind"] for s in g.settings["series"]] == ["column", "column"]
         assert [ss.kind for ss in ed.scene.series] == ["column", "column"]
 
@@ -114,14 +117,10 @@ def test_hollow_markers_and_hatch_fill_patterns_render_and_save(qapp, tmp_path):
         ed.select(("series", 0))
         ed.properties.show_section("Symbol")
         sym_sec = ed.properties.section("Symbol")
-        fill_cmb = next(
-            sym_sec.form.itemAt(row, QFormLayout.ItemRole.FieldRole).widget()
-            for row in range(sym_sec.form.rowCount())
-            if sym_sec.form.itemAt(row, QFormLayout.ItemRole.LabelRole).widget().text() == "Fill"
-        )
-        fill_cmb.setCurrentIndex(fill_cmb.findData("hollow"))
-        assert g.settings["series"][0]["style"]["marker_fill"] == "hollow"
-        assert ed.scene.series[0].style["marker_fill"] == "hollow"
+        fill_cmb = sym_sec.field("Fill")
+        fill_cmb.setCurrentIndex(fill_cmb.findData("white"))
+        assert g.settings["series"][0]["style"]["marker_fill"] == "white"
+        assert ed.scene.series[0].style["marker_fill"] == "white"
 
         img_hollow = plot.render_image(g, w.project, dpi=96)
         assert not img_hollow.isNull()
@@ -130,11 +129,7 @@ def test_hollow_markers_and_hatch_fill_patterns_render_and_save(qapp, tmp_path):
         ed.set_value(("series", 0, "kind"), "column", "Column kind")
         ed.properties.show_section("Fill")
         fill_sec = ed.properties.section("Fill")
-        pat_cmb = next(
-            fill_sec.form.itemAt(row, QFormLayout.ItemRole.FieldRole).widget()
-            for row in range(fill_sec.form.rowCount())
-            if fill_sec.form.itemAt(row, QFormLayout.ItemRole.LabelRole).widget().text() == "Pattern"
-        )
+        pat_cmb = fill_sec.field("Pattern")
         pat_cmb.setCurrentIndex(pat_cmb.findData("diag_right"))
         assert g.settings["series"][0]["style"]["fill_pattern"] == "diag_right"
         assert ed.scene.series[0].style["fill_pattern"] == "diag_right"
@@ -147,7 +142,7 @@ def test_hollow_markers_and_hatch_fill_patterns_render_and_save(qapp, tmp_path):
         assert w.save_project(save_path)
         reloaded = xypfile.load(save_path)
         rg = next(n for n in iter_nodes(reloaded.root) if n.id == g.id)
-        assert rg.settings["series"][0]["style"]["marker_fill"] == "hollow"
+        assert rg.settings["series"][0]["style"]["marker_fill"] == "white"
         assert rg.settings["series"][0]["style"]["fill_pattern"] == "diag_right"
     finally:
         w.setWindowModified(False)
@@ -165,7 +160,7 @@ def test_frame_reset_size_and_minimap_drag(qapp):
         ed.set_value(("frame", "height_mm"), 90.0, "Shrink height")
         assert g.settings["frame"]["width_mm"] == 120.0
 
-        reset_btn = next(b for b in frame_sec.findChildren(QPushButton) if b.text() == "Reset size")
+        reset_btn = next(b for b in frame_sec.findChildren(QToolButton) if b.text() == "Reset size")
         reset_btn.click()
         assert g.settings["frame"]["width_mm"] == st.DEFAULTS["frame"]["width_mm"]
         assert g.settings["frame"]["height_mm"] == st.DEFAULTS["frame"]["height_mm"]

@@ -6,17 +6,18 @@ os.environ.setdefault("QT_QPA_FONTDIR", "C:/Windows/Fonts")
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtWidgets import QApplication, QFormLayout, QWidget
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
+from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QToolButton, QWidget
 
 from xyplane.model import Book, Column, Folder, Graph, Project, Sheet
-from xyplane import xypfile
+from xyplane import plot, xypfile
 from xyplane.plot import settings as st
 from xyplane.ui import theme
 from xyplane.ui import picker as picker_mod
 from xyplane.ui import properties as props_mod
 from xyplane.ui.graph import GraphEditor, create_graph, install, install_kind_buttons, plot_selected
 from xyplane.ui.commands import CommandButton
+from xyplane.ui.kit import SegmentedButton
 from xyplane.ui.mainwindow import MainWindow
 
 
@@ -165,17 +166,18 @@ def test_properties_widgets_write_settings_and_reload(window):
     window.undo_stack.clear()
     ed.select(("series", 1))
     props = ed.properties
-    assert props.section_names() == ["Plot type", "Data", "Line", "Symbol", "Points"]
+    line_symbol = ["Data", "Plot type", "Error bars", "Symbol", "Line", "Color", "Points"]
+    assert props.section_names() == line_symbol
     assert ed.properties.selection.currentIndex() == [t for _, t in ed.targets()].index(("series", 1))
     props.show_section("Line")
     sec = props.section("Line")
-    width = sec.form.itemAt(1, QFormLayout.ItemRole.FieldRole).widget()
+    width = sec.field("Width")
     width.setValue(2.5)
     assert graph.settings["series"][1]["style"]["linewidth"] == 2.5
     ed.set_value(("series", 1, "kind"), "scatter", "Change plot type")
-    assert props.section_names() == ["Plot type", "Data", "Symbol", "Points"]
+    assert props.section_names() == ["Data", "Plot type", "Error bars", "Symbol", "Color", "Points"]
     window.undo_stack.undo()
-    assert props.section_names() == ["Plot type", "Data", "Line", "Symbol", "Points"]
+    assert props.section_names() == line_symbol
     ed.select(("axis", "y"))
     props.show_section("Title")
     ed.select(("axis", "x"))
@@ -259,10 +261,10 @@ def test_copy_and_paste_graph_format_between_graphs(window):
 
     ed_src = open_graph(window, src)
     assert not ed_src.properties.paste.isEnabled()
-    ed_src.properties.copy_style.click()
+    ed_src.properties.copy_seg.activated.emit(0)
     assert ed_src.properties.paste.isEnabled()
     ed_dst = open_graph(window, dst)
-    assert "Style only from Source" in ed_dst.properties.paste.toolTip()
+    assert "Style only from Source" in ed_dst.properties.paste.tip_text()
     window.undo_stack.clear()
     ed_dst.properties.paste.click()
     assert [s["style"] for s in dst.settings["series"]] == [{"color": "#112233", "linewidth": 2.0}, {"color": "#445566"}, {}]
@@ -272,9 +274,9 @@ def test_copy_and_paste_graph_format_between_graphs(window):
     assert dst.settings["series"][2]["style"] == {"color": "#999999"}
 
     open_graph(window, src)
-    ed_src.properties.copy_all.click()
+    ed_src.properties.copy_seg.activated.emit(1)
     open_graph(window, dst)
-    assert "All but data" in ed_dst.properties.paste.toolTip()
+    assert "All but data" in ed_dst.properties.paste.tip_text()
     ed_dst.properties.paste.click()
     layer = dst.settings["layers"][0]
     assert layer["x_range"] == [1, 5] and layer["x_scale"] == "log10" and layer["x_title"] == "Mine"
@@ -447,12 +449,18 @@ def test_page_bar_writes_page_size_and_shows_pixels(window):
     g = graph_with_series(window, "B")
     ed = open_graph(window, g)
     bar = ed.page_bar
-    assert bar.pixels.toolTip() == "3216 × 2462 px"
+    assert bar.pixels.text() == "3216 × 2462 px" and bar.height() == 36
     window.undo_stack.clear()
     bar.width_mm.setValue(200.0)
     assert g.settings["page"]["width_mm"] == 200.0
-    bar.format_buttons["pdf"].click()
-    assert bar.pixels.text() == "Vector"
+    assert bar.dpi.value() == 300 and not bar.dpi.isHidden()
+    bar.format.setCurrentText("PDF")
+    assert ed.export_format == "pdf"
+    assert bar.pixels.text() == "Vector, same page size" and bar.dpi.isHidden()
+    bar.format.setCurrentText("TIF")
+    assert ed.export_format == "tif" and not bar.dpi.isHidden() and "px" in bar.pixels.text()
+    bar.dpi.setValue(600)
+    assert ed.export_dpi == 600 and bar.pixels.text() == "4724 × 4924 px"
 
 
 def test_export_from_editor(window, tmp_path):
@@ -506,6 +514,32 @@ def test_picker_tiles_reasons_and_recent(window):
     window.commands.run("plot.picker")
     assert window.plot_picker.categories.currentItem().text() == "Recent"
     assert window.plot_picker.cell("Scatter").tile.isEnabled()
+
+
+def test_picker_layout_columns_widths_and_headings(window):
+    ed = window.open_item(window.book)
+    ed.selection = (window.book, window.sheet, [window.sheet.columns[0], window.sheet.columns[1]])
+    window.commands.run("plot.picker")
+    picker = window.plot_picker
+    QApplication.processEvents()
+    assert picker_mod.COLUMNS == 5 and picker.categories.width() == 188
+    assert picker.preview.parentWidget().width() == 268
+    assert (picker.preview.width(), picker.preview.height()) == (236, 160)
+    for category in picker_mod.CATEGORIES:
+        shown = [t.id for _, types in picker_mod.category_groups(category) for t in types]
+        assert sorted(shown) == sorted(t.id for t in picker_mod.PLOT_TYPES if t.category == category)
+    assert [title for title, _ in picker_mod.category_groups("Statistics & Quality")][:4] == [
+        "Distribution", "Fit check", "Multivariate", "Quality"]
+    assert [title for title, _ in picker_mod.category_groups("Contour & 3D")] == ["Contour & Map", "3D"]
+    assert [title for title, _ in picker_mod.category_groups("Multi-axis & Panels")] == [""]
+    picker.categories.setCurrentRow(1)
+    QApplication.processEvents()
+    headings = [label.text() for label in picker.scroll.widget().findChildren(QLabel, "PickerGroup")]
+    assert headings == ["Lines & Area", "Column"]
+    assert picker.grid_title.text() == "2D" and picker.grid_note.text() == "10 types"
+    row = picker.cell("Line").geometry().y()
+    assert picker.cell("Drop_Lines").geometry().y() == row and picker.cell("Area").geometry().y() > row
+    assert picker.cell("Line").tile.height() == 76 and picker.cell("Line").tile.width() > 80
 
 
 def test_picker_without_selection(window):
@@ -579,13 +613,7 @@ def test_create_graph_is_one_undo_step(window):
 
 
 def _form_text(section, label):
-    form = section.form
-    for row in range(form.rowCount()):
-        lab = form.itemAt(row, QFormLayout.ItemRole.LabelRole)
-        if lab is not None and lab.widget().text() == label:
-            field = form.itemAt(row, QFormLayout.ItemRole.FieldRole).widget()
-            return field
-    raise KeyError(label)
+    return section.field(label)
 
 
 def test_data_section_follows_renamed_columns_and_stores_error_id(window):
@@ -600,12 +628,15 @@ def test_data_section_follows_renamed_columns_and_stores_error_id(window):
     sheet.columns[3].name = "Err"
     window.project_changed.emit(window.project)
     assert _form_text(sec, "Y").text() == "Stress"
-    combo = _form_text(sec, "Y error")
+    assert _form_text(sec, "Y error").text() == "None"
+    err_sec = ed.properties.section("Error bars")
+    combo = _form_text(err_sec, "Y error")
     assert [combo.itemText(n) for n in range(combo.count())] == ["None", "Err"]
     window.undo_stack.clear()
     combo.setCurrentIndex(1)
     ser = graph.settings["series"][0]
     assert ser["y_err_id"] == sheet.columns[3].id and ser["y_err"] == "Err"
+    assert _form_text(sec, "Y error").text() == "Err"
     sheet.columns[3].name = "Err2"
     window.project_changed.emit(window.project)
     assert combo.currentText() == "Err2"
@@ -658,41 +689,33 @@ def copy_of(value):
     return copy.deepcopy(value)
 
 
-@pytest.mark.parametrize("width", [820, 600, 330, 200])
+@pytest.mark.parametrize("width", [1100, 800, 700])
 def test_page_bar_fields_are_not_cut_when_narrow(window, width):
     ed = open_graph(window, graph_with_series(window, "B"))
     bar = ed.page_bar
     ed.resize(width, 500)
     bar.setFixedWidth(width)
-    bar.resize(width, bar.heightForWidth(width))
-    bar.layout().activate()
     QApplication.processEvents()
-    assert bar.height() >= bar.layout().heightForWidth(width) - 1
-    fields = (bar.width_mm, bar.height_mm, bar.dpi)
-    assert bar.page_button.isVisible() == (width <= 330)
-    assert bar.format.isVisible() == (width < 820)
-    visible = [bar.copy, bar.export, bar.format if width < 820 else bar.format_options]
-    visible.extend([bar.page_button] if width <= 330 else fields)
-    for w in visible:
+    assert bar.height() == 36
+    rects = []
+    for w in (bar.width_mm, bar.height_mm, bar.format, bar.dpi, bar.copy, bar.export):
         top_left = w.mapTo(bar, QPoint(0, 0))
         assert top_left.x() >= 0 and top_left.x() + w.width() <= width, w
-        assert w.width() >= w.sizeHint().width() - 1
-        assert top_left.y() + w.height() <= bar.height()
-    if width == 330:
-        assert "…" in bar.pixels.text() and bar.pixels.text() != bar.pixels.toolTip()
-        bar.page_button.click()
-        assert bar.page_dialog.isVisible()
-        assert all(field.isVisible() for field in fields)
-        before = bar.width_mm.value()
-        bar.width_mm.setValue(before + 10)
-        window.undo_stack.undo()
-        assert bar.width_mm.value() == before
-        window.undo_stack.redo()
-        assert bar.width_mm.value() == before + 10
-        bar.setFixedWidth(820)
-        QApplication.processEvents()
-        assert not bar.page_dialog.isVisible()
-        assert bar.width_mm.isVisible() and bar.width_mm.value() == before + 10
+        if hasattr(w, "edit"):
+            digits = "2400" if w is bar.dpi else "2000.00"
+            assert w.edit.contentsRect().width() >= w.edit.fontMetrics().horizontalAdvance(digits), w
+        else:
+            assert w.width() >= w.sizeHint().width() - 1, w
+        assert 0 <= top_left.y() and top_left.y() + w.height() <= bar.height(), w
+        rects.append(QRect(top_left, w.size()))
+    for i, a in enumerate(rects):
+        assert all(not a.intersects(b) for b in rects[i + 1:]), (width, a)
+    label = bar.pixels.mapTo(bar, QPoint(0, 0))
+    assert label.x() + bar.pixels.width() <= bar.copy.mapTo(bar, QPoint(0, 0)).x()
+    before = bar.width_mm.value()
+    bar.width_mm.setValue(before + 10)
+    window.undo_stack.undo()
+    assert bar.width_mm.value() == before
 
 
 def test_add_data_to_graph_undoes(window):
@@ -796,13 +819,72 @@ def test_properties_section_buttons_do_not_overlap(window, width):
     props.resize(width, 600)
     props.show()
     QApplication.processEvents()
-    buttons = props._group.buttons()
+    buttons = props.chips.buttons()
     assert len(buttons) == len(props.section_names()) >= 4
+    assert props.chips.labels() == props.section_names()
     rects = [b.geometry() for b in buttons]
+    widths = {r.width() for r in rects[:3]}
+    assert max(widths) - min(widths) <= 1
     for i, a in enumerate(rects):
-        assert props._buttons_host.rect().contains(a), (width, i)
+        assert props.chips.rect().contains(a), (width, i)
         for b in rects[i + 1:]:
             assert not a.intersects(b), (width, a, b)
+
+
+def test_selection_has_no_page_and_shows_the_path(window):
+    ed = open_graph(window, graph_with_series(window, "B", "C"))
+    props = ed.properties
+    assert "Page" not in [label for label, _ in ed.targets()]
+    assert props.selection.accessibleName() == "Selection"
+    ed.select(("series", 0))
+    assert props.path.text() == f"Layer 1 › {window.book.name} › {window.sheet.name}"
+    ed.select(("frame",))
+    assert props.path.text() == f"{ed.graph.name} › Layer 1"
+    ed.select(("page",))
+    ed.set_value(("page", "background"), "#EEEEEE", "Change background")
+    assert ed.target == ("page",) and props.section_names() == ["Page"]
+
+
+@pytest.mark.parametrize("width", [240, 283, 400])
+def test_every_section_stays_inside_the_panel_width(window, width):
+    from PySide6.QtWidgets import QScrollArea
+
+    ed = open_graph(window, graph_with_series(window, "B", "C"))
+    for kind in st.ANNOTATION_TYPES:
+        ed.add_annotation(kind)
+    props = ed.properties
+    props.setFixedWidth(width)
+    props.resize(width, 700)
+    props.show()
+    scroll = props.findChild(QScrollArea)
+    limit = scroll.viewport().mapTo(props, QPoint(scroll.viewport().width(), 0)).x()
+    for label, target in ed.targets():
+        ed.select(target)
+        for name in props.section_names():
+            props.show_section(name)
+            QApplication.processEvents()
+            assert scroll.widget().width() <= scroll.viewport().width(), (width, label, name)
+            section = props.section(name)
+            for w in section.findChildren(QWidget):
+                if w.isVisibleTo(section) and w.parentWidget() is not None and not w.isWindow():
+                    right = w.mapTo(props, QPoint(w.width(), 0)).x()
+                    assert right <= limit, (width, label, name, w, right, limit)
+
+
+def test_frame_section_has_ratio_box_with_arrows(window):
+    graph = graph_with_series(window, "B")
+    ed = open_graph(window, graph)
+    ed.select(("frame",))
+    sec = ed.properties.section("Frame")
+    box = sec.findChild(props_mod._RatioBox)
+    assert box is not None and box.height() == 136
+    d = st.DEFAULTS["frame"]
+    assert box.box().width() / box.box().height() == pytest.approx(d["width_mm"] / d["height_mm"], rel=0.02)
+    assert set(box.arrows) == {"Narrower", "Wider", "Shorter", "Taller"}
+    assert box.arrows["Wider"].geometry().left() > box.box().right()
+    assert box.arrows["Taller"].geometry().top() > box.box().bottom()
+    sides = [c.text() for c in sec.findChildren(props_mod.CheckBox)]
+    assert sides == ["Left", "Top", "Right", "Bottom"]
 
 
 def test_book_toolbar_order_is_plot_columns_kinds(window):
@@ -883,7 +965,10 @@ def test_plot_tile_children_are_parented_and_icons_cached(qapp):
 
 
 def test_frame_resize_move_align_and_margins_undo(window):
-    from PySide6.QtWidgets import QPushButton
+    from PySide6.QtWidgets import QToolButton
+
+    def named(section, name):
+        return next(b for b in section.findChildren(QToolButton) if b.accessibleName() == name or b.text() == name)
 
     graph = graph_with_series(window, "B")
     ed = open_graph(window, graph)
@@ -893,30 +978,34 @@ def test_frame_resize_move_align_and_margins_undo(window):
 
     props.show_section("Frame")
     old_w = graph.settings.get("frame", {}).get("width_mm", st.DEFAULTS["frame"]["width_mm"])
+    old_h = graph.settings.get("frame", {}).get("height_mm", st.DEFAULTS["frame"]["height_mm"])
     old_pw = graph.settings.get("page", {}).get("width_mm", st.DEFAULTS["page"]["width_mm"])
-    next(b for b in props.section("Frame").findChildren(QPushButton) if b.text() == "+W").click()
+    named(props.section("Frame"), "Wider").click()
     assert graph.settings["frame"]["width_mm"] == pytest.approx(old_w + 2.0)
     assert graph.settings["page"]["width_mm"] == pytest.approx(old_pw + 2.0)
+    named(props.section("Frame"), "Shorter").click()
+    assert graph.settings["frame"]["height_mm"] == pytest.approx(old_h - 2.0)
 
     props.show_section("Position")
     pos_sec = props.section("Position")
     old_left = graph.settings["frame"].get("left_mm", st.DEFAULTS["frame"]["left_mm"])
-    next(b for b in pos_sec.findChildren(QPushButton) if b.text() == "→").click()
+    named(pos_sec, "Move right").click()
     assert graph.settings["frame"]["left_mm"] == pytest.approx(old_left + 1.0)
     assert graph.settings["page"]["width_mm"] == pytest.approx(old_pw + 2.0)
 
-    next(b for b in pos_sec.findChildren(QPushButton) if b.text() == "Left").click()
+    align = next(s for s in pos_sec.findChildren(SegmentedButton) if s.accessibleName() == "Align horizontally")
+    align.activated.emit(0)
     left_aligned = graph.settings["frame"]["left_mm"]
-    next(b for b in pos_sec.findChildren(QPushButton) if b.text() == "Right").click()
+    align.activated.emit(2)
     assert graph.settings["frame"]["left_mm"] > left_aligned
 
-    next(b for b in pos_sec.findChildren(QPushButton) if b.text() == "Reset margins").click()
+    named(pos_sec, "Reset margins").click()
     window.undo_stack.undo()
     assert graph.settings["frame"]["left_mm"] > left_aligned
 
 
 def test_axis_grid_reverse_and_legend_items_properties(window):
-    from PySide6.QtWidgets import QCheckBox, QPushButton, QToolButton
+    from PySide6.QtWidgets import QCheckBox, QToolButton
 
     graph = graph_with_series(window, "B", "C")
     ed = open_graph(window, graph)
@@ -950,7 +1039,7 @@ def test_axis_grid_reverse_and_legend_items_properties(window):
     assert graph.settings["legend"]["hidden"] == [0]
     assert [ss.index for ss, _ in ed.scene.legend.rows] == [1]
 
-    next(b for b in items_sec.findChildren(QPushButton) if b.text() == "Reset items").click()
+    next(b for b in items_sec.findChildren(QToolButton) if b.text() == "Reset items").click()
     assert "order" not in graph.settings.get("legend", {})
     assert "hidden" not in graph.settings.get("legend", {})
 
@@ -984,3 +1073,387 @@ def test_plot_picker_mapping_and_plot_into_existing_graph(window):
     picker.cancel_button.click()
     assert not picker.isVisible()
     assert len(existing.settings["series"]) == 2
+
+
+# Series sections: where values come from, error bars, lists in All series, colors
+
+
+def _live(section, cls):
+    """The widgets of a kind that the user can see; rows that were replaced stay as children until Qt deletes them,
+    and new rows show when Qt next runs its events."""
+    QApplication.processEvents()
+    return [w for w in section.findChildren(cls) if w.isVisibleTo(section)]
+
+
+def _pixels(window, graph):
+    image = plot.render_image(graph, window.project, dpi=96)
+    return bytes(image.constBits())
+
+
+def _series_with_errors(window, *ys, **style):
+    graph = graph_with_series(window, *ys)
+    graph.settings["series"][0]["y_err"] = "D"
+    graph.settings["series"][0]["style"] = dict(style)
+    return graph
+
+
+def test_series_style_reads_old_values_as_the_nearest_new_ones():
+    def style(**values):
+        return st.series_style({"style": values}, 0, "line+symbol")
+
+    assert style(marker_fill="filled")["marker_fill"] == "solid"
+    assert style(marker_fill="hollow")["marker_fill"] == "white"
+    assert style(marker_fill="light")["marker_fill"] == "light"
+    assert style(marker_fill="odd")["marker_fill"] == "solid"
+    assert style(fill_pattern="solid")["fill_pattern"] == "none"
+    assert style(fill_pattern="cross")["fill_pattern"] == "grid"
+    assert style(fill_pattern="diag_cross")["fill_pattern"] == "diag_cross"
+    assert style(fill_pattern="horiz")["fill_pattern"] == "horiz"
+    for old, new in (("shortdash", "dash"), ("shortdot", "dot"), ("shortdashdot", "dashdot"),
+                     ("dashdotdot", "dashdot"), ("longdash", "longdash"), ("dash", "dash"), ("zigzag", "solid")):
+        assert style(dash=old)["dash"] == new
+    # Nothing new is set: the look of a graph saved earlier does not change.
+    plain = style()
+    assert (plain["bar_width"], plain["err_show"], plain["err_style"], plain["err_dir"], plain["err_cap"],
+            plain["err_color"]) == (80.0, True, "bars", "both", 6.0, "series")
+    assert plain["err_width"] == 0.75 and style(linewidth=2.0)["err_width"] == 2.0
+
+
+def test_all_series_lists_apply_by_position_and_own_values_win():
+    all_s = {"colors": ["#111111", "#222222"],
+             "symbols": [{"marker": "circle", "fill": "none", "pattern": "dots"}, {"marker": "diamond"}],
+             "lines": ["dash", "longdash", "dot"]}
+    s0, s1, s2 = (st.series_style({}, i, "line+symbol", all_s) for i in range(3))
+    assert [s["color"] for s in (s0, s1, s2)] == ["#111111", "#222222", "#111111"]
+    assert [s["marker"] for s in (s0, s1, s2)] == ["circle", "diamond", "circle"]
+    assert (s0["marker_fill"], s0["marker_pattern"], s1["marker_fill"], s1["marker_pattern"]) == (
+        "none", "dots", "solid", "none")
+    assert [s["dash"] for s in (s0, s1, s2)] == ["dash", "longdash", "dot"]
+    assert s0["marker_color"] == "#111111"
+    own = st.series_style({"style": {"color": "#ABCDEF", "dash": "solid"}}, 0, "line+symbol", all_s)
+    assert own["color"] == "#ABCDEF" and own["dash"] == "solid" and own["marker_color"] == "#ABCDEF"
+    single = st.series_style({}, 1, "line+symbol", {**all_s, "style": {"color": "#00FF00", "dash": "dot"}})
+    assert single["color"] == "#00FF00" and single["dash"] == "dot"
+
+
+def test_error_bar_settings_change_the_drawing(window):
+    # The bars must stand out of the symbols, or a change in them would not show in the image.
+    window.sheet.columns[3].values = np.full(11, 12.0)
+    graph = _series_with_errors(window, "B", "C")
+    open_graph(window, graph)
+    style = graph.settings["series"][0]["style"]
+    base = _pixels(window, graph)
+
+    def drawn(**values):
+        style.clear()
+        style.update(values)
+        return _pixels(window, graph)
+
+    assert drawn(err_cap=6.0, err_show=True) == base  # the cap that was fixed before is the default
+    variants = {name: drawn(**values) for name, values in {
+        "hidden": {"err_show": False}, "no cap": {"err_cap": 0.0}, "wide cap": {"err_cap": 16.0},
+        "band": {"err_style": "band"}, "plus": {"err_dir": "plus"}, "minus": {"err_dir": "minus"},
+        "black": {"err_color": "black"}, "thick": {"err_width": 3.0}}.items()}
+    assert all(image != base for image in variants.values())
+    assert len(set(variants.values())) == len(variants)
+    assert drawn(err_show=False) == drawn(err_show=False, err_cap=12.0)  # nothing drawn: nothing to differ
+
+
+def test_symbol_fill_pattern_and_column_width_change_the_drawing(window):
+    graph = graph_with_series(window, "B")
+    ed = open_graph(window, graph)
+    style = graph.settings["series"][0].setdefault("style", {})
+
+    def drawn(**values):
+        style.clear()
+        style.update(values)
+        return _pixels(window, graph)
+
+    fills = [drawn(marker_fill=fill) for fill in ("solid", "light", "white", "none")]
+    assert len(set(fills)) == 4
+    assert drawn(marker_fill="hollow") == drawn(marker_fill="white")  # the old name draws as the nearest new one
+    assert drawn(marker_fill="white", marker_pattern="dots") != drawn(marker_fill="white")
+    assert drawn(dash="longdash") != drawn(dash="dash")
+
+    style.clear()
+    ed.set_value(("series", 0, "kind"), "column", "Change plot type")
+    ss = ed.scene.series[0]
+    spacing = float(np.diff(np.sort(ss.px)).min())
+    assert ss.half == pytest.approx(0.4 * spacing)
+    ed.set_value(("series", 0, "style", "bar_width"), 100.0, "Change width")
+    assert ed.scene.series[0].half == pytest.approx(0.5 * spacing)
+    ed.set_value(("series", 0, "style", "bar_width"), 40.0, "Change width")
+    assert ed.scene.series[0].half == pytest.approx(0.2 * spacing)
+
+
+def test_series_sections_say_where_values_come_from_and_give_them_back(window):
+    graph = graph_with_series(window, "B", "C")
+    ed = open_graph(window, graph)
+    ed.select(("series", 1))
+    props = ed.properties
+    props.show_section("Line")
+    sec = props.section("Line")
+    use_all = next(b for b in sec.findChildren(QToolButton) if b.text() == "Use All series")
+    say = lambda: next(l for l in sec.findChildren(props_mod.ElidedLabel) if "series." in l.text()).text()
+    assert use_all.isHidden() and say() == "From All series."
+    window.undo_stack.clear()
+    sec.field("Width").setValue(3.0)
+    sec.field("Style").setCurrentIndex(sec.field("Style").findData("longdash"))
+    assert not use_all.isHidden() and say() == "Set on this series."
+    assert ed.scene.series[1].style["linewidth"] == 3.0 and ed.scene.series[1].style["dash"] == "longdash"
+    assert ed.scene.series[0].style["linewidth"] == 0.5
+    count = window.undo_stack.count()
+    use_all.click()
+    assert window.undo_stack.count() == count + 1
+    assert not graph.settings["series"][1]["style"]
+    assert use_all.isHidden() and ed.scene.series[1].style["dash"] == "solid"
+    window.undo_stack.undo()
+    assert graph.settings["series"][1]["style"]["linewidth"] == 3.0
+
+    # The plot type has the same row, and it compares with the type set for All series.
+    props.show_section("Plot type")
+    type_sec = props.section("Plot type")
+    type_back = next(b for b in type_sec.findChildren(QToolButton) if b.text() == "Use All series")
+    assert type_back.isHidden()
+    ed.set_value(("all_series", "kind"), "line+symbol", "All series type")
+    ed.set_value(("series", 1, "kind"), "scatter", "Change plot type")
+    props.show_section("Plot type")
+    type_sec = props.section("Plot type")
+    type_back = next(b for b in type_sec.findChildren(QToolButton) if b.text() == "Use All series")
+    assert not type_back.isHidden()
+    type_back.click()
+    assert graph.settings["series"][1]["kind"] == "line+symbol"
+
+
+def test_error_bars_section_writes_series_values_and_all_series_defaults(window):
+    graph = graph_with_series(window, "B", "C")
+    graph.settings["series"][0]["y_err"] = "D"
+    ed = open_graph(window, graph)
+    ed.select(("series", 0))
+    props = ed.properties
+    assert "Error bars" in props.section_names()
+    props.show_section("Error bars")
+    sec = props.section("Error bars")
+    style = lambda: graph.settings["series"][0]["style"]
+    sec.field("Style").setCurrentIndex(1)
+    assert style()["err_style"] == "band"
+    sec.field("Cap width").setValue(10.0)
+    assert style()["err_cap"] == 10.0
+    sec.field("Line width").setValue(1.5)
+    assert style()["err_width"] == 1.5
+    sec.field("Direction").setCurrentIndex(sec.field("Direction").findData("plus"))
+    assert style()["err_dir"] == "plus"
+    sec.field("Color").setCurrentIndex(sec.field("Color").findData("black"))
+    assert style()["err_color"] == "black"
+    sec.field("Show").setChecked(False)
+    assert style()["err_show"] is False
+    assert ed.scene.series[0].style["err_show"] is False and ed.scene.series[0].style["err_style"] == "band"
+    next(b for b in sec.findChildren(QToolButton) if b.text() == "Use All series").click()
+    assert not style() and ed.scene.series[0].style["err_style"] == "bars"
+
+    # A series without a YErr column keeps the fields but they do nothing, so they are off.
+    ed.select(("series", 1))
+    props.show_section("Error bars")
+    other = props.section("Error bars")
+    assert not other.field("Cap width").isEnabled() and other.field("Y error").isEnabled()
+
+    ed.select(("all_series",))
+    props.show_section("Error bars")
+    all_sec = props.section("Error bars")
+    all_sec.field("Cap width").setValue(8.0)
+    all_sec.field("Style").setCurrentIndex(1)
+    assert graph.settings["all_series"]["style"]["err_cap"] == 8.0
+    assert [s.style["err_cap"] for s in ed.scene.series] == [8.0, 8.0]
+    ed.set_value(("series", 1, "style", "err_cap"), 3.0, "Change cap")
+    assert [s.style["err_cap"] for s in ed.scene.series] == [8.0, 3.0]
+    assert [s.style["err_style"] for s in ed.scene.series] == ["band", "band"]
+
+
+def test_all_series_series_section_lists_source_and_own_values(window):
+    graph = graph_with_series(window, "B", "C")
+    ed = open_graph(window, graph)
+    ed.select(("all_series",))
+    props = ed.properties
+    assert props.section_names()[0] == "Series"
+    sec = props.section("Series")
+    texts = [l.text() for l in _live(sec, props_mod.ElidedLabel)]
+    assert "Book1 / Sheet1 · B" in texts and "Book1 / Sheet1 · C" in texts
+    assert texts.count("All from here") == 2
+    every = next(b for b in sec.findChildren(QToolButton) if b.text() == "Use All series for every series")
+    assert every.isHidden()
+    ed.set_value(("series", 1, "style", "linewidth"), 2.0, "Change width")
+    props.show_section("Series")
+    texts = [l.text() for l in _live(sec, props_mod.ElidedLabel)]
+    assert "Own line" in texts and not every.isHidden()
+    edit = next(b for b in _live(sec, QToolButton) if b.text() == "Edit")
+    edit.click()
+    assert ed.target == ("series", 0)
+
+
+def test_all_series_symbol_and_line_lists_are_used_in_turn(window):
+    graph = graph_with_series(window, "B", "C", "B")
+    ed = open_graph(window, graph)
+    ed.select(("all_series",))
+    props = ed.properties
+    props.show_section("Symbol")
+    sec = props.section("Symbol")
+
+    def boxes(name):
+        return [c for c in _live(sec, QComboBox) if c.accessibleName().startswith(name + " of symbol")]
+
+    assert len(boxes("Shape")) == 5 and boxes("Shape")[0].currentData() == "square"
+    box = boxes("Shape")[0]
+    box.setCurrentIndex(box.findData("diamond"))
+    stored = graph.settings["all_series"]["symbols"]
+    assert len(stored) == 5 and stored[0] == {"marker": "diamond", "fill": "solid", "pattern": "none"}
+    assert ed.scene.series[0].style["marker"] == "diamond"
+    box = boxes("Fill")[1]
+    box.setCurrentIndex(box.findData("none"))
+    assert ed.scene.series[1].style["marker_fill"] == "none"
+    box = boxes("Pattern")[2]
+    box.setCurrentIndex(box.findData("grid"))
+    assert ed.scene.series[2].style["marker_pattern"] == "grid"
+    # Take the list down to two symbols: the third series starts the list again.
+    for _ in range(3):
+        [b for b in _live(sec, QToolButton) if b.accessibleName().startswith("Remove symbol")][-1].click()
+    assert len(graph.settings["all_series"]["symbols"]) == 2
+    assert ed.scene.series[2].style["marker"] == ed.scene.series[0].style["marker"] == "diamond"
+    assert not [b for b in _live(sec, QToolButton) if b.accessibleName() == "Remove symbol 3"]
+    next(b for b in sec.findChildren(QToolButton) if b.text() == "+ Add symbol").click()
+    assert len(graph.settings["all_series"]["symbols"]) == 3
+    size = sec.field("Size")
+    size.setValue(12.0)
+    assert [s.style["markersize"] for s in ed.scene.series] == [12.0] * 3
+
+    ed.select(("all_series",))
+    props.show_section("Line")
+    line_sec = props.section("Line")
+    line_sec.field("Width").setValue(1.5)
+    style_box = next(c for c in _live(line_sec, QComboBox) if c.accessibleName() == "Style of line style 1")
+    style_box.setCurrentIndex(style_box.findData("longdash"))
+    assert graph.settings["all_series"]["lines"] == ["longdash"]
+    assert [s.style["dash"] for s in ed.scene.series] == ["longdash"] * 3
+    next(b for b in line_sec.findChildren(QToolButton) if b.text() == "+ Add line style").click()
+    assert graph.settings["all_series"]["lines"] == ["longdash", "longdash"]
+    second = next(c for c in _live(line_sec, QComboBox) if c.accessibleName() == "Style of line style 2")
+    second.setCurrentIndex(second.findData("dot"))
+    assert [s.style["dash"] for s in ed.scene.series] == ["longdash", "dot", "longdash"]
+
+
+def test_all_series_color_presets_go_to_series_in_order(window):
+    from xyplane.ui.color_picker import preset_colors
+
+    graph = graph_with_series(window, "B", "C")
+    ed = open_graph(window, graph)
+    ed.select(("all_series",))
+    props = ed.properties
+    props.show_section("Color")
+    sec = props.section("Color")
+    assert [name for name, _ in sec.presets] == ["Default", "Rainbow", "Pastel", "Deep", "Grays"]
+    assert dict(sec.presets)["Default"].isChecked()
+    ed.set_value(("all_series", "style", "color"), "#123456", "Change all series color")
+    dict(sec.presets)["Rainbow"].click()
+    rainbow = preset_colors("Rainbow")
+    assert len(rainbow) == 12 and graph.settings["all_series"]["colors"] == rainbow
+    assert "color" not in graph.settings["all_series"]["style"]
+    assert [s.style["color"] for s in ed.scene.series] == rainbow[:2]
+    assert dict(sec.presets)["Rainbow"].isChecked() and not dict(sec.presets)["Default"].isChecked()
+    # The other presets are the colors the mockup defines.
+    assert all(len(preset_colors(n)) == 12 for n in ("Default", "Rainbow", "Pastel", "Deep", "Grays"))
+    assert preset_colors("Grays")[0] == "#000000" and preset_colors("Default") == list(st.PALETTE)
+    dict(sec.presets)["Default"].click()
+    assert "colors" not in graph.settings["all_series"]
+    assert [s.style["color"] for s in ed.scene.series] == [st.PALETTE[0], st.PALETTE[1]]
+
+
+def test_series_color_section_has_palette_and_free_picker(window):
+    graph = graph_with_series(window, "B", "C")
+    ed = open_graph(window, graph)
+    ed.select(("series", 1))
+    props = ed.properties
+    props.show_section("Color")
+    sec = props.section("Color")
+    palette = sec.palette
+    assert palette.color() == st.PALETTE[1]
+    assert set(palette.rows) == {"Default", "Rainbow", "Pastel", "Deep", "Grays", "Shades of this color"}
+    ed.set_value(("series", 1, "style", "marker_color"), "#999999", "Change symbol color")
+    palette.rows["Pastel"].pick(3)
+    assert graph.settings["series"][1]["style"] == {"color": palette.rows["Pastel"].colors()[3]}
+    assert ed.scene.series[1].style["marker_color"] == palette.rows["Pastel"].colors()[3]
+    palette.picker.hex.setText("#112233")
+    palette.picker.hex.textEdited.emit("#112233")
+    assert graph.settings["series"][1]["style"]["color"] == "#112233"
+    palette.picker.square.changed.emit(1.0, 1.0)
+    assert graph.settings["series"][1]["style"]["color"] == QColor_name_of(palette.picker)
+    assert ed.scene.series[0].style["color"] == st.PALETTE[0]
+
+
+def QColor_name_of(picker):
+    from PySide6.QtGui import QColor
+    return QColor.fromHsvF(picker._hue / 360.0, 1.0, 1.0).name().upper()
+
+
+def test_columns_section_and_all_series_columns_width(window):
+    graph = graph_with_series(window, "B", "C", kind="column")
+    ed = open_graph(window, graph)
+    ed.select(("series", 0))
+    props = ed.properties
+    assert props.section_names() == ["Data", "Plot type", "Error bars", "Fill", "Columns", "Border", "Color", "Points"]
+    props.show_section("Columns")
+    sec = props.section("Columns")
+    assert sec.field("Width").value() == 80.0
+    sec.field("Width").setValue(50.0)
+    assert graph.settings["series"][0]["style"]["bar_width"] == 50.0
+    ed.select(("all_series",))
+    assert props.section_names() == ["Series", "Plot type", "Color", "Columns", "Error bars"]
+    props.show_section("Columns")
+    all_sec = props.section("Columns")
+    all_sec.field("Width").setValue(100.0)
+    assert ed.scene.series[0].style["bar_width"] == 50.0 and ed.scene.series[1].style["bar_width"] == 100.0
+
+
+def test_old_symbol_and_line_values_show_as_the_nearest_new_item(window):
+    graph = graph_with_series(window, "B")
+    graph.settings["series"][0]["style"] = {"marker_fill": "hollow", "fill_pattern": "cross", "dash": "shortdash"}
+    ed = open_graph(window, graph)
+    ed.select(("series", 0))
+    props = ed.properties
+    sec = props.section("Symbol")
+    assert sec.field("Fill").currentData() == "white"
+    line = props.section("Line")
+    assert line.field("Style").currentData() == "dash"
+    ed.set_value(("series", 0, "kind"), "column", "Change plot type")
+    assert props.section("Fill").field("Pattern").currentData() == "grid"
+    # The file still holds what it held until the user changes the value.
+    assert graph.settings["series"][0]["style"]["marker_fill"] == "hollow"
+
+
+def test_series_settings_survive_save_and_open(window, tmp_path):
+    graph = graph_with_series(window, "B", "C")
+    graph.settings["series"][0]["y_err"] = "D"
+    graph.settings["series"][0]["style"] = {
+        "err_style": "band", "err_cap": 10.0, "err_dir": "plus", "err_color": "black", "err_width": 1.25,
+        "err_show": True, "bar_width": 55.0, "marker_fill": "light", "marker_pattern": "dots",
+        "fill_pattern": "diag_cross", "dash": "longdash"}
+    graph.settings["all_series"] = {
+        "kind": "line+symbol", "colors": ["#112233", "#445566"], "lines": ["dash", "dot"],
+        "symbols": [{"marker": "circle", "fill": "none", "pattern": "grid"}, {"marker": "diamond"}]}
+    graph.settings["series"][1]["point_styles"] = {"2": {"color": "#FF0000"}}
+    before = _pixels(window, graph)
+    path = tmp_path / "series.xyp"
+    assert window.save_project(path)
+    loaded = xypfile.load(path)
+    again = next(n for n in loaded.root.children if n.id == graph.id)
+    assert again.settings == graph.settings
+    assert _pixels_of(loaded, again) == before
+    scene_style = plot.build_scene(again, loaded).series[0].style
+    assert (scene_style["err_style"], scene_style["err_cap"], scene_style["err_dir"], scene_style["err_color"],
+            scene_style["marker_fill"], scene_style["marker_pattern"], scene_style["dash"]) == (
+        "band", 10.0, "plus", "black", "light", "dots", "longdash")
+    second = plot.build_scene(again, loaded).series[1].style
+    assert (second["color"], second["marker"], second["dash"]) == ("#445566", "diamond", "dot")
+
+
+def _pixels_of(project, graph):
+    image = plot.render_image(graph, project, dpi=96)
+    return bytes(image.constBits())

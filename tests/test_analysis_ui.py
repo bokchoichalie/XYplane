@@ -16,6 +16,7 @@ from xyplane.model import Book, Column, Folder, Graph, Note, Project, Sheet
 from xyplane.plot.data import ColumnIndex, resolve_series
 from xyplane import xypfile
 from xyplane.ui import analysis, graph, sheet, theme
+from xyplane.ui import analysis_panel as analysis_panel_mod
 from xyplane.ui import board as board_ui
 from xyplane.ui.mainwindow import MainWindow
 
@@ -703,6 +704,33 @@ def test_every_form_opens_with_its_defaults(window):
         assert inputs == rec["inputs"], op.id
         assert panel.status(rec) == "Preview"
     assert len(panel.records()) == len(analysis.OPS)
+
+
+def test_form_is_laid_out_as_rows_chips_and_one_section(window):
+    decay_graph(window)
+    window.show()
+    window.expand_analysis(True)
+    panel = window.analysis_panel
+    analysis.run_command(window, analysis.OPS["signal.smooth"])
+    assert panel.chips.labels() == ["Input", "Method", "Output"] and panel.chips.current_label() == "Input"
+    assert [p.isHidden() for p in panel._pages] == [False, True, True]
+    panel.chips.buttons()[1].click()
+    assert [p.isHidden() for p in panel._pages] == [True, False, True]
+    panel.fields["npts"][1].setValue(9)
+    assert panel.chips.current_label() == "Method"  # an edit keeps the chosen section
+    assert panel.state_label.text() == "Preview"
+    item = panel.list.item(0)
+    assert item.data(analysis_panel_mod.NAME_ROLE) == "Smooth 1" and item.data(analysis_panel_mod.STATE_ROLE) == "Preview"
+    assert panel.list.height() == analysis_panel_mod.ROW_HEIGHT
+    assert panel.apply() is not None
+    assert panel.state_label.text() == "Applied" and panel.list.item(0).text().endswith("Applied")
+    widths = {b.width() for b in panel.chips.buttons()}
+    assert max(widths) - min(widths) <= 1
+    QApplication.processEvents()
+    scroll = panel._scroll
+    assert panel._host.width() <= scroll.viewport().width()
+    for button in (panel.apply_button, panel.revert_button, panel.remove_button):
+        assert button.height() == 24 and button.isVisibleTo(panel._host)
 
 
 def test_form_shows_only_the_parameters_that_apply(window):

@@ -12,30 +12,51 @@ It takes part in selection statistics when it has the signal `stats_changed(dict
 computing; an empty dict: nothing selected, hide the label) and the attribute `last_stats`.
 """
 
-from PySide6.QtCore import QObject, Qt
+from PySide6.QtCore import QObject, QPoint, QTimer
 from PySide6.QtGui import QKeySequence
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QToolButton, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QStatusBar, QWidget
 from shiboken6 import isValid
 
-from xyplane.ui import theme
+from xyplane.ui import kit, theme
 from xyplane.ui.commands import Command
 
 ZOOM_STEPS = (0.25, 0.33, 0.5, 0.67, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0)
-MINUS = "−"
 _EPS = 0.005
+EDGE_PAD = 12
+
+
+class StatusBar(QStatusBar):
+    """A status bar that keeps its widgets while a message shows. The message goes into a pill beside them,
+    where a plain QStatusBar hides every normal widget and draws the text itself."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setSizeGripEnabled(False)
+        self.pill = kit.StatusPill()
+        self.pill.hide()
+        self._message = ""
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self.clearMessage)
+
+    def showMessage(self, text, timeout=0):
+        self._message = text
+        self.pill.setText(text)
+        self.pill.setVisible(bool(text))
+        self._timer.stop()
+        if text and timeout > 0:
+            self._timer.start(timeout)
+        self.messageChanged.emit(text)
+
+    def clearMessage(self):
+        self.showMessage("")
+
+    def currentMessage(self):
+        return self._message
+
 
 _STYLE = f"""
-QToolButton#ZoomButton {{
-    border: 1px solid transparent;
-    border-radius: 3px;
-    padding: 0 6px;
-    color: {theme.TEXT2};
-}}
-QToolButton#ZoomButton:hover {{
-    background: {theme.ACCENT_BG};
-    border-color: {theme.LINE};
-}}
-QLabel#ZoomValue, QLabel#SelectionStats {{
+QLabel#SelectionStats {{
     color: {theme.TEXT2};
 }}
 """
@@ -70,32 +91,46 @@ class StatusBarItems(QObject):
         self.window = window
         self._editor = None
 
+        # The left edge is 12 px. The gap to the message pill is 18 px.
         self.file_label = QLabel()
         self.file_label.setObjectName("ProjectFile")
-        self.file_label.setStyleSheet(f"color: {theme.TEXT2}; padding: 0 8px;")
+        self.file_label.setStyleSheet(f"color: {theme.TEXT2}; padding: 0 18px 0 {EDGE_PAD}px;")
 
         self.stats_label = QLabel()
         self.stats_label.setObjectName("SelectionStats")
+        self.stats_label.setStyleSheet(_STYLE)
         self.stats_label.hide()
 
+        self.zoom = kit.ZoomCluster()
+        self.fit_button = self.zoom.fit
+        self.out_button = self.zoom.minus
+        self.in_button = self.zoom.plus
+        self.zoom_value = self.zoom.level
+        self.fit_button.set_tip("Fit page to window")
+        self.out_button.set_tip("Zoom out (Ctrl+-)")
+        self.in_button.set_tip("Zoom in (Ctrl++)")
+        for button in (self.fit_button, self.out_button, self.in_button, self.zoom_value):
+            button.tip_above = True
+        for button, name in ((self.fit_button, "Fit page to window"), (self.out_button, "Zoom out"),
+                             (self.in_button, "Zoom in"), (self.zoom_value, "Zoom level")):
+            button.setAccessibleName(name)
+        self.zoom.fitClicked.connect(self.fit)
+        self.zoom.zoomOutClicked.connect(lambda: self.step(False))
+        self.zoom.zoomInClicked.connect(lambda: self.step(True))
+        self.zoom.levelClicked.connect(self._pick_level)
+        # The cluster sits 12 px from the right edge of the bar.
         self.zoom_box = QWidget()
-        self.zoom_box.setStyleSheet(_STYLE)
         row = QHBoxLayout(self.zoom_box)
-        row.setContentsMargins(0, 0, 4, 0)
-        row.setSpacing(2)
-        self.fit_button = self._button("Fit", "Fit to window", self.fit)
-        self.out_button = self._button(MINUS, "Zoom out", lambda: self.step(False))
-        self.in_button = self._button("+", "Zoom in", lambda: self.step(True))
-        self.zoom_value = QLabel("100%")
-        self.zoom_value.setObjectName("ZoomValue")
-        self.zoom_value.setAlignment(Qt.AlignCenter)
-        self.zoom_value.setMinimumWidth(44)
-        for w in (self.fit_button, self.out_button, self.zoom_value, self.in_button):
-            row.addWidget(w)
+        row.setContentsMargins(0, 0, EDGE_PAD, 0)
+        row.setSpacing(0)
+        row.addWidget(self.zoom)
         self.zoom_box.hide()
 
         bar = window.statusBar()
         bar.addWidget(self.file_label)
+        pill = getattr(bar, "pill", None)
+        if pill is not None:
+            bar.addWidget(pill)
         bar.addPermanentWidget(self.stats_label)
         bar.addPermanentWidget(self.zoom_box)
 
@@ -118,16 +153,6 @@ class StatusBarItems(QObject):
         path = getattr(self.window, "project_path", None)
         self.file_label.setText(path.name if path is not None else "Untitled")
 
-    def _button(self, text, tip, on_click):
-        b = QToolButton()
-        b.setObjectName("ZoomButton")
-        b.setText(text)
-        b.setToolTip(tip)
-        b.setAccessibleName(tip)
-        b.setAutoRaise(True)
-        b.clicked.connect(lambda _=False: on_click())
-        return b
-
     # Zoom
 
     def zoom_active(self):
@@ -140,6 +165,23 @@ class StatusBarItems(QObject):
     def fit(self):
         if self.zoom_active():
             self._editor.zoom_fit()
+        # Any zoom change after this clears the mark again.
+        self.zoom.set_fit(self.zoom_active())
+
+    def _pick_level(self):
+        """List the zoom steps above the level button."""
+        if not self.zoom_active():
+            return
+        current = self._editor.zoom_factor()
+        menu = QMenu(self.zoom_value)
+        for step in ZOOM_STEPS:
+            action = menu.addAction(f"{round(step * 100)}%")
+            action.setCheckable(True)
+            action.setChecked(abs(step - current) < _EPS)
+            action.triggered.connect(lambda _=False, s=step: self.set_zoom(s))
+        menu.aboutToHide.connect(menu.deleteLater)
+        top = self.zoom_value.mapToGlobal(self.zoom_value.rect().topLeft())
+        menu.popup(QPoint(top.x(), top.y() - menu.sizeHint().height() - 2))
 
     def step(self, up):
         if not self.zoom_active():
@@ -155,8 +197,9 @@ class StatusBarItems(QObject):
         editor = self._editor
         ready = _zoom_ready(editor)
         self.zoom_box.setVisible(ready)
+        self.zoom.set_fit(False)
         if ready:
-            self.zoom_value.setText(f"{round(editor.zoom_factor() * 100)}%")
+            self.zoom.set_label(f"{round(editor.zoom_factor() * 100)}%")
 
     # Selection statistics
 

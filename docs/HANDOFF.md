@@ -66,12 +66,14 @@
 - 분석·피팅 및 그래프 패닝/확대 중 작은 창 깜빡임·끊김·커서 복귀를 수정했다(`xyplane/ui/graph.py`, `xyplane/ui/analysis_panel.py`, `xyplane/ui/analysis.py`, `xyplane/ui/mainwindow.py`, `tests/test_analysis_ui.py`, `tests/test_graph_tools_and_points.py`): 그래프 도화지(`page_w × page_h`) 밖 좌클릭 또는 우클릭 시 포인터 커서(`pointer`)로 복귀하고 해당 우클릭의 컨텍스트 메뉴를 억제했으며, 패닝/확대 등 분석 기록과 무관한 그래프 변경 시 `_on_graph_changed`/`refresh`가 폼 재구성·오버레이 재계산을 건너뛰도록 시그니처 캐싱(`_snapshot_state`/`force=True`)을 도입했고, `setParent(None)` 전 `hide()`·`_build_form` 일괄 갱신과 함께 관련 4개 테스트 묶음 237개 통과를 확인했다.
 - DOE·Reliability 단계별 인터랙티브 가이드(웹 + 앱 내 Help 메뉴)를 추가했다(`tools/generate_guides.py`, `docs/img/guides/*.png`, `xyplane/ui/guides.py`, `xyplane/ui/mainwindow.py`, `packaging/xyplane.spec`, `docs/index.html`, `tests/test_guides.py`, `tests/test_mainwindow.py`): 실제 offscreen 실행 화면을 캡처한 DOE(`Full Factorial` → `Factorial` → `Effects Pareto`)·Reliability(`Bearing Life` → `Weibull` → `Probability Plot`) 4단계 스크린샷 8장을 생성하고, 자동 재생(`Play`/`Pause`)·클릭 이동(`1..4`, `Prev`/`Next`)을 지원하는 `GuidesDialog`(`Help ▸ DOE & Reliability Guides…`)와 `docs/index.html` `#guides` 위젯 및 PyInstaller 번들을 구현했으며 관련 3개 테스트 묶음 83개 통과를 확인했다.
 - Note 편집기를 구현하고 등록했다(`xyplane/ui/note.py`, `xyplane/app.py`, `tests/test_note.py`): `NoteEditor`(`editor_kind = "note"`)와 `_NoteProperties`(Sans-serif/Monospace 글꼴, 크기 9–24 pt, 자동 줄바꿈, 실시간 줄/단어/글자 통계), 타임스탬프 삽입, 클립보드 복사, 짧은 시간 병합 Undo/Redo(`_NoteTextCommand`), `.xyp` 저장/불러오기를 구현했고 전체 offscreen 테스트 **805개** 통과를 확인했다.
+- 화면을 목업 구조로 다시 짰다. 목업 부품을 `xyplane/ui/kit.py`(입력 칸, 분할 단추, 3열 섹션 격자, 패널 머리글, Copy·Export, 역할 칩, 배지, 말풍선, 팝오버)에 모으고 모든 화면이 이것을 쓴다. 메인 창 틀(`mainwindow.py`, `statusbar.py`, `theme.py`: 글자 12 px, 트리 24 px와 선택 막대, 패널 접기 빈 공간 수정), Book(`sheet.py`, `sheet_header.py`: 역할 칩, 고른 열 강조, COLUMN/VALUES/STATISTICS 패널, 탭 두 번 눌러 시트 이름 바꾸기), 그래프 탭(`graph.py`, `properties.py`, `analysis_panel.py`: 페이지 막대, Selection에서 Page 제거, 경로 줄, Frame 비율 상자, Copy graph format 줄, 패널 잘림 수정), 계열 기능(Error bars, Columns, 색 프리셋과 `color_picker.py`, All series 목록, 기호·선 목록, 점 패널. 옛 값은 가까운 새 값으로 읽는다), Overview(`board.py`: LAYOUT·FIGURE OPTIONS·PROPERTIES, 처음에 첫 그래프 선택), 선택판(`picker.py`), Assistant(`assistant.py`: 설정 팝오버, 답장 정렬 수정)를 바꿨다. API 키는 `xyplane/credentials.py`로 Windows 자격 증명 관리자에 저장한다. 테스트는 개발 PC의 실제 자격 증명을 읽지 않는다(`tests/conftest.py`). 전체 offscreen 테스트 **874개** 통과.
 
 ### 이어서 할 일
 
 1. **지금**. 최신 로컬 커밋과 offscreen 테스트 기준선을 확인한다. 그다음 사용자가 승인한 작업부터 하나씩 진행한다.
 2. **다음 배포 전 확인**. Anthropic·Google은 모의 테스트까지 완료했다. 실제 연결과 도구 호출은 다음 배포 준비 단계에서 확인한다. 현재 앱 버전(`__version__`)은 `0.1.1`로 올렸고 직전 릴리스 태그는 `v0.1.0`이다. 남은 단계와 5단계 패키징을 마친 뒤 `v0.1.1` 릴리스 태그와 맞춘다.
-3. **Windows 환경에서 별도 진행**. 실제 화면의 125%·150% DPI, 모니터 이동, 탭 드래그와 Esc 취소, 독립 창의 최소화와 앞뒤 순서를 수동으로 확인한다. Windows 자격 증명 관리자 연동과 exe 빌드·실행 시험도 이 단계에 포함한다. GitHub Release 생성은 사용자 요청 후에 진행한다.
+3. **목업 남은 차이**. Drop lines 섹션, Columns의 방향과 쌓기, Border의 색과 스타일, "Add error columns to every series", 선택판 머리줄의 열 칩과 Options 영역, Settings 창 Assistant 탭의 키 저장(지금은 세션 메모리만), 창 폭 약 700 px 미만에서 페이지 막대 잘림.
+4. **Windows 환경에서 별도 진행**. 실제 화면의 125%·150% DPI, 모니터 이동, 탭 드래그와 Esc 취소, 독립 창의 최소화와 앞뒤 순서를 수동으로 확인한다. 자격 증명 관리자 저장의 실제 동작과 exe 빌드·실행 시험도 이 단계에 포함한다. GitHub Release 생성은 사용자 요청 후에 진행한다.
 
 ### 작업을 마칠 때
 

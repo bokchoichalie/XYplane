@@ -114,10 +114,11 @@ class _TipPopup(QLabel):
             f" padding: 5px 8px; font-size: 11px; }}"
         )
 
-    def show_below(self, widget, text):
+    def show_below(self, widget, text, above=False):
         self.setText(text)
         self.adjustSize()
-        self.move(widget.mapToGlobal(QPoint(0, widget.height() + 6)))
+        y = -self.height() - 6 if above else widget.height() + 6
+        self.move(widget.mapToGlobal(QPoint(0, y)))
         self.show()
 
 
@@ -142,10 +143,18 @@ class TipButton(QToolButton):
         self.setIconSize(QSize(icon_size, icon_size))
         self.setFocusPolicy(Qt.TabFocus)
         self._tip = ""
+        self.tip_above = False
         self._tip_timer = QTimer(self)
         self._tip_timer.setSingleShot(True)
         self._tip_timer.setInterval(TIP_DELAY_MS)
         self._tip_timer.timeout.connect(self._show_tip)
+
+    def setToolButtonStyle(self, style):
+        super().setToolButtonStyle(style)
+        # A button with text beside its icon is a boxed button in the theme; an icon button has no box.
+        self.setProperty("labeled", style == Qt.ToolButtonTextBesideIcon)
+        self.style().unpolish(self)
+        self.style().polish(self)
 
     def set_tip(self, text):
         self._tip = text
@@ -164,7 +173,7 @@ class TipButton(QToolButton):
     def _show_tip(self):
         text = self.tip_text()
         if text and self.isVisible():
-            _tip_popup().show_below(self, text)
+            _tip_popup().show_below(self, text, self.tip_above)
 
     def enterEvent(self, event):
         self.begin_tip()

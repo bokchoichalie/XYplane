@@ -5,17 +5,16 @@ import logging
 import math
 from collections import Counter
 from contextlib import nullcontext
-from html import escape
 from uuid import uuid4
 
-from PySide6.QtCore import QObject, QPoint, QRunnable, QSettings, QSize, Qt, QThreadPool, Signal, Slot
-from PySide6.QtGui import QTextCursor
+from PySide6.QtCore import QObject, QPoint, QRunnable, QSettings, QSize, Qt, QThreadPool, QTimer, Signal, Slot
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
-    QPlainTextEdit, QPushButton, QSizePolicy, QTextBrowser, QToolButton, QVBoxLayout, QWidget,
+    QApplication, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
+    QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget,
 )
 
 from xyplane import assistant_provider as api
+from xyplane import credentials
 from xyplane.assistant_intent import NAMED_COLUMNS, choice_index, proposals_match, route_request
 from xyplane.model import Book, Graph
 from xyplane.plot.scale import valid_range
@@ -33,6 +32,12 @@ EDITS = {"graph.set_range", "graph.rescale", "graph.rescale_x", "graph.rescale_y
          "plot.scatter", "analysis.apply_linear_fit", "plot.scatter_with_linear_fit"}
 APPROVAL = {"tree.delete", "file.save", "file.save_as", "file.new", "file.open", "file.exit",
             "file.export_csv", "file.export_excel", "board.export_figure", "graph.export"}
+PROVIDER_LABELS = {"Anthropic": "Anthropic (Claude)", "Google": "Google (Gemini)",
+                   "OpenAI compatible": "OpenAI-compatible", "Local": "Local (Ollama / LM Studio)"}
+BUBBLE = "#E8F8F4"
+STORED_NOTE ="Stored in Windows Credential Manager"
+SESSION_NOTE = "Key kept for this session only."
+UNAVAILABLE_NOTE = "Credential Manager unavailable. Key kept for this session only."
 
 
 def _selected_sheet_columns(editor):
@@ -93,67 +98,178 @@ def summary(window, values):
             "selected_columns": [c.name for c in _selected_sheet_columns(editor)]}
 
 
-class Settings(QDialog):
-    ExternalMCP = 2
+class Settings(QFrame):
+    """A popover under the gear button. It applies its fields when it closes; Escape discards them."""
 
     def __init__(self, chat):
-        super().__init__(chat.window)
-        self.setWindowTitle("Assistant settings")
+        super().__init__(chat, Qt.Popup | Qt.FramelessWindowHint)
         self.chat = chat
-        form = QFormLayout(self)
-        form.setRowWrapPolicy(QFormLayout.WrapAllRows)
-        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        self.setObjectName("AssistantSettings")
+        self.setAccessibleName("Assistant settings")
+        self.setAttribute(Qt.WA_StyledBackground)
+        self.setAutoFillBackground(True)
+        # Without this, the click on the gear that closes the popover would reopen it.
+        self.setAttribute(Qt.WA_NoMouseReplay)
+        self.setStyleSheet(
+            f"#AssistantSettings {{background: {theme.WORK}; border: 1px solid {theme.LINE2}; border-radius: 6px;}}"
+            f"#AssistantSettings QLabel#FieldLabel {{color: {theme.TEXT2}; font-size: 11px;}}"
+            f"#AssistantSettings QLabel#FieldNote {{color: {theme.TEXT2}; font-size: 10px;}}"
+            f"#AssistantSettings QComboBox {{border: 1px solid {theme.LINE2}; border-radius: 4px; padding: 0 8px;"
+            f"min-height: 24px; background: {theme.WORK};}}"
+            f"#AssistantSettings QPushButton {{border: 1px solid {theme.LINE2}; border-radius: 4px; padding: 0 10px;"
+            f"background: {theme.WORK};}}"
+            f"#AssistantSettings QPushButton:hover {{border-color: {theme.ACCENT};}}")
+        self._discard = self._closed = self._mcp = False
+        column = QVBoxLayout(self)
+        column.setContentsMargins(10, 10, 10, 10)
+        column.setSpacing(8)
         self.provider = QComboBox()
-        self.provider.addItems(api.PROVIDERS)
-        self.provider.setCurrentText(chat.provider)
+        self.provider.setAccessibleName("Provider")
+        for name in api.PROVIDERS:
+            self.provider.addItem(PROVIDER_LABELS.get(name, name), name)
+        self.provider.setCurrentIndex(max(self.provider.findData(chat.provider), 0))
         self.model = QLineEdit()
+        self.model.setAccessibleName("Model")
         self.url = QLineEdit()
+        self.url.setAccessibleName("Base URL")
         self.key = QLineEdit()
         self.key.setEchoMode(QLineEdit.Password)
-        for text, widget in (("Provider", self.provider), ("Model", self.model), ("Base URL", self.url),
-                             ("API key (this session only)", self.key)):
-            form.addRow(text, widget)
+        self.key.setAccessibleName("API key")
+        self.key_note = QLabel()
+        self.key_note.setObjectName("FieldNote")
+        self.key_note.setWordWrap(True)
+        self.provider_row = self._field("Provider", self.provider)
+        self.model_row = self._field("Model", self.model)
+        self.url_row = self._field("Base URL", self.url)
+        self.key_row = self._field("API key", self.key, self.key_note)
+        for row in (self.provider_row, self.model_row, self.url_row, self.key_row):
+            column.addWidget(row)
+
+        self.remember = QCheckBox("Remember key")
+        self.remember.setChecked(chat.remember)
+        self.forget_button = QPushButton("Forget key")
+        self.forget_button.setFixedHeight(22)
+        self.forget_button.clicked.connect(self.forget)
+        self.remember_row = QWidget()
+        remember_layout = QHBoxLayout(self.remember_row)
+        remember_layout.setContentsMargins(0, 0, 0, 0)
+        remember_layout.addWidget(self.remember, 1)
+        remember_layout.addWidget(self.forget_button)
+        column.addWidget(self.remember_row)
+
         self.values = QCheckBox("Send data values")
         self.values.setChecked(chat.values)
-        form.addRow(self.values)
-        self.hint = QLabel("Choose a model that supports tool calling.")
-        self.hint.setWordWrap(True)
-        form.addRow(self.hint)
+        column.addWidget(self.values)
         mcp = QPushButton("External MCP…")
-        mcp.clicked.connect(lambda: self.done(self.ExternalMCP))
-        form.addRow(mcp)
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        form.addRow(buttons)
-        self.provider.currentTextChanged.connect(self.load)
+        mcp.setFixedHeight(24)
+        mcp.clicked.connect(self.open_mcp)
+        column.addWidget(mcp, 0, Qt.AlignLeft)
+
+        self.provider.currentIndexChanged.connect(lambda _: self.load(self.provider_name()))
         self.url.textEdited.connect(lambda _: self.key.clear())
-        self.load(self.provider.currentText())
+        self.remember.toggled.connect(self.update_note)
+        self.load(self.provider_name())
+
+    @staticmethod
+    def _field(text, widget, note=None):
+        row = QWidget()
+        layout = QVBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(3)
+        label = QLabel(text)
+        label.setObjectName("FieldLabel")
+        layout.addWidget(label)
+        layout.addWidget(widget)
+        if note is not None:
+            layout.addWidget(note)
+        return row
+
+    def provider_name(self):
+        return self.provider.currentData()
+
+    def current_url(self):
+        return self.url.text().strip().rstrip("/")
 
     def load(self, provider):
         model, url = self.chat.profile(provider)
         self.model.setText(model)
         self.url.setText(url)
-        self.url.setEnabled(provider in ("Local", "OpenAI compatible"))
-        self.key.setEnabled(provider != "Local")
-        self.layout().setRowVisible(self.url, self.url.isEnabled())
-        self.layout().setRowVisible(self.key, self.key.isEnabled())
-        self.key.setText(self.chat.keys.get((provider, url), ""))
+        self.url_row.setVisible(provider in ("Local", "OpenAI compatible"))
+        has_key = provider != "Local"
+        self.key_row.setVisible(has_key)
+        self.remember_row.setVisible(has_key)
+        self.key.setText(self.chat.key_for(provider, url) if has_key else "")
+        self.update_note()
+        self.adjustSize()
+        self.place()
 
-    def accept(self):
-        provider = self.provider.currentText()
-        model, url = self.model.text().strip(), self.url.text().strip().rstrip("/")
+    def update_note(self, *_):
+        if not credentials.available() or self.chat.key_store_failed:
+            self.key_note.setText(UNAVAILABLE_NOTE)
+        elif not self.remember.isChecked():
+            self.key_note.setText(SESSION_NOTE)
+        else:
+            self.key_note.setText(STORED_NOTE)
+
+    def place(self):
+        chat = self.chat
+        self.setFixedWidth(max(chat.width() - 16, 200))
+        self.adjustSize()
+        bounds = chat.screen().availableGeometry()
+        anchor = chat.mapToGlobal(QPoint(8, 26))
+        x = min(anchor.x(), bounds.right() - self.width() + 1)
+        y = min(anchor.y(), bounds.bottom() - self.height() + 1)
+        self.move(max(x, bounds.left()), max(y, bounds.top()))
+
+    def forget(self):
+        self.chat.forget_key(self.provider_name())
+        self.key.clear()
+        self.update_note()
+
+    def open_mcp(self):
+        self._mcp = True
+        self.close()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            self._discard = True
+            self.close()
+            event.accept()
+        else:
+            super().keyPressEvent(event)
+
+    def commit(self):
+        chat = self.chat
+        provider = self.provider_name()
+        model, url = self.model.text().strip(), self.current_url()
         key = self.key.text().strip()
+        remember, values = self.remember.isChecked(), self.values.isChecked()
+        saved_model, saved_url = chat.profile(provider)
+        if (provider == chat.provider and model == saved_model and url == saved_url and values == chat.values
+                and remember == chat.remember and (provider == "Local" or key == chat.key_for(provider, url))):
+            return
         try:
-            if self.url.isEnabled():
+            if self.url_row.isVisibleTo(self):
                 api.check_url(provider, url)
             if not model or (not key and provider != "Local"):
-                raise ValueError("Enter a model and the required session key.")
+                raise ValueError("Enter a model and the API key.")
         except ValueError as error:
-            self.hint.setText(str(error))
+            chat.add_message(f"Settings not saved. {error}", kind="note")
             return
-        self.chat.configure(provider, model, url, key, self.values.isChecked())
-        super().accept()
+        chat.configure(provider, model, url, key, values, remember)
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        if self._closed:
+            return
+        self._closed = True
+        if not self._discard:
+            self.commit()
+        self.key.clear()
+        self.chat.popover = None
+        if self._mcp:
+            QTimer.singleShot(0, self.chat.show_mcp)
+        self.deleteLater()
 
 
 class _Result(QObject):
@@ -177,6 +293,75 @@ class _Request(QRunnable):
         self.result.ready.emit(result)
 
 
+class _Log(QScrollArea):
+    """The conversation: one widget per message, anchored to the bottom."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("AssistantLog")
+        self.setAccessibleName("Conversation")
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        body = QWidget()
+        body.setObjectName("AssistantLogBody")
+        self._rows = QVBoxLayout(body)
+        self._rows.setContentsMargins(12, 6, 12, 6)
+        self._rows.setSpacing(8)
+        self._rows.addStretch(1)
+        self.setWidget(body)
+        self.items = []
+        bar = self.verticalScrollBar()
+        bar.rangeChanged.connect(lambda _low, high: bar.setValue(high))
+
+    def add(self, text, kind="reply"):
+        label = QLabel(text if kind != "done" else "✓ " + text)
+        label.setTextFormat(Qt.PlainText)
+        label.setWordWrap(True)
+        label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        if kind == "user":
+            widget = QFrame()
+            widget.setObjectName("UserBubble")
+            inner = QVBoxLayout(widget)
+            inner.setContentsMargins(9, 5, 9, 5)
+            inner.addWidget(label)
+            self._rows.addWidget(widget, 0, Qt.AlignRight)
+        else:
+            widget = label
+            if kind in ("done", "note", "cancelled"):
+                label.setObjectName("LogTool" if kind == "done" else "LogNote")
+            self._rows.addWidget(widget)
+        self.items.append((kind, widget, label))
+        self._fit()
+
+    def _fit(self):
+        # A layout asks a right-aligned widget for its height at the full row width, so the bubble would stay one
+        # line tall. Size it from its own text instead, capped at 88% of the column.
+        cap = int((self.viewport().width() - 24) * 0.88)
+        for kind, widget, label in self.items:
+            if kind == "user" and cap > 18:
+                inner = cap - 18
+                metrics = label.fontMetrics()
+                needed = metrics.boundingRect(0, 0, inner, 100000, Qt.TextWordWrap, label.text()).width()
+                text_width = min(needed + 3, inner)
+                height = metrics.boundingRect(0, 0, text_width, 100000, Qt.TextWordWrap, label.text()).height()
+                widget.setFixedSize(text_width + 18, height + 10)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit()
+
+    def clear(self):
+        for _kind, widget, _label in self.items:
+            self._rows.removeWidget(widget)
+            widget.hide()
+            widget.deleteLater()
+        self.items.clear()
+
+    def toPlainText(self):
+        return "\n".join(label.text() for _kind, _widget, label in self.items)
+
+
 class _Composer(QPlainTextEdit):
     submitted = Signal()
 
@@ -198,6 +383,9 @@ class Assistant(QWidget):
         self.provider = self.prefs.value("provider", "Anthropic")
         self.keys = {}
         self.values = False
+        self.remember = self.prefs.value("remember_key", True, type=bool)
+        self.key_store_failed = False
+        self.popover = None
         self.job = self.pending = None
         self.column_choices = None
         self.expected_calls = []
@@ -208,16 +396,17 @@ class Assistant(QWidget):
         self.history = []
         self.project = window.project
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 0, 8, 8)
-        layout.setSpacing(6)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
 
         model_row = QHBoxLayout()
-        model_row.setContentsMargins(4, 0, 0, 0)
+        model_row.setContentsMargins(12, 0, 6, 0)
         model_row.setSpacing(4)
         self.model_label = QLabel()
         self.model_label.setTextFormat(Qt.PlainText)
         self.model_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        self.model_label.setObjectName("EmptyHint")
+        self.model_label.setObjectName("ModelLine")
+        self.model_label.setFixedHeight(24)
         self.settings = QToolButton()
         self.settings.setObjectName("PanelButton")
         self.settings.setIcon(theme.icon("Settings"))
@@ -229,22 +418,16 @@ class Assistant(QWidget):
         model_row.addWidget(self.settings)
         layout.addLayout(model_row)
 
-        self.log = QTextBrowser()
-        self.log.setAccessibleName("Conversation")
-        self.log.setOpenLinks(False)
-        self.log.setFrameShape(QTextBrowser.NoFrame)
+        self.log = _Log()
         self.log.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
-        self.log.setStyleSheet(f"background: {theme.PANEL};")
         layout.addWidget(self.log, 1)
 
-        self.card = QWidget()
+        self.card = QFrame()
         self.card.setObjectName("AssistantApproval")
         self.card.setAccessibleName("Approval needed")
-        self.card.setStyleSheet(f"#AssistantApproval {{background: {theme.WORK};"
-                                f"border: 1px solid {theme.LINE2}; border-radius: 6px;}}")
         card_layout = QVBoxLayout(self.card)
         card_layout.setContentsMargins(8, 8, 8, 8)
-        card_layout.setSpacing(6)
+        card_layout.setSpacing(8)
         self.approval_text = QLabel()
         self.approval_text.setWordWrap(True)
         self.approval_text.setTextFormat(Qt.PlainText)
@@ -255,44 +438,65 @@ class Assistant(QWidget):
         card_layout.addLayout(buttons)
         for label, callback in (("Approve", self.approve), ("Cancel", self.decline)):
             button = QPushButton(label)
-            if label == "Approve":
-                button.setObjectName("AssistantPrimary")
+            button.setObjectName("AssistantPrimary" if label == "Approve" else "AssistantSecondary")
             button.setFixedHeight(24)
             button.clicked.connect(callback)
             buttons.addWidget(button)
-        layout.addWidget(self.card)
+        buttons.addStretch(1)
+        card_row = QHBoxLayout()
+        card_row.setContentsMargins(12, 0, 12, 0)
+        card_row.addWidget(self.card)
+        layout.addLayout(card_row)
 
         self.usage = QLabel()
-        self.usage.setObjectName("EmptyHint")
+        self.usage.setObjectName("UsageLine")
         self.usage.setTextFormat(Qt.PlainText)
         self.usage.setWordWrap(True)
         layout.addWidget(self.usage)
 
         self.composer = QWidget()
         compose_row = QHBoxLayout(self.composer)
-        compose_row.setContentsMargins(0, 0, 0, 0)
+        compose_row.setContentsMargins(12, 6, 8, 8)
         compose_row.setSpacing(6)
         self.input = _Composer()
         self.input.setPlaceholderText("Ask the assistant")
         self.input.setAccessibleName("Message to assistant")
         self.input.setFixedHeight(44)
-        self.input.setStyleSheet(f"background: {theme.WORK}; border: 1px solid {theme.LINE2}; border-radius: 4px;")
         self.send = QPushButton("Send")
         self.send.setObjectName("AssistantPrimary")
         self.send.setFixedHeight(26)
         compose_row.addWidget(self.input, 1)
         compose_row.addWidget(self.send, 0, Qt.AlignBottom)
         layout.addWidget(self.composer)
-        self.setStyleSheet(f"QPushButton#AssistantPrimary:enabled {{background: {theme.ACCENT}; color: white;"
-                           "border: none; border-radius: 4px; padding: 0 10px; font-weight: 600;}")
+        self.setStyleSheet(
+            f"QLabel#ModelLine, QLabel#UsageLine {{color: {theme.TEXT2}; font-size: 11px;}}"
+            f"QLabel#UsageLine {{padding: 2px 12px;}}"
+            f"QLabel#LogTool {{color: {theme.TEXT2}; font-size: 11px;}}"
+            f"QLabel#LogNote {{color: {theme.TEXT3}; font-size: 11px;}}"
+            f"#AssistantLog, #AssistantLogBody {{background: {theme.PANEL};}}"
+            f"QFrame#UserBubble {{background: {BUBBLE}; border-radius: 8px;}}"
+            f"QFrame#AssistantApproval {{background: {theme.WORK}; border: 1px solid {theme.LINE2};"
+            "border-radius: 6px;}"
+            f"QPlainTextEdit {{background: {theme.WORK}; border: 1px solid {theme.LINE2}; border-radius: 4px;"
+            f"padding: 4px 6px; color: {theme.INK};}}"
+            f"QPushButton#AssistantPrimary {{background: {theme.ACCENT}; color: #FFFFFF; border: none;"
+            "border-radius: 4px; padding: 0 12px; font-weight: 600;}"
+            f"QPushButton#AssistantPrimary:disabled {{background: {theme.DISABLED};}}"
+            f"QPushButton#AssistantSecondary {{background: {theme.WORK}; border: 1px solid {theme.LINE2};"
+            "border-radius: 4px; padding: 0 12px;}"
+            f"QPushButton#AssistantSetup {{background: {theme.WORK}; border: 1px solid {theme.ACCENT};"
+            "border-radius: 4px; padding: 0 10px;}")
 
         self.setup = QWidget()
         setup_layout = QVBoxLayout(self.setup)
-        setup_layout.setContentsMargins(4, 0, 4, 2)
-        hint = QLabel("Configure a provider in Assistant settings to start.")
-        hint.setWordWrap(True)
-        setup_layout.addWidget(hint)
+        setup_layout.setContentsMargins(12, 6, 12, 10)
+        setup_layout.setSpacing(6)
+        self.setup_hint = QLabel()
+        self.setup_hint.setWordWrap(True)
+        setup_layout.addWidget(self.setup_hint)
         configure = QPushButton("Assistant settings")
+        configure.setObjectName("AssistantSetup")
+        configure.setFixedHeight(24)
         configure.clicked.connect(self.show_settings)
         setup_layout.addWidget(configure, 0, Qt.AlignLeft)
         layout.addWidget(self.setup)
@@ -302,6 +506,7 @@ class Assistant(QWidget):
         self.send.clicked.connect(self.submit)
         window.project_changed.connect(self.project_changed)
         window.closing.connect(self.shutdown)
+        self.restore_key()
         self.refresh()
 
     def profile(self, provider):
@@ -309,43 +514,67 @@ class Assistant(QWidget):
         return (self.prefs.value(provider + "/model", default),
                 self.prefs.value(provider + "/url", api.DEFAULT_URL.get(provider, "")))
 
-    def configure(self, provider, model, url, key, values):
+    def key_for(self, provider, url):
+        """The session key, else the key stored for this URL in the Credential Manager."""
+        key = self.keys.get((provider, url))
+        if key is None and provider != "Local":
+            key = credentials.load(provider, url)
+        return key or ""
+
+    def restore_key(self):
+        provider = self.provider
+        url = self.profile(provider)[1]
+        if provider != "Local" and (provider, url) not in self.keys:
+            stored = credentials.load(provider, url)
+            if stored:
+                self.keys[provider, url] = stored
+
+    def configure(self, provider, model, url, key, values, remember=None):
+        """`remember` True stores the key in the Credential Manager, False removes it, None leaves it alone."""
         old_url = self.profile(provider)[1]
         self.keys.pop((provider, old_url), None)
+        stored = True
         if provider != "Local":
             self.keys[provider, url] = key
+            if remember and key:
+                stored = credentials.save(provider, url, key)
+            elif remember is False:
+                stored = credentials.forget(provider) or not credentials.available()
         self.provider, self.values = provider, values
         self.prefs.setValue("provider", provider)
         self.prefs.setValue(provider + "/model", model)
         self.prefs.setValue(provider + "/url", url)
+        if remember is not None:
+            self.remember = remember
+            self.prefs.setValue("remember_key", remember)
+        self.key_store_failed = not stored
         self.reset()
+        if not stored:
+            self.add_message("Windows Credential Manager could not be used. The key stays in memory for this session.",
+                             kind="note")
+
+    def forget_key(self, provider):
+        for stored in [k for k in self.keys if k[0] == provider]:
+            del self.keys[stored]
+        self.key_store_failed = not (credentials.forget(provider) or not credentials.available())
+        self.reset()
+        if self.key_store_failed:
+            self.add_message("The stored key could not be removed from Windows Credential Manager.", kind="note")
 
     def show_settings(self):
-        dialog = Settings(self)
+        if self.popover is not None:
+            self.popover.close()
+            return
         self.window.show_project_panel()
-        panel = self.window._assistant
-        panel.set_collapsed(False)
-        dialog.setWindowFlags(Qt.Popup)
-        dialog.setMinimumWidth(max(self.width(), 185))
+        self.window._assistant.set_collapsed(False)
+        self.popover = Settings(self)
+        self.popover.show()
 
-        def place():
-            dialog.adjustSize()
-            bounds = self.screen().availableGeometry()
-            anchor = self.mapToGlobal(QPoint(0, 24))
-            x = min(anchor.x(), bounds.right() - dialog.width() + 1)
-            y = min(anchor.y(), bounds.bottom() - dialog.height() + 1)
-            dialog.move(max(x, bounds.left()), max(y, bounds.top()))
-
-        dialog.provider.currentTextChanged.connect(place)
-        place()
-        result = dialog.exec()
-        dialog.key.clear()
-        dialog.deleteLater()
-        if result == Settings.ExternalMCP:
-            settings = MCPSettings(self)
-            settings.exec()
-            settings.token.clear()
-            settings.deleteLater()
+    def show_mcp(self):
+        settings = MCPSettings(self)
+        settings.exec()
+        settings.token.clear()
+        settings.deleteLater()
 
     def reset(self):
         self.finish_mcp_approval({"status": "cancelled"})
@@ -360,6 +589,9 @@ class Assistant(QWidget):
         self.refresh()
 
     def shutdown(self):
+        if self.popover is not None:
+            self.popover._discard = True
+            self.popover.close()
         self.stop_mcp()
         self.keys.clear()
         self.reset()
@@ -430,6 +662,8 @@ class Assistant(QWidget):
         self.composer.setVisible(configured)
         self.send.setVisible(configured)
         self.setup.setVisible(not configured)
+        self.setup_hint.setText("Add an API key in Assistant settings to start." if model
+                                else "Choose a model in Assistant settings to start.")
         self.send.setEnabled(configured and self.job is None and self.pending is None and not self.executing)
 
     def resizeEvent(self, event):
@@ -440,14 +674,8 @@ class Assistant(QWidget):
         label = self.model_label
         label.setText(label.fontMetrics().elidedText(label.toolTip(), Qt.ElideRight, max(self.width() - 46, 0)))
 
-    def add_message(self, text, user=False):
-        text = escape(text).replace("\n", "<br>")
-        if user:
-            text = f'<p align="right"><span style="background-color: #E8F8F4">{text}</span></p>'
-        else:
-            text = f"<p>{text}</p>"
-        self.log.append(text)
-        self.log.moveCursor(QTextCursor.End)
+    def add_message(self, text, user=False, kind="reply"):
+        self.log.add(text, "user" if user else kind)
 
     def context(self):
         window = self.window
@@ -584,7 +812,7 @@ class Assistant(QWidget):
     def decline(self):
         self.pending = None
         self.finish_mcp_approval({"status": "cancelled"})
-        self.add_message("Cancelled.")
+        self.add_message("Cancelled", kind="cancelled")
         self.refresh()
 
     def execute(self, calls):
@@ -614,7 +842,10 @@ class Assistant(QWidget):
                     if not ok:
                         failures[command.id] += 1
                     results.append({"command": command.id, "status": "completed" if ok else "failed"})
-                    self.add_message(command.text + (" ✓" if ok else " — failed or cancelled"))
+                    if ok:
+                        self.add_message(command.text, kind="done")
+                    else:
+                        self.add_message(command.text + " — failed or cancelled", kind="note")
         finally:
             use_project_undo = getattr(self.window.current_editor(), "use_project_undo", None)
             if stack.index() > previous_index and callable(use_project_undo):

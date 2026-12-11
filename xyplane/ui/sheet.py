@@ -14,11 +14,11 @@ import numpy as np
 from PySide6.QtCore import (
     QAbstractTableModel, QEvent, QItemSelection, QItemSelectionModel, QModelIndex, QPoint, QRect, Qt, QTimer, Signal,
 )
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QKeySequence, QPainter, QPen, QUndoCommand
+from PySide6.QtGui import QColor, QFont, QGuiApplication, QKeySequence, QPainter, QPen, QUndoCommand
 from PySide6.QtWidgets import (
-    QAbstractItemDelegate, QAbstractItemView, QApplication, QComboBox, QFormLayout, QHBoxLayout, QHeaderView,
-    QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QSpinBox, QStyle, QStyledItemDelegate,
-    QStyleOption, QStyleOptionViewItem, QTabBar, QTableView, QToolButton, QVBoxLayout, QWidget,
+    QAbstractItemDelegate, QAbstractItemView, QApplication, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QMenu,
+    QMessageBox, QPushButton, QStyle, QStyledItemDelegate, QStyleOption, QStyleOptionViewItem, QTableView,
+    QVBoxLayout, QWidget,
 )
 from shiboken6 import isValid
 
@@ -26,6 +26,8 @@ from xyplane.formula import FormulaError, evaluate, recalculate
 from xyplane.model import ROLES, Column, Sheet
 from xyplane.ui import theme
 from xyplane.ui.commands import Command
+from xyplane.ui.kit import TextField, icon_button
+from xyplane.ui.sheet_header import ColumnHeader, ColumnPanel, SheetTabs
 from xyplane.units import UNITS, conversion
 
 HEADER_ROWS = 4
@@ -37,24 +39,6 @@ ROW_HEIGHT, HEADER_HEIGHT, COLUMN_WIDTH = 24, 28, 96
 LAZY_STATS_CELLS = 200_000
 LAZY_STATS_MS = 150
 META_LABELS = ("Long name", "Unit", "Comments", "F(x)=")
-
-ROLE_CODE = {"X": "X", "Y": "Y", "Z": "Z", "YErr": "yEr", "Label": "L"}
-ROLE_TINT = {"X": theme.ACCENT_BG, "Y": theme.ORANGE_BG, "Z": "#EEF2F8", "YErr": theme.ORANGE_BG, "Label": "#F3F6FA"}
-ROLE_STRONG = {"X": theme.ACCENT, "Y": theme.ORANGE, "Z": theme.TEXT2, "YErr": "#FF9F66", "Label": theme.DISABLED}
-
-
-def column_role_labels(columns):
-    """Return role tags for headers: plain codes (`X`, `Y`) for <= 1 X column, numbered sets (`X1`, `Y1`, `X2`, ...) for >= 2."""
-    x_count = sum(1 for c in columns if c.role == "X")
-    if x_count <= 1:
-        return [ROLE_CODE[c.role] for c in columns]
-    out = []
-    group = 0
-    for c in columns:
-        if c.role == "X":
-            group += 1
-        out.append(f"{ROLE_CODE[c.role]}{max(group, 1)}")
-    return out
 
 _STYLE = f"""
 QTableView {{
@@ -88,23 +72,6 @@ QLabel#SourceText {{
 QWidget#SheetBar {{
     background: {theme.PANEL};
     border-top: 1px solid {theme.LINE};
-}}
-QTabBar#SheetTabs::tab {{
-    height: 26px;
-    padding: 0 12px;
-    margin-right: 2px;
-    color: {theme.TEXT2};
-    border: 1px solid transparent;
-    border-top: 0;
-    border-radius: 4px;
-}}
-QTabBar#SheetTabs::tab:selected {{
-    background: {theme.WORK};
-    color: {theme.INK};
-    font-weight: 600;
-    border: 1px solid {theme.LINE};
-    border-top: 0;
-    border-bottom: 2px solid {theme.ACCENT};
 }}
 """
 
@@ -277,7 +244,8 @@ class SheetModel(QAbstractTableModel):
         if role in (Qt.DisplayRole, Qt.EditRole):
             return self.editor.cell_text(row, col, edit=role == Qt.EditRole)
         if role == Qt.BackgroundRole:
-            return QColor(ROLE_TINT[c.role]) if row < HEADER_ROWS else None
+            # The current column is tinted from top to bottom, so the eye follows it down the sheet.
+            return QColor(theme.ORANGE_BG) if col == self.editor.current_column() else None
         if role == Qt.ForegroundRole:
             if row == 3 and c.id in self.editor.errors:
                 return QColor(theme.ERROR)
@@ -298,8 +266,7 @@ class SheetModel(QAbstractTableModel):
                 return None
             c = columns[section]
             if role == Qt.DisplayRole:
-                codes = column_role_labels(columns)
-                return f"{c.name}({codes[section]})"
+                return c.name
             if role == Qt.UserRole:
                 return c.role
             return None
@@ -330,37 +297,6 @@ class SheetModel(QAbstractTableModel):
             self.headerDataChanged.emit(Qt.Horizontal, 0, cols - 1)
 
 
-class _ColumnHeader(QHeaderView):
-    """Column header that shows the role as a color: a light fill with a strong line below."""
-
-    def __init__(self, parent=None):
-        super().__init__(Qt.Horizontal, parent)
-        self.setSectionsClickable(True)
-        self.setHighlightSections(True)
-        self.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-
-    def paintSection(self, painter: QPainter, rect, logical):
-        if not rect.isValid():
-            return
-        model = self.model()
-        role = model.headerData(logical, Qt.Horizontal, Qt.UserRole)
-        if role is None:
-            return
-        painter.save()
-        painter.fillRect(rect, QColor(ROLE_TINT[role]))
-        painter.fillRect(rect.left(), rect.bottom() - 2, rect.width(), 3, QColor(ROLE_STRONG[role]))
-        painter.setPen(QColor(theme.LINE))
-        painter.drawLine(rect.right(), rect.top(), rect.right(), rect.bottom())
-        font = painter.font()
-        font.setBold(self.selectionModel() is not None and self.selectionModel().columnIntersectsSelection(
-            logical, QModelIndex()))
-        painter.setFont(font)
-        painter.setPen(QColor(theme.INK))
-        painter.drawText(rect.adjusted(8, 0, -8, -3), int(Qt.AlignLeft | Qt.AlignVCenter),
-                         model.headerData(logical, Qt.Horizontal, Qt.DisplayRole))
-        painter.restore()
-
-
 class _UnitDelegate(QStyledItemDelegate):
     @staticmethod
     def button_rect(rect):
@@ -372,7 +308,7 @@ class _UnitDelegate(QStyledItemDelegate):
         cell.rect.setRight(button.left() - 1)
         super().paint(painter, cell, index)
         background = option.palette.highlight() if option.state & QStyle.State_Selected else index.data(Qt.BackgroundRole)
-        painter.fillRect(button, background)
+        painter.fillRect(button, background if background is not None else QColor(theme.WORK))
         painter.setPen(QColor(theme.LINE))
         painter.drawLine(button.topLeft(), button.bottomLeft())
         arrow = QStyleOption()
@@ -397,7 +333,7 @@ class _SheetView(QTableView):
         self.frozen = frozen
         self._fill_drag = None
         self.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
-        self.setHorizontalHeader(_ColumnHeader(self))
+        self.setHorizontalHeader(ColumnHeader(self))
         self.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.setSelectionBehavior(QAbstractItemView.SelectItems)
         self.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -661,187 +597,6 @@ class _SheetView(QTableView):
                 ed.view.scrollTo(self.currentIndex())
 
 
-# Properties
-
-class ColumnPanel(QWidget):
-    """Properties of the current sheet and column. Edits go through the editor, so they can be undone."""
-
-    def __init__(self, editor):
-        super().__init__()
-        self.editor = editor
-        self._busy = False
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 12, 12, 12)
-        layout.setSpacing(10)
-        self.title = QLabel()
-        self.title.setObjectName("PanelTitle")
-        layout.addWidget(self.title)
-        form = QFormLayout()
-        form.setContentsMargins(0, 0, 0, 0)
-        form.setSpacing(8)
-        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
-        self.sheet_name = QLineEdit()
-        self.name = QLineEdit()
-        self.role = QComboBox()
-        self.role.addItems(ROLES)
-        self.role.hide()
-        role_field = QWidget()
-        role_row = QHBoxLayout(role_field)
-        role_row.setContentsMargins(0, 0, 0, 0)
-        role_row.setSpacing(2)
-        self.role_buttons = {}
-        role_btn_style = (
-            f"QPushButton {{ border: 1px solid {theme.LINE2}; border-radius: 3px; padding: 3px 2px;"
-            f" background: #FFFFFF; font-size: 11px; color: {theme.INK}; }}"
-            f"QPushButton:checked {{ background: {theme.ACCENT_BG}; border-color: {theme.ACCENT}; font-weight: 600; }}"
-            f"QPushButton:disabled {{ color: {theme.DISABLED}; background: {theme.PANEL}; }}"
-        )
-        for role_name in ROLES:
-            btn = QPushButton(role_name)
-            btn.setCheckable(True)
-            btn.setAccessibleName(f"Role {role_name}")
-            btn.setStyleSheet(role_btn_style)
-            btn.clicked.connect(lambda _=False, r=role_name: self._set("role", r))
-            role_row.addWidget(btn, 1)
-            self.role_buttons[role_name] = btn
-        self.long_name = QLineEdit()
-        self.unit = QLineEdit()
-        self.unit.setPlaceholderText("Type or choose")
-        self.choose_unit = QToolButton()
-        self.choose_unit.setText("▾")
-        self.choose_unit.setToolTip("Choose unit")
-        self.choose_unit.setAccessibleName("Choose unit")
-        self.choose_unit.setFixedWidth(24)
-        unit_field = QWidget()
-        unit_row = QHBoxLayout(unit_field)
-        unit_row.setContentsMargins(0, 0, 0, 0)
-        unit_row.setSpacing(4)
-        unit_row.addWidget(self.unit, 1)
-        unit_row.addWidget(self.choose_unit)
-        self.format = QComboBox()
-        self.format.addItems(["Numeric", "Text"])
-        self.decimals = QSpinBox()
-        self.decimals.setRange(-1, 15)
-        self.decimals.setSpecialValueText("Auto")
-        self.formula = QLineEdit()
-        self.formula.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
-        self.formula.setPlaceholderText("e.g. {Force} / {Area}")
-        self.formula.setAccessibleName("Formula")
-        form.addRow("Sheet name", self.sheet_name)
-        form.addRow("Name", self.name)
-        form.addRow("Role", role_field)
-        form.addRow("Long name", self.long_name)
-        form.addRow("Unit", unit_field)
-        form.addRow("Format", self.format)
-        form.addRow("Decimals", self.decimals)
-        form.addRow("Formula", self.formula)
-        layout.addLayout(form)
-        self.error = QLabel()
-        self.error.setWordWrap(True)
-        self.error.setStyleSheet(f"color: {theme.ERROR};")
-        layout.addWidget(self.error)
-
-        stats_title = QLabel("STATISTICS")
-        stats_title.setObjectName("PanelTitle")
-        layout.addWidget(stats_title)
-        stats_form = QFormLayout()
-        stats_form.setContentsMargins(0, 0, 0, 0)
-        stats_form.setSpacing(4)
-        self.stat_n = QLabel("—")
-        self.stat_mean = QLabel("—")
-        self.stat_sd = QLabel("—")
-        self.stat_min = QLabel("—")
-        self.stat_max = QLabel("—")
-        for label_text, widget in (("N", self.stat_n), ("Mean", self.stat_mean), ("SD", self.stat_sd),
-                                   ("Min", self.stat_min), ("Max", self.stat_max)):
-            widget.setTextInteractionFlags(Qt.TextSelectableByMouse)
-            stats_form.addRow(label_text, widget)
-        layout.addLayout(stats_form)
-        layout.addStretch(1)
-
-        self.sheet_name.editingFinished.connect(
-            lambda: self._run(lambda _: editor.rename_sheet(editor.sheet_index, self.sheet_name.text()), False))
-        self.name.editingFinished.connect(lambda: self._set("name", self.name.text()))
-        self.long_name.editingFinished.connect(lambda: self._set("long_name", self.long_name.text()))
-        self.unit.editingFinished.connect(lambda: self._set("unit", self.unit.text()))
-        self.choose_unit.clicked.connect(lambda: self._run(
-            lambda i: editor.choose_unit(i, self.choose_unit.mapToGlobal(self.choose_unit.rect().bottomLeft()))))
-        self.role.activated.connect(lambda _: self._set("role", self.role.currentText()))
-        self.format.activated.connect(lambda _: self._run(
-            lambda i: editor.set_column_type(i, self.format.currentText().lower())))
-        self.decimals.valueChanged.connect(lambda v: self._run(lambda i: editor.set_decimals(i, v)))
-        self.formula.editingFinished.connect(
-            lambda: self._run(lambda i: editor.edit_cells([(3, i, self.formula.text())], "Change formula")))
-
-    def _alive(self):
-        # The panel can outlive its tab: a field that loses focus while the window closes still emits.
-        return isValid(self.editor) and isValid(self.editor.view)
-
-    def _run(self, action, needs_column=True):
-        if self._busy or not self._alive():
-            return
-        index = self.editor.current_column()
-        if index >= 0 or not needs_column:
-            action(index)
-        self.update_from_editor()
-
-    def _set(self, attr, value):
-        if self._busy or not self._alive():
-            return
-        index = self.editor.current_column()
-        if index >= 0:
-            self.editor.set_column_attr(index, attr, value)
-        self.update_from_editor()
-
-    def update_from_editor(self):
-        ed = self.editor
-        index = ed.current_column()
-        columns = ed.sheet.columns
-        self._busy = True
-        try:
-            self.sheet_name.setText(ed.sheet.name)
-            has = 0 <= index < len(columns)
-            for w in (self.name, self.role, self.long_name, self.unit, self.choose_unit,
-                      self.format, self.decimals, self.formula, *self.role_buttons.values()):
-                w.setEnabled(has)
-            self.title.setText(f"COLUMN {columns[index].name}" if has else "SHEET")
-            if has:
-                c = columns[index]
-                self.name.setText(c.name)
-                self.role.setCurrentText(c.role)
-                for role_name, btn in self.role_buttons.items():
-                    btn.setChecked(role_name == c.role)
-                self.long_name.setText(c.long_name)
-                self.unit.setText(c.unit)
-                self.format.setCurrentText("Numeric" if c.is_numeric else "Text")
-                self.decimals.setEnabled(c.is_numeric)
-                self.decimals.setValue(-1 if c.decimals is None else c.decimals)
-                self.formula.setText(c.formula)
-                self.error.setText(ed.errors.get(c.id, ""))
-                if c.is_numeric:
-                    finite = c.values[np.isfinite(c.values)]
-                    n = int(finite.size)
-                    self.stat_n.setText(str(n))
-                    self.stat_mean.setText(f"{finite.mean():.6g}" if n else "—")
-                    self.stat_sd.setText(f"{finite.std(ddof=1):.6g}" if n > 1 else "—")
-                    self.stat_min.setText(f"{finite.min():.6g}" if n else "—")
-                    self.stat_max.setText(f"{finite.max():.6g}" if n else "—")
-                else:
-                    n = sum(1 for v in c.values if str(v).strip())
-                    self.stat_n.setText(str(n))
-                    for w in (self.stat_mean, self.stat_sd, self.stat_min, self.stat_max):
-                        w.setText("—")
-            else:
-                self.formula.setText("")
-                self.error.setText("")
-                for btn in self.role_buttons.values():
-                    btn.setChecked(False)
-                for w in (self.stat_n, self.stat_mean, self.stat_sd, self.stat_min, self.stat_max):
-                    w.setText("—")
-        finally:
-            self._busy = False
-
-
 # Editor
 
 class SheetEditor(QWidget):
@@ -892,31 +647,24 @@ class SheetEditor(QWidget):
         self.view.customContextMenuRequested.connect(self._show_context_menu)
         self.frozen.customContextMenuRequested.connect(self._show_context_menu)
         self.view.selectionModel().selectionChanged.connect(lambda *_: self._on_selection())
-        self.view.selectionModel().currentChanged.connect(lambda *_: self._update_panel())
+        self.view.selectionModel().currentChanged.connect(lambda *_: self._on_current_changed())
 
-        self.tabs = QTabBar()
-        self.tabs.setObjectName("SheetTabs")
-        self.tabs.setShape(QTabBar.RoundedSouth)
-        self.tabs.setExpanding(False)
-        self.tabs.setDrawBase(False)
-        self.tabs.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tabs = SheetTabs()
         self.tabs.currentChanged.connect(self._on_tab_changed)
         self.tabs.tabBarDoubleClicked.connect(self._begin_rename)
         self.tabs.customContextMenuRequested.connect(self._show_tab_menu)
-        add = QToolButton()
-        add.setIcon(theme.icon("Add_Sheet"))
+        add = icon_button("Add_Sheet", "Add sheet\nAdd a sheet to this book", size=24, icon_size=14)
         add.setAccessibleName("Add sheet")
-        add.setToolTip("Add sheet")
-        add.setFixedSize(24, 24)
         add.clicked.connect(lambda: self.add_sheet())
         bar = QWidget()
         bar.setObjectName("SheetBar")
         bar.setAttribute(Qt.WA_StyledBackground, True)
+        bar.setFixedHeight(28)
         row = QHBoxLayout(bar)
-        row.setContentsMargins(8, 2, 8, 0)
-        row.setSpacing(4)
+        row.setContentsMargins(8, 1, 8, 0)
+        row.setSpacing(2)
         row.addWidget(self.tabs)
-        row.addWidget(add)
+        row.addWidget(add, 0, Qt.AlignTop)
         row.addStretch(1)
 
         # The line above the header rows of a result sheet: where the result came from.
@@ -1066,6 +814,12 @@ class SheetEditor(QWidget):
 
     def _update_stats(self):
         self._on_selection()
+
+    def _on_current_changed(self):
+        # The current column is tinted, so both grids repaint when it changes.
+        self.view.viewport().update()
+        self.frozen.viewport().update()
+        self._update_panel()
 
     def _update_panel(self):
         self.panel.update_from_editor()
@@ -1610,8 +1364,8 @@ class SheetEditor(QWidget):
     def _begin_rename(self, index):
         if index < 0:
             return
-        edit = QLineEdit(self.tabs)
-        edit.setGeometry(self.tabs.tabRect(index).adjusted(2, 2, -2, -2))
+        edit = TextField(parent=self.tabs)
+        edit.setGeometry(self.tabs.tabRect(index))
         edit.setText(self.book.sheets[index].name)
         edit.selectAll()
         finished = []

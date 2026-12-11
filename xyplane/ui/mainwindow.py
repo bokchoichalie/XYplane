@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from PySide6.QtCore import (
-    QEvent, QMimeData, QObject, QPoint, QRect, QRunnable, QSize, Qt, QThreadPool, QTimer, QUrl, Signal,
+    QEvent, QMimeData, QObject, QPoint, QPointF, QRect, QRunnable, QSize, Qt, QThreadPool, QTimer, QUrl, Signal,
 )
 from PySide6.QtGui import (
     QBrush, QColor, QCursor, QDesktopServices, QDrag, QFont, QGuiApplication, QIcon, QMouseEvent, QPainter, QPen,
@@ -14,7 +14,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QMainWindow, QMenu, QMenuBar,
-    QMessageBox, QPushButton, QSplitter, QStackedWidget, QTabBar, QTabWidget, QToolBar, QToolButton, QTreeWidget,
+    QMessageBox, QPushButton, QSizePolicy, QSplitter, QStackedWidget, QTabBar, QTabWidget, QToolBar, QToolButton, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -22,8 +22,10 @@ from shiboken6 import isValid
 
 from xyplane import __version__, crashlog, prefs, recovery, updater, xypfile
 from xyplane.model import Board, Book, Column, Folder, Graph, Note, Project, Sheet
-from xyplane.ui import theme
+from xyplane.ui import kit, theme
 from xyplane.ui.commands import Command, CommandButton, CommandPalette, CommandRegistry, TipButton
+from xyplane.ui.kit import KitButton
+from xyplane.ui.statusbar import StatusBar
 
 log = logging.getLogger(__name__)
 
@@ -31,12 +33,14 @@ EDITOR_KINDS = ("book", "graph", "board", "note")
 NODE_MIME = "application/x-xyplane-node"
 MENU_NAMES = ("File", "Data", "Plot", "Analyze", "Statistics", "DOE", "Reliability", "Help")
 FILE_FILTER = "XYplane project (*.xyp)"
+STATUS_BAR_HEIGHT = 24
+QWIDGETSIZE_MAX = 16777215
 BADGE_PX = 16
 BADGE_GAP_PX = 4
-OVERVIEW_OFF_BG = "#DDF6F0"
-OVERVIEW_ON_BG = "#FFE4CF"
-OVERVIEW_OFF_BORDER = "#9ADCCF"
-OVERVIEW_ON_BORDER = "#FFB27A"
+OVERVIEW_OFF_BG = theme.OVERVIEW_OFF_BG
+OVERVIEW_ON_BG = theme.OVERVIEW_ON_BG
+OVERVIEW_OFF_BORDER = theme.OVERVIEW_OFF_BORDER
+OVERVIEW_ON_BORDER = theme.OVERVIEW_ON_BORDER
 
 # kind -> (class, tree icon, label used in names and menus)
 _KINDS = {
@@ -147,26 +151,149 @@ def _clone_node(node, name=None):
     raise TypeError(f"not a project item: {type(node).__name__}")
 
 
+_LOOKS = {}
+
+
+def _toolbar_looks():
+    """The kit looks of the toolbar buttons. Read from kit parts, so the toolbar follows the kit. Built on first
+    use because a widget needs a QApplication."""
+    if not _LOOKS:
+        _LOOKS["icon"] = kit.toolbar_button("").look
+        _LOOKS["text"] = kit.tool_text_button("").look
+        _LOOKS["overview"] = kit.overview_toggle().look
+        _LOOKS["history"] = kit.icon_button("", size=24, icon_size=18).look
+    return _LOOKS
+
+
+class _KitCommandButton(CommandButton):
+    """A command button that the kit paints. It is still a CommandButton: it follows its action (icon, enabled,
+    checked) and shows the command tip. A button with text beside the icon takes the boxed look and grows with
+    its text, which keeps a fixed width that is too small from cutting the label.
+
+    It takes the painting and sizing of KitButton as plain functions. A class with both bases crashes Shiboken
+    when it paints."""
+
+    look = KitButton.look
+    set_look = KitButton.set_look
+    sizeHint = KitButton.sizeHint
+    minimumSizeHint = KitButton.minimumSizeHint
+    paintEvent = KitButton.paintEvent
+    _weight = KitButton._weight
+    _text_font = KitButton._text_font
+    _has_icon = KitButton._has_icon
+    _content_width = KitButton._content_width
+    _background = KitButton._background
+    _border = KitButton._border
+    _foreground = KitButton._foreground
+    _paint_box = KitButton._paint_box
+    _paint_content = KitButton._paint_content
+
+    def __init__(self, registry, command_id, history=False, parent=None):
+        size = 24 if history else 32
+        looks = _toolbar_looks()
+        super().__init__(registry, command_id, size, looks["history" if history else "icon"].icon, parent)
+        self._look = looks["history" if history else "icon"]
+        self._min_width = 0
+        self._shrink = False
+        self._height = size
+        self._size = size
+        self.setMinimumSize(0, 0)
+        self.setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX)
+        self.setFixedSize(size, size)
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self.update()
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self.update()
+
+    def _labeled(self):
+        return self.toolButtonStyle() == Qt.ToolButtonTextBesideIcon
+
+    def text(self):
+        return super().text() if self._labeled() else ""
+
+    def setToolButtonStyle(self, style):
+        super().setToolButtonStyle(style)
+        if not hasattr(self, "_size"):
+            return
+        if self._labeled():
+            self.set_look(_toolbar_looks()["text"])
+            self.setMinimumWidth(0)
+            self.setMaximumWidth(QWIDGETSIZE_MAX)
+        else:
+            self.set_look(_toolbar_looks()["icon"])
+            super().setFixedWidth(self._size)
+
+    def setFixedWidth(self, width):
+        if self._labeled():
+            width = max(width, self.sizeHint().width())
+        super().setFixedWidth(width)
+
+
+class _SearchBox(QPushButton):
+    """The command search box of the menu row: icon, text and the shortcut chip, with the 6 px gaps of the design."""
+
+    def __init__(self, text, shortcut, parent=None):
+        super().__init__(parent)
+        self.setObjectName("SearchButton")
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setAccessibleName(text)
+        # The global rule sets a min width of 260 px on the content box, which adds 18 px of padding and border.
+        self.setStyleSheet("QPushButton#SearchButton { min-width: 262px; max-width: 262px; }")
+        self.setFixedSize(280, 22)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(8, 0, 8, 0)
+        row.setSpacing(6)
+        icon = QLabel()
+        icon.setPixmap(theme.icon("Command_Search").pixmap(16, 16))
+        self.label = QLabel(text)
+        chip = QLabel(shortcut)
+        chip.setStyleSheet(
+            f"border: 1px solid {theme.LINE2}; border-radius: 3px; padding: 0 4px;"
+            f" background: {theme.WORK}; font-size: 11px; color: {theme.TEXT2};")
+        self.label.setStyleSheet(f"color: {theme.TEXT2};")
+        for part in (icon, self.label, chip):
+            part.setAttribute(Qt.WA_TransparentForMouseEvents)
+        icon.setStyleSheet("background: transparent;")
+        row.addWidget(icon)
+        row.addWidget(self.label, 1)
+        row.addWidget(chip)
+
+
+def _plus_icon():
+    """The 16 px plus of the Project panel header. The design draws it with 2 unit strokes on a 24 unit grid."""
+    pixmap = QPixmap(32, 32)
+    pixmap.setDevicePixelRatio(2)
+    pixmap.fill(Qt.transparent)
+    p = QPainter(pixmap)
+    p.setRenderHint(QPainter.Antialiasing)
+    pen = QPen(QColor(theme.TEXT2), 2 * 16 / 24)
+    pen.setCapStyle(Qt.RoundCap)
+    p.setPen(pen)
+    p.drawLine(QPointF(8, 10 / 3), QPointF(8, 38 / 3))
+    p.drawLine(QPointF(10 / 3, 8), QPointF(38 / 3, 8))
+    p.end()
+    return QIcon(pixmap)
+
+
 class _Panel(QWidget):
     """A titled side panel: a 32 px header row over a body."""
 
-    def __init__(self, title, parent=None):
+    def __init__(self, title, parent=None, margins=(12, 8), foldable=False):
         super().__init__(parent)
         self.setObjectName("Panel")
         self.setAttribute(Qt.WA_StyledBackground, True)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
-        self.header = QWidget()
-        self.header.setObjectName("PanelHeader")
-        self.header.setFixedHeight(32)
-        self.header_layout = QHBoxLayout(self.header)
-        self.header_layout.setContentsMargins(12, 0, 8, 0)
-        self.header_layout.setSpacing(4)
-        self.title = QLabel(title.upper())
-        self.title.setObjectName("PanelTitle")
-        self.header_layout.addWidget(self.title, 1)
+        self.header = kit.PanelHeader(title, foldable=foldable, left=margins[0], right=margins[1])
+        self.title = self.header.title
         outer.addWidget(self.header)
+        self._outer = outer
         self.body = QVBoxLayout()
         self.body.setContentsMargins(0, 0, 0, 0)
         self.body.setSpacing(0)
@@ -183,6 +310,14 @@ class _ProjectTree(QTreeWidget):
         super().__init__()
         self.setDragEnabled(True)
         self.setDragDropMode(QAbstractItemView.DragOnly)
+        # The design pads the list 6 px above and below the rows.
+        self.setViewportMargins(0, 6, 0, 6)
+
+    def drawRow(self, painter, option, index):
+        super().drawRow(painter, option, index)
+        # QSS cannot draw a bar on one side of a row.
+        if self.selectionModel().isSelected(index):
+            painter.fillRect(QRect(0, option.rect.top(), 2, option.rect.height()), QColor(theme.ACCENT))
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Delete and self.selectedItems():
@@ -343,6 +478,8 @@ class _EditorTabs(QTabWidget):
         self.setDocumentMode(True)
         self.setMovable(True)
         self.setTabsClosable(True)
+        # The design draws the tab strip without a base line; the pane has its own top rule.
+        self.tabBar().setDrawBase(False)
         self.drop_policy = lambda node_id, edge: False
         self._shield = _DropShield(self)
 
@@ -366,20 +503,17 @@ class _EditorTabs(QTabWidget):
 
 class ProjectPanel(_Panel):
     def __init__(self, add_actions, parent=None):
-        super().__init__("Project", parent)
-        add = TipButton(24, 16)
-        add.setObjectName("PanelButton")
-        add.setText("+")
-        add.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        super().__init__("Project", parent, margins=(12, 12))
+        add = kit.icon_button(_plus_icon(), kit.tip_text("Add item", "", "Add a folder, book, graph, note or board"),
+                              size=24, icon_size=16)
         add.setPopupMode(QToolButton.InstantPopup)
-        add.set_tip("Add item\nAdd a folder, book, graph, note or board")
         add.setAccessibleName("Add item")
         menu = QMenu(add)
         for action in add_actions:
             menu.addAction(action)
         add.setMenu(menu)
-        add.setStyleSheet("QToolButton::menu-indicator { image: none; }")
-        self.header_layout.addWidget(add)
+        self.add_button = add
+        self.header.add_action(add)
 
         self.tree = _ProjectTree()
         self.tree.setHeaderHidden(True)
@@ -395,13 +529,11 @@ class AssistantPanel(_Panel):
     collapsed_changed = Signal(bool)
 
     def __init__(self, parent=None):
-        super().__init__("Assistant", parent)
-        self._toggle = QToolButton()
-        self._toggle.setObjectName("PanelButton")
-        self._toggle.setFixedSize(24, 24)
+        super().__init__("Assistant", parent, foldable=True)
+        self._toggle = self.header.fold
         self._toggle.setAccessibleName("Show or hide Assistant")
-        self._toggle.clicked.connect(lambda: self.set_collapsed(not self._collapsed))
-        self.header_layout.addWidget(self._toggle)
+        self._toggle.set_tip("Show or hide Assistant")
+        self.header.toggled.connect(lambda open: self.set_collapsed(not open))
         self._hint = QLabel("Configure a provider in Settings to start.")
         self._hint.setObjectName("EmptyHint")
         self._hint.setAlignment(Qt.AlignCenter)
@@ -425,7 +557,7 @@ class AssistantPanel(_Panel):
     def set_collapsed(self, collapsed):
         changed = collapsed != self._collapsed
         self._collapsed = collapsed
-        self._toggle.setText("\u25b8" if collapsed else "\u25be")
+        self.header.set_open(not collapsed)
         self.content.setVisible(not collapsed)
         self.setMaximumHeight(self.header.height() if collapsed else 16777215)
         self.setMinimumHeight(self.header.height() if collapsed else 120)
@@ -435,7 +567,7 @@ class AssistantPanel(_Panel):
 
 class PropertiesPanel(_Panel):
     def __init__(self, parent=None):
-        super().__init__("Properties", parent)
+        super().__init__("Properties", parent, margins=(14, 14))
         self._empty = QLabel("Nothing selected")
         self._empty.setObjectName("EmptyHint")
         self._empty.setAlignment(Qt.AlignCenter)
@@ -450,6 +582,7 @@ class PropertiesPanel(_Panel):
         if widget is self._widget:
             return
         if self._widget is not None:
+            self._restore_header()
             self._widget.hide()
             self.body.removeWidget(self._widget)
             self._widget.setParent(None)
@@ -458,6 +591,22 @@ class PropertiesPanel(_Panel):
         if widget is not None:
             self.body.addWidget(widget, 1)
             widget.show()
+            self._place_header(widget)
+
+    def _place_header(self, widget):
+        """A board workspace lists its Layout panels first and the Properties of the selected graph last, so the
+        PROPERTIES header moves down to that boundary."""
+        panel = getattr(widget, "options_panel", None)
+        inner = widget.layout()
+        if panel is not None and inner is not None and inner.indexOf(panel) >= 0:
+            inner.insertWidget(inner.indexOf(panel) + 1, self.header)
+            self._header_in = widget
+
+    def _restore_header(self):
+        if getattr(self, "_header_in", None) is not None:
+            self._header_in.layout().removeWidget(self.header)
+            self._outer.insertWidget(0, self.header)
+            self._header_in = None
 
 
 class AnalysisPanel(_Panel):
@@ -467,13 +616,11 @@ class AnalysisPanel(_Panel):
     collapsed_changed = Signal(bool)
 
     def __init__(self, parent=None):
-        super().__init__("Analysis", parent)
-        self._toggle = QToolButton()
-        self._toggle.setObjectName("PanelButton")
-        self._toggle.setFixedSize(24, 24)
+        super().__init__("Analysis", parent, margins=(14, 8), foldable=True)
+        self._toggle = self.header.fold
         self._toggle.setAccessibleName("Show or hide Analysis")
-        self._toggle.clicked.connect(lambda: self.set_collapsed(not self._collapsed))
-        self.header_layout.addWidget(self._toggle)
+        self._toggle.set_tip("Show or hide Analysis")
+        self.header.toggled.connect(lambda open: self.set_collapsed(not open))
         self._empty = QLabel("No analyses yet. Use the Analyze menu.")
         self._empty.setObjectName("EmptyHint")
         self._empty.setAlignment(Qt.AlignCenter)
@@ -506,7 +653,7 @@ class AnalysisPanel(_Panel):
     def set_collapsed(self, collapsed):
         changed = collapsed != self._collapsed
         self._collapsed = collapsed
-        self._toggle.setText("\u25b8" if collapsed else "\u25be")
+        self.header.set_open(not collapsed)
         self.setMaximumHeight(self.header.height() if collapsed else 16777215)
         self.setMinimumHeight(self.header.height() if collapsed else 120)
         self._sync_body()
@@ -731,6 +878,8 @@ class MainWindow(QMainWindow):
         self._active_tabs = None
         self._kind_toolbar_actions = {}
         self._toolbar_specs = []
+        self._toolbar_buttons = {}
+        self._separators = []
         self._detached = {}
         self._active_detached = None
         self._badges = None
@@ -760,7 +909,8 @@ class MainWindow(QMainWindow):
         self._build_body()
         # Connected before any module, so tab-dependent state is current when module handlers run.
         self.current_editor_changed.connect(self._on_current_editor_changed)
-        self.statusBar()
+        self.setStatusBar(StatusBar())
+        self.statusBar().setFixedHeight(STATUS_BAR_HEIGHT)
         self._palette = CommandPalette(self.commands, self)
         QApplication.instance().focusChanged.connect(self._on_focus_changed)
 
@@ -825,7 +975,8 @@ class MainWindow(QMainWindow):
     def add_to_toolbar(self, command_id, kind=None, *, before=None):
         """Add a button. kind None: always shown. kind 'book', 'graph', 'board' or 'note': shown only while the
         current editor has that editor_kind."""
-        button = CommandButton(self.commands, command_id)
+        button = _KitCommandButton(self.commands, command_id)
+        self._toolbar_buttons.setdefault(command_id, button)
         for index, (other_id, _) in enumerate(self._toolbar_specs):
             if before is not None and other_id == before:
                 anchor = self._toolbar.actions()[index]
@@ -835,11 +986,34 @@ class MainWindow(QMainWindow):
         else:
             self._track_toolbar_action(self._toolbar.addWidget(button), kind)
             self._toolbar_specs.append((command_id, kind))
+        self._tidy_separators()
         return button
 
     def add_toolbar_separator(self, kind=None):
-        self._track_toolbar_action(self._toolbar.addSeparator(), kind)
+        action = self._toolbar.addWidget(kit.VSeparator())
+        self._separators.append((action, kind))
+        self._track_toolbar_action(action, kind)
         self._toolbar_specs.append((None, kind))
+        self._tidy_separators()
+
+    def _tidy_separators(self):
+        """Show a separator only between two visible buttons. Kinds add their own separators, so a toolbar
+        would show two in a row, or one at an edge, for editors that lack some of the kinds."""
+        kinds = dict(self._separators)
+        started = False
+        pending = None
+        for action in self._toolbar.actions():
+            if action in kinds:
+                wanted = kinds[action] is None or self._kind_visible(kinds[action])
+                show = wanted and started and pending is None
+                action.setVisible(show)
+                if show:
+                    pending = action
+            elif action.isVisible():
+                started = True
+                pending = None
+        if pending is not None:
+            pending.setVisible(False)
 
     def _track_toolbar_action(self, action, kind):
         if kind is None:
@@ -864,6 +1038,7 @@ class MainWindow(QMainWindow):
         for kind, actions in self._kind_toolbar_actions.items():
             for action in actions:
                 action.setVisible(self._kind_visible(kind))
+        self._tidy_separators()
         # A detached window shows the buttons of its own editor, whichever window is active.
         for win in self._detached.values():
             for action, kind in win.toolbar_actions:
@@ -1242,22 +1417,27 @@ class MainWindow(QMainWindow):
         tools.setIconSize(QSize(24, 24))
         tools.setFixedHeight(44)
         win.addToolBar(Qt.TopToolBarArea, tools)
-        back = QToolButton()
+        back = kit.tool_text_button("Return to main window", "Detach_Tab")
         back.setObjectName("ReturnToMain")
-        back.setText("Return to main window")
-        back.setIcon(theme.icon("Detach_Tab"))
-        back.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        back.setFixedHeight(32)
         back.setAccessibleName("Return to main window")
         back.clicked.connect(lambda _=False, w=win: self.return_to_main(w))
         tools.addWidget(back)
         win.return_button = back
-        tools.addSeparator()
+        tools.addWidget(kit.VSeparator())
         editor_kind = getattr(win.editor, "editor_kind", None)
         for command_id, kind in self._toolbar_specs:
             if command_id == "view.overview":
                 continue
-            action = tools.addSeparator() if command_id is None else tools.addWidget(CommandButton(self.commands, command_id))
+            if command_id is None:
+                action = tools.addWidget(kit.VSeparator())
+            else:
+                button = _KitCommandButton(self.commands, command_id)
+                # The main button holds the label ("Plot", "Save as board") that its module set after adding it.
+                main = self._toolbar_buttons.get(command_id)
+                if main is not None and main.toolButtonStyle() == Qt.ToolButtonTextBesideIcon:
+                    button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+                    button.setText(main.text())
+                action = tools.addWidget(button)
             if kind is not None:
                 win.toolbar_actions.append((action, kind))
                 action.setVisible(kind == editor_kind)
@@ -1971,23 +2151,12 @@ class MainWindow(QMainWindow):
         self._menus = {name: bar.addMenu(name) for name in MENU_NAMES}
         layout.addWidget(bar)
         layout.addSpacing(6)
-        layout.addWidget(CommandButton(self.commands, "edit.undo", 24, 18))
+        layout.addWidget(_KitCommandButton(self.commands, "edit.undo", history=True))
         layout.addSpacing(2)
-        layout.addWidget(CommandButton(self.commands, "edit.redo", 24, 18))
+        layout.addWidget(_KitCommandButton(self.commands, "edit.redo", history=True))
         layout.addStretch(1)
-        search = QPushButton(theme.icon("Command_Search"), "Search commands")
-        search.setIconSize(QSize(14, 14))
-        search.setObjectName("SearchButton")
-        search.setFocusPolicy(Qt.NoFocus)
+        search = _SearchBox("Search commands", "Ctrl+K")
         search.clicked.connect(self.show_palette)
-        shortcut = QLabel("Ctrl+K", search)
-        shortcut.setStyleSheet(
-            f"border: 1px solid {theme.LINE2}; border-radius: 3px; padding: 0 4px;"
-            f" background: #FFFFFF; font-size: 11px; color: {theme.TEXT2};"
-        )
-        shortcut.adjustSize()
-        search.setFixedWidth(280)
-        shortcut.move(search.width() - shortcut.width() - 4, (22 - shortcut.height()) // 2)
         layout.addWidget(search)
         self.setMenuWidget(row)
 
@@ -2025,12 +2194,9 @@ class MainWindow(QMainWindow):
         button = self.add_to_toolbar("view.overview")
         button.setObjectName("OverviewToggle")
         button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        button.setFixedSize(100, 32)
-        button.setStyleSheet(
-            f"QToolButton#OverviewToggle {{ background: {OVERVIEW_OFF_BG}; border: 1px solid {OVERVIEW_OFF_BORDER};"
-            f" border-radius: 4px; color: {theme.INK}; font-weight: 600; padding: 0 6px; }}"
-            f"QToolButton#OverviewToggle:checked {{ background: {OVERVIEW_ON_BG}; border-color: {OVERVIEW_ON_BORDER}; }}"
-            f"QToolButton#OverviewToggle:disabled {{ color: {theme.TEXT3}; border-color: {theme.LINE2}; }}")
+        # Mint while off, orange while on, as the kit toggle. The label and the icon come from the command.
+        button.set_look(_toolbar_looks()["overview"])
+        self.add_toolbar_separator()
 
     def _build_body(self):
         add_actions = [self.commands.action(c) for c in (
@@ -2050,6 +2216,8 @@ class MainWindow(QMainWindow):
         self._assistant = AssistantPanel()
 
         left = QSplitter(Qt.Vertical)
+        left.setObjectName("SideSplit")
+        left.setHandleWidth(4)
         left.setChildrenCollapsible(False)
         left.addWidget(self._project_panel)
         left.addWidget(self._assistant)
@@ -2113,11 +2281,9 @@ class MainWindow(QMainWindow):
             rail.setStyleSheet(f"background: {theme.PANEL};")
             column = QVBoxLayout(rail)
             column.setContentsMargins(4, 4, 4, 4)
-            button = TipButton()
-            button.setIcon(theme.icon(icon))
+            button = kit.toolbar_button(theme.icon(icon), kit.tip_text(name, "", f"Show or hide the {name} panel"),
+                                        checkable=True)
             button.setAccessibleName(name)
-            button.set_tip(f"{name}\nShow or hide the {name} panel")
-            button.setCheckable(True)
             button.toggled.connect(lambda visible, p=panel: self._toggle_panel_overlay(p, visible))
             column.addWidget(button)
             column.addStretch()
@@ -2189,14 +2355,24 @@ class MainWindow(QMainWindow):
         self._right_split.setGeometry(right - rw, top, rw, max(0, host.height() - top))
 
     def _on_assistant_toggled(self, collapsed):
-        if not collapsed:
-            total = sum(self._left_split.sizes()) or 700
-            self._left_split.setSizes([int(total * 0.55), int(total * 0.45)])
+        self._split_panel(self._left_split, self._assistant, collapsed, 0.55)
 
     def _on_analysis_toggled(self, collapsed):
-        if not collapsed:
-            total = sum(self._right_split.sizes()) or 700
-            self._right_split.setSizes([int(total * 0.45), int(total * 0.55)])
+        self._split_panel(self._right_split, self._analysis, collapsed, 0.45)
+
+    @staticmethod
+    def _split_panel(splitter, panel, collapsed, first_share):
+        """Resize a two-panel column when `panel` folds or opens. The splitter does not give the space of a
+        panel with a new maximum height to its neighbour by itself, which leaves an empty strip."""
+        total = sum(splitter.sizes()) or 700
+        index = splitter.indexOf(panel)
+        if collapsed:
+            fold = panel.header.height()
+            sizes = [total - fold, total - fold]
+            sizes[index] = fold
+        else:
+            sizes = [int(total * first_share), int(total * (1 - first_share))]
+        splitter.setSizes(sizes)
 
     # Tree and tabs
 

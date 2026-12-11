@@ -310,3 +310,41 @@ def test_status_bar_shows_project_filename_and_overview_syncs_tree(window, tmp_p
     assert window._tree.currentItem() is window._overview_tree_item
     window.set_overview(False)
     assert window._tree.currentItem() is not window._overview_tree_item
+
+
+def test_zoom_group_is_the_kit_cluster_and_fit_stays_marked_until_the_zoom_changes(window):
+    from xyplane.ui import kit
+    open_tab(window, "book")
+    items = window.status_items
+    assert isinstance(items.zoom, kit.ZoomCluster) and items.zoom_value is items.zoom.level
+    assert items.fit_button.height() == items.out_button.height() == items.zoom_value.height() == 18
+    items.fit_button.click()
+    assert items.fit_button.isChecked()
+    items.in_button.click()
+    assert not items.fit_button.isChecked()
+
+
+def test_zoom_level_button_lists_the_steps(window):
+    open_tab(window, "book")
+    window.status_items.in_button.click()
+    window.status_items._pick_level()
+    menu = window.status_items.zoom_value.findChild(statusbar.QMenu)
+    labels = [a.text() for a in menu.actions()]
+    assert labels[0] == "25%" and labels[-1] == "400%"
+    assert [a.text() for a in menu.actions() if a.isChecked()] == ["125%"]
+    next(a for a in menu.actions() if a.text() == "200%").trigger()
+    assert percent(window) == "200%"
+    menu.close()
+
+
+def test_message_shows_in_a_pill_and_keeps_the_other_status_widgets(window):
+    bar = window.statusBar()
+    window.status_message("Saved", 0)
+    QApplication.processEvents()
+    assert bar.pill.isVisible() and bar.pill.text() == "Saved" and bar.currentMessage() == "Saved"
+    assert window.status_items.file_label.isVisible()
+    bar.clearMessage()
+    assert not bar.pill.isVisible() and bar.currentMessage() == ""
+    window.status_message("Later", 30)
+    QTest.qWait(120)
+    assert bar.currentMessage() == ""

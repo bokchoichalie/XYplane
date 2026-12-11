@@ -9,8 +9,10 @@ from PIL import Image, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parent.parent
 
-PLANE_SCALE = 3.60
-NOSE_ANCHOR = (938.0, 108.0)
+PLANE_SCALE = 3.70
+NOSE_ANCHOR = (912.0, 128.0)
+XY_ORIGIN = (536.0, 623.0)
+XY_SCALE = 1.0
 HALO_STROKE_SMALL = 48.0
 HALO_STROKE_LARGE = 32.0
 SMALL_ICON_MAX = 32
@@ -25,8 +27,8 @@ _ORIG_GRAD_MINT = ((610.0, 295.0), (835.0, 195.0))
 _ORIG_GRAD_FOLD = ((675.0, 325.0), (835.0, 195.0))
 _ORIG_GRAD_ORANGE = ((710.0, 360.0), (835.0, 195.0))
 
-# Foreground angular XY monogram in 1024x1024 viewBox coordinates
-XY_SUBPATHS = [
+# Foreground angular XY monogram anchored at (96.0, 626.0) before XY_ORIGIN placement
+_BASE_XY_SUBPATHS = [
     [
         (100.10, 904.96), (96.42, 903.37), (96.38, 899.36), (152.17, 766.66),
         (152.36, 765.48), (152.17, 764.30), (96.38, 631.54), (96.10, 630.58),
@@ -52,6 +54,10 @@ XY_SUBPATHS = [
         (408.73, 793.75), (408.34, 796.18), (408.34, 899.79), (406.90, 903.18),
         (403.41, 904.59), (355.44, 904.59),
     ],
+]
+XY_SUBPATHS = [
+    [(XY_ORIGIN[0] + (x - 96.0) * XY_SCALE, XY_ORIGIN[1] + (y - 626.0) * XY_SCALE) for x, y in pts]
+    for pts in _BASE_XY_SUBPATHS
 ]
 
 APP_PNG_SIZES = [16, 24, 32, 48, 64, 128, 256, 512, 1024]

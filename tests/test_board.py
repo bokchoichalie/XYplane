@@ -318,7 +318,6 @@ def test_paste_format_on_many_graphs_is_one_undo_step(window):
     fill(editor, window)
     editor.select([window.graphs[1].id, window.graphs[2].id, window.graphs[3].id])
     assert editor.can_paste_format()
-    assert editor.panel.paste_button.isEnabled()
     depth = window.undo_stack.count()
     assert editor.paste_format() == 3
     assert window.undo_stack.count() == depth + 1
@@ -428,12 +427,32 @@ def test_board_view_paints_and_panel_follows_settings(window):
     image = editor.canvas.grab().toImage()
     assert image.width() == 900 and image.height() == 600
     panel = editor.panel
-    assert panel.mode_buttons["grid"].isChecked() and panel.cols.isEnabled()
+    assert panel.mode.currentText() == "Grid" and not panel.grid_row.isHidden() and not panel.offset_row.isHidden()
     assert panel.h_offset.value() == 5.0
     panel.h_offset.setValue(11.0)
     assert window.board.settings["layout"]["h_offset_mm"] == 11.0
     assert isinstance(window._properties.widget, board_mod.OverviewPanel)
-    assert editor.panel.isAncestorOf(panel) or window._properties.widget._layout_scroll.widget() is panel
+    assert window._properties.widget.layout_panel.isAncestorOf(panel)
+    panel.mode.setCurrentText("Fit")
+    assert window.board.settings["layout"]["mode"] == "fit" and panel.grid_row.isHidden()
+    panel.mode.setCurrentText("Free")
+    assert panel.offset_row.isHidden() and panel.grid_row.isHidden()
+
+
+def test_board_panel_shows_the_output_size_and_vector_formats(window):
+    editor = open_board(window)
+    fill(editor, window, 2)
+    panel = editor.panel
+    editor.set_export(format="png", dpi=300, width_mm=90.0)
+    w, h = editor.figure_size()
+    assert panel.size_label.text() == f"{w:.1f} × {h:.1f} mm · {round(w / 25.4 * 300)} × {round(h / 25.4 * 300)} px"
+    assert not panel.dpi_row.isHidden() and panel.vector_label.isHidden()
+    panel.format.setCurrentText("PDF")
+    assert editor.export_settings()["format"] == "pdf"
+    assert panel.dpi_row.isHidden() and not panel.vector_label.isHidden()
+    assert panel.size_label.text() == f"{w:.1f} × {h:.1f} mm"
+    panel.format.setCurrentText("SVG")
+    assert editor.export_settings()["format"] == "svg"
 
 
 def test_graph_edit_redraws_board(window):
@@ -457,7 +476,7 @@ def test_board_toolbar_buttons_show_only_on_board_tabs(window):
     window.open_item(window.board)
     window.close_item(window.graphs[0])
     assert isinstance(window._properties.widget, board_mod.OverviewPanel)
-    assert window._properties.widget._layout_scroll.widget() is editor.panel
+    assert window._properties.widget.layout_panel.isAncestorOf(editor.panel)
 
 
 # Free layout, zoom, notes, duplicate, undo merge, letters, formats
@@ -468,7 +487,7 @@ def test_free_layout_keeps_places_and_round_trips(window, tmp_path):
     editor.set_layout(mode="grid", cols=2, rows=2)
     before = {pl.graph_id: (pl.card.x(), pl.card.y()) for pl in editor.figure_layout().placements}
     editor.set_layout(mode="free")
-    assert editor.is_free() and editor.panel.mode_buttons["free"].isChecked()
+    assert editor.is_free() and editor.panel.mode.currentText() == "Free"
     shown = {pl.graph_id: (pl.card.x(), pl.card.y()) for pl in editor.geometry(900, 600).layout.placements}
     assert all(shown[k] == pytest.approx(before[k], abs=0.01) for k in before)
 
@@ -541,7 +560,6 @@ def test_zoom_in_out_and_fit(window):
     for pl in geo.layout.placements:
         r = geo.rect_to_view(pl.card)
         assert r.left() >= 0 and r.top() >= 0 and r.right() <= 900 and r.bottom() <= 600
-    assert editor.panel.zoom_label.text() == f"Zoom {editor.zoom * 100:.0f}%"
 
 
 def test_zoom_keeps_the_anchor_point(window):
@@ -660,7 +678,7 @@ def test_figure_formats(window, tmp_path, fmt, magic):
     if fmt in ("png", "jpg", "tif"):
         assert QImage(str(path)).width() == round(90 / 25.4 * 60)
     assert w == 90.0
-    assert [editor.panel.format.itemData(i) for i in range(editor.panel.format.count())] == list(figure.FIGURE_FORMATS)
+    assert [f.lower() for f in editor.panel.format.items()] == list(figure.FIGURE_FORMATS)
 
 
 def test_width_presets(window):
@@ -810,8 +828,8 @@ def test_overview_board_only_commands_and_panel(window):
     assert reg.get("board.fit").is_enabled() and reg.get("board.save_as").is_enabled()
     assert not reg.get("board.add_note").is_enabled() and not reg.get("board.duplicate").is_enabled()
     panel = window.current_editor().panel
-    assert panel.note_button.isHidden() and panel.duplicate_button.isHidden()
-    assert not panel.save_board_button.isHidden()
+    assert panel.copy_button.isEnabled() and panel.export_button.isEnabled() and panel.full_screen_button.isEnabled()
+    assert not hasattr(panel, "note_button") and not hasattr(panel, "duplicate_button")
 
 
 def test_overview_pastes_graph_format_on_selected_graphs(window):
@@ -873,10 +891,13 @@ def test_overview_graph_buttons_and_properties_follow_the_selected_graph(window)
     graph_actions = window._kind_toolbar_actions["graph"]
     assert all(a.isVisible() for a in graph_actions)
     reg = window.commands
-    assert overview.graph_target() is None and not reg.get("graph.rescale").is_enabled()
+    # The first graph is picked when the Overview opens, and the tree shows it.
+    assert overview.selected == [window.graphs[0].id]
+    assert overview.tree_badges()[window.graphs[0].id] == (1, True)
+    assert overview.graph_target().graph is window.graphs[0] and reg.get("graph.rescale").is_enabled()
     assert isinstance(window._properties.widget, board_mod.OverviewPanel)
     panel = window._properties.widget
-    assert panel.graph_title.isHidden()
+    assert panel._stack.currentWidget() is overview.graph_target().properties
 
     overview.select([window.graphs[1].id])
     target = overview.graph_target()
@@ -884,8 +905,7 @@ def test_overview_graph_buttons_and_properties_follow_the_selected_graph(window)
     assert overview.graph_target() is target
     assert reg.get("graph.rescale").is_enabled()
     assert reg.get("graph.pointer").is_enabled() and reg.get("graph.fit_page").is_enabled()
-    assert panel._stack.currentWidget() is target.properties and not panel.graph_title.isHidden()
-    assert panel.graph_title.text() == "Graph: G2"
+    assert panel._stack.currentWidget() is target.properties
 
     target.set_ranges({"x": (1, 2)})
     assert window.graphs[1].settings["layers"][0]["x_range"] == [1.0, 2.0]
@@ -901,7 +921,7 @@ def test_overview_graph_buttons_and_properties_follow_the_selected_graph(window)
     overview.select([window.graphs[2].id, window.graphs[0].id])
     assert overview.graph_target().graph is window.graphs[0]
     overview.select([])
-    assert overview.graph_target() is None and panel.graph_title.isHidden()
+    assert overview.graph_target() is None
     assert panel._stack.currentWidget() is panel._hint
 
 
@@ -1222,4 +1242,4 @@ def test_board_tab_supports_direct_graph_editing_and_properties(window):
     assert window.commands.get("graph.rescale").is_enabled()
     panel = window._properties.widget
     assert isinstance(panel, board_mod.OverviewPanel)
-    assert panel.graph_title.text() == f"Graph: {window.graphs[0].name}"
+    assert panel._stack.currentWidget() is target.properties

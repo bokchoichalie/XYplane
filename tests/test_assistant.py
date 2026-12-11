@@ -13,7 +13,7 @@ import pytest
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from PySide6.QtCore import QItemSelection, QItemSelectionModel, QSettings, Qt
-from PySide6.QtGui import QTextCursor
+from PySide6.QtGui import QKeyEvent, QTextCursor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLineEdit, QPushButton
 
@@ -24,8 +24,40 @@ from xyplane.ui.assistant_mcp import MCPSettings
 from xyplane.ui.mainwindow import MainWindow
 
 
+class FakeCredentials:
+    """In-memory stand-in for xyplane.credentials; the real Credential Manager is never touched."""
+
+    def __init__(self):
+        self.store = {}
+        self.usable = True
+
+    def available(self):
+        return self.usable
+
+    def save(self, provider, url, key):
+        if self.usable:
+            self.store[provider] = (url, key)
+        return self.usable
+
+    def load(self, provider, url):
+        saved = self.store.get(provider)
+        return saved[1] if self.usable and saved and saved[0] == url else ""
+
+    def forget(self, provider):
+        self.store.pop(provider, None)
+        return self.usable
+
+
 @pytest.fixture
-def chat(tmp_path, monkeypatch):
+def vault(monkeypatch):
+    fake = FakeCredentials()
+    for name in ("available", "save", "load", "forget"):
+        monkeypatch.setattr(assistant.credentials, name, getattr(fake, name))
+    return fake
+
+
+@pytest.fixture
+def chat(tmp_path, monkeypatch, vault):
     app = QApplication.instance() or QApplication([])
     prefs = QSettings(str(tmp_path / "assistant.ini"), QSettings.IniFormat)
     monkeypatch.setattr(assistant, "QSettings", lambda *_: prefs)
@@ -44,13 +76,15 @@ def chat(tmp_path, monkeypatch):
 
 def test_session_keys_are_masked_isolated_and_omitted_from_files(chat, tmp_path):
     chat.configure("OpenAI compatible", "model", "https://example.org/v1", "session-secret", True)
-    dialog = assistant.Settings(chat)
+    chat.show_settings()
+    dialog = chat.popover
     assert dialog.key.echoMode() == QLineEdit.Password and dialog.key.text() == "session-secret"
-    dialog.provider.setCurrentText("Google")
+    dialog.provider.setCurrentIndex(dialog.provider.findData("Google"))
     assert not dialog.key.text()
-    dialog.provider.setCurrentText("Local")
-    assert not dialog.key.isEnabled() and not dialog.key.text()
-    dialog.reject()
+    dialog.provider.setCurrentIndex(dialog.provider.findData("Local"))
+    assert not dialog.key_row.isVisible() and not dialog.key.text()
+    dialog.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier))
+    assert chat.popover is None and chat.provider == "OpenAI compatible"
     path = tmp_path / "project.xyp"
     assert chat.window.save_project(path)
     assert xypfile.load(path).root.name == "Project"
@@ -60,6 +94,95 @@ def test_session_keys_are_masked_isolated_and_omitted_from_files(chat, tmp_path)
     assert all("session-secret" not in str(chat.prefs.value(k)) for k in chat.prefs.allKeys())
     chat.shutdown()
     assert not chat.keys and not chat.send.isEnabled()
+
+
+def test_reply_after_a_user_message_is_not_right_aligned(chat):
+    chat.add_message("question", user=True)
+    chat.add_message("answer")
+    chat.add_message("second answer")
+    QApplication.processEvents()
+    assert [kind for kind, _widget, _label in chat.log.items] == ["user", "reply", "reply"]
+    (_, bubble, _), (_, reply, _), (_, last, _) = chat.log.items
+    margin = chat.log.widget().layout().contentsMargins().left()
+    assert reply.geometry().left() == last.geometry().left() == margin
+    assert bubble.geometry().left() > reply.geometry().left()
+    assert bubble.geometry().right() > chat.log.widget().width() // 2
+
+
+def test_settings_popover_applies_on_close_and_leaves_the_chat_alone_when_unchanged(chat, vault):
+    chat.add_message("kept")
+    chat.show_settings()
+    popover = chat.popover
+    assert popover.isVisible() and popover.isWindow() and popover.provider.count() == 4
+    assert popover.provider.itemText(0) == "Anthropic (Claude)" and popover.provider.itemData(3) == "Local"
+    assert popover.key_note.text() == assistant.STORED_NOTE
+    chat.show_settings()  # the gear closes an open popover
+    assert chat.popover is None and "kept" in chat.log.toPlainText()
+    chat.show_settings()
+    chat.popover.provider.setCurrentIndex(chat.popover.provider.findData("Google"))
+    chat.popover.close()
+    assert "Settings not saved" in chat.log.toPlainText() and chat.provider == "Anthropic"
+
+
+def test_key_is_remembered_in_the_credential_manager_and_forgotten(chat, vault):
+    url = chat.profile("Anthropic")[1]
+    chat.show_settings()
+    assert chat.popover.remember.isChecked()
+    chat.popover.key.setText("session-secret")
+    chat.popover.close()
+    assert chat.popover is None and vault.store == {"Anthropic": (url, "session-secret")}
+    assert chat.composer.isVisible() and "session-secret" not in chat.log.toPlainText()
+    chat.prefs.sync()
+    assert all("session-secret" not in str(chat.prefs.value(k)) for k in chat.prefs.allKeys())
+
+    chat.keys.clear()
+    chat.restore_key()
+    assert chat.keys == {("Anthropic", url): "session-secret"}
+    chat.show_settings()
+    assert chat.popover.key.text() == "session-secret"
+    chat.popover.forget_button.click()
+    assert not vault.store and not chat.keys and not chat.composer.isVisible()
+    assert chat.popover.key.text() == ""
+    chat.popover.close()
+    assert not vault.store and not chat.keys
+
+
+def test_a_stored_key_is_not_used_for_another_base_url(chat, vault):
+    chat.configure("OpenAI compatible", "model", "https://a.example/v1", "secret-a", False, True)
+    assert chat.key_for("OpenAI compatible", "https://a.example/v1") == "secret-a"
+    assert chat.key_for("OpenAI compatible", "https://b.example/v1") == ""
+    chat.show_settings()
+    chat.popover.provider.setCurrentIndex(chat.popover.provider.findData("OpenAI compatible"))
+    chat.popover.url.setText("https://b.example/v1")
+    chat.popover.url.textEdited.emit("https://b.example/v1")
+    assert chat.popover.key.text() == ""
+    chat.popover.close()
+    assert chat.profile("OpenAI compatible")[1] == "https://a.example/v1"
+
+
+def test_remember_off_removes_the_stored_key(chat, vault):
+    chat.configure("Google", "model", "", "secret", False, True)
+    assert vault.store
+    chat.show_settings()
+    chat.popover.provider.setCurrentIndex(chat.popover.provider.findData("Google"))
+    assert chat.popover.key.text() == "secret"
+    chat.popover.remember.setChecked(False)
+    assert chat.popover.key_note.text() == assistant.SESSION_NOTE
+    chat.popover.close()
+    assert not vault.store and not chat.remember and chat.keys[("Google", "")] == "secret"
+
+
+def test_without_a_credential_manager_the_key_stays_in_the_session(chat, vault):
+    vault.usable = False
+    chat.show_settings()
+    assert chat.popover.key_note.text() == assistant.UNAVAILABLE_NOTE
+    chat.popover.key.setText("session-secret")
+    chat.popover.close()
+    assert not vault.store and chat.keys[("Anthropic", "")] == "session-secret"
+    assert chat.key_store_failed and chat.composer.isVisible()
+    assert "could not be used" in chat.log.toPlainText() and "session-secret" not in chat.log.toPlainText()
+    chat.prefs.sync()
+    assert all("session-secret" not in str(chat.prefs.value(k)) for k in chat.prefs.allKeys())
 
 
 def test_project_summary_requires_explicit_values(chat):

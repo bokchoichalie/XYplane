@@ -19,33 +19,19 @@ def qapp():
     return QApplication.instance() or QApplication([])
 
 
-def test_multi_x_column_header_labels():
-    single = [Column("A", role="X"), Column("B", role="Y"), Column("C", role="YErr")]
-    assert sheet_mod.column_role_labels(single) == ["X", "Y", "yEr"]
-
-    multi = [
-        Column("A", role="X"),
-        Column("B", role="Y"),
-        Column("C", role="X"),
-        Column("D", role="Y"),
-        Column("E", role="Z"),
-        Column("F", role="X"),
-        Column("G", role="Y"),
-    ]
-    assert sheet_mod.column_role_labels(multi) == ["X1", "Y1", "X2", "Y2", "Z2", "X3", "Y3"]
-
-
-def test_sheet_model_displays_multi_x_headers(qapp):
+def test_sheet_model_header_is_the_name_and_the_role_is_kept_for_the_chip(qapp):
     cols = [
         Column("A", role="X"), Column("B", role="Y"),
-        Column("C", role="X"), Column("D", role="Y"), Column("E", role="Z"),
+        Column("C", role="YErr"), Column("D", role="Label"), Column("E", role="Z"),
     ]
     w = MainWindow(Project(Folder("Project", [Book("Book1", [Sheet("Sheet1", cols)])])))
     sheet_mod.install(w)
     try:
         ed = w.open_item(w.project.root.children[0])
         headers = [ed.model.headerData(i, Qt.Horizontal, Qt.DisplayRole) for i in range(5)]
-        assert headers == ["A(X1)", "B(Y1)", "C(X2)", "D(Y2)", "E(Z2)"]
+        roles = [ed.model.headerData(i, Qt.Horizontal, Qt.UserRole) for i in range(5)]
+        assert headers == ["A", "B", "C", "D", "E"]
+        assert roles == ["X", "Y", "YErr", "Label", "Z"]
     finally:
         w.setWindowModified(False)
         w.close()

@@ -1,7 +1,9 @@
+import tempfile
 from pathlib import Path
 
 from PySide6 import QtSvg  # noqa: F401  Loads Qt6Svg.dll first; the SVG icon plugin cannot find it on its own.
-from PySide6.QtGui import QColor, QFont, QIcon, QPalette
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import QApplication
 
 APP_NAME = "XYplane"
@@ -26,7 +28,56 @@ TIP_BG = "#E8F8F4"
 TIP_BORDER = "#9ADCCF"
 TIP_TEXT = "#0B2242"
 
+VIEW_BACKGROUND = "#E9EEF5"
+OVERVIEW_OFF_BG = "#DDF6F0"
+OVERVIEW_ON_BG = "#FFE4CF"
+OVERVIEW_OFF_BORDER = "#9ADCCF"
+OVERVIEW_ON_BORDER = "#FFB27A"
+
+PANEL_TITLE_SPACING_PX = 0.44  # .04em of the 11 px title
+
 _icons = {}
+_assets = {}
+
+
+def title_font(font):
+    """`font` as a panel title: 11 px, semibold, .04em letter spacing. QSS has no letter spacing."""
+    font = QFont(font)
+    font.setPixelSize(11)
+    font.setWeight(QFont.DemiBold)
+    font.setLetterSpacing(QFont.AbsoluteSpacing, PANEL_TITLE_SPACING_PX)
+    return font
+
+
+def _asset(name):
+    """Path (with forward slashes, as QSS wants) of a small image that QSS cannot draw by itself. The image is
+    drawn on first use into the temp folder."""
+    if name in _assets:
+        return _assets[name]
+    folder = Path(tempfile.gettempdir()) / "xyplane-ui"
+    folder.mkdir(exist_ok=True)
+    for ratio, suffix in ((1, ""), (2, "@2x")):
+        pm = QPixmap(QSize(18, 18) * ratio)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.scale(ratio, ratio)
+        if name == "chevron_down":
+            p.setPen(QPen(QColor(TEXT2), 1.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.drawPolyline([QPointF(5.5, 7.5), QPointF(9, 11), QPointF(12.5, 7.5)])
+        elif name == "check":
+            p.setPen(QPen(QColor("#FFFFFF"), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.drawPolyline([QPointF(5, 9.3), QPointF(7.9, 12), QPointF(13, 6)])
+        elif name == "close":
+            font = QFont(QApplication.font())
+            font.setPixelSize(14)
+            p.setFont(font)
+            p.setPen(QColor(TEXT2))
+            p.drawText(QRectF(0, 0, 18, 18), Qt.AlignCenter, "×")
+        p.end()
+        pm.save(str(folder / f"{name}{suffix}.png"), "PNG")
+    _assets[name] = (folder / f"{name}.png").as_posix()
+    return _assets[name]
 
 
 def icon(name):
@@ -48,7 +99,9 @@ QToolTip {
     background: %(tip_bg)s;
     color: %(tip_text)s;
     border: 1px solid %(tip_border)s;
+    border-radius: 4px;
     padding: 5px 8px;
+    font-size: 11px;
 }
 
 QWidget#MenuRow {
@@ -127,10 +180,18 @@ QToolButton:hover {
     background: %(accent_bg)s;
 }
 QToolButton:pressed {
-    background: #CDEAEE;
+    background: %(accent_bg)s;
 }
 QToolButton:disabled {
     background: transparent;
+}
+QToolButton[labeled="true"] {
+    border: 1px solid %(line2)s;
+    padding: 0 10px;
+    font-weight: 600;
+}
+QToolButton[labeled="true"]:disabled {
+    border-color: %(line)s;
 }
 
 QSplitter::handle:horizontal {
@@ -140,6 +201,11 @@ QSplitter::handle:horizontal {
 QSplitter::handle:vertical {
     background: transparent;
     border-top: 1px solid %(line)s;
+}
+QSplitter#SideSplit::handle:vertical {
+    background: %(line)s;
+    border: 0;
+    height: 4px;
 }
 
 QWidget#Panel {
@@ -153,8 +219,7 @@ QLabel#PanelTitle {
     font-size: 11px;
     font-weight: 600;
     color: %(text2)s;
-}
-QLabel#EmptyHint {
+}QLabel#EmptyHint {
     color: %(text3)s;
 }
 QToolButton#PanelButton {
@@ -168,7 +233,7 @@ QTreeWidget {
     outline: 0;
 }
 QTreeWidget::item {
-    height: 26px;
+    height: 24px;
 }
 QTreeWidget::item:hover {
     background: %(panel)s;
@@ -196,10 +261,20 @@ QTabBar::tab {
     color: %(text2)s;
     border: 1px solid transparent;
     border-bottom: 0;
+    border-top-left-radius: 4px;
+    border-top-right-radius: 4px;
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+}
+QTabBar::close-button {
+    image: url(%(close_img)s);
+    subcontrol-position: right;
+    width: 18px;
+    height: 18px;
     border-radius: 4px;
 }
-QTabBar::tab:hover {
-    background: #EEF2F8;
+QTabBar::close-button:hover {
+    background: %(accent_bg)s;
 }
 QTabBar::tab:selected {
     height: 31px;
@@ -246,6 +321,77 @@ QListWidget::item:selected {
 QListWidget::item:disabled {
     color: %(disabled)s;
 }
+
+QComboBox, QAbstractSpinBox {
+    height: 26px;
+    padding: 0 8px;
+    border: 1px solid %(line2)s;
+    border-radius: 4px;
+    background: %(work)s;
+    selection-background-color: %(accent_bg)s;
+    selection-color: %(ink)s;
+}
+QComboBox:focus, QAbstractSpinBox:focus {
+    border-color: %(accent)s;
+}
+QComboBox:disabled, QAbstractSpinBox:disabled {
+    color: %(disabled)s;
+    background: %(panel)s;
+}
+QComboBox::drop-down {
+    border: 0;
+    width: 18px;
+}
+QComboBox::down-arrow {
+    image: url(%(chevron_img)s);
+    width: 18px;
+    height: 18px;
+}
+QComboBox QAbstractItemView {
+    border: 1px solid %(line2)s;
+    background: %(work)s;
+    outline: 0;
+    selection-background-color: %(accent_bg)s;
+    selection-color: %(ink)s;
+}
+QComboBox QAbstractItemView::item {
+    min-height: 24px;
+    padding: 0 8px;
+}
+QAbstractSpinBox {
+    qproperty-buttonSymbols: NoButtons;
+}
+QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {
+    width: 0;
+    border: 0;
+}
+
+QCheckBox {
+    spacing: 6px;
+}
+QCheckBox::indicator {
+    width: 14px;
+    height: 14px;
+    border: 1px solid %(line2)s;
+    border-radius: 3px;
+    background: %(work)s;
+}
+QCheckBox::indicator:hover {
+    border-color: %(accent)s;
+}
+QCheckBox::indicator:checked {
+    background: %(accent)s;
+    border-color: %(accent)s;
+    image: url(%(check_img)s);
+}
+QCheckBox::indicator:disabled {
+    background: %(panel)s;
+    border-color: %(line)s;
+}
+QCheckBox::indicator:checked:disabled {
+    background: %(disabled)s;
+    border-color: %(disabled)s;
+}
 """
 
 
@@ -254,6 +400,7 @@ def stylesheet():
         "ink": INK, "text2": TEXT2, "text3": TEXT3, "accent": ACCENT, "accent_bg": ACCENT_BG,
         "panel": PANEL, "work": WORK, "line": LINE, "line2": LINE2, "disabled": DISABLED,
         "tip_bg": TIP_BG, "tip_border": TIP_BORDER, "tip_text": TIP_TEXT,
+        "chevron_img": _asset("chevron_down"), "check_img": _asset("check"), "close_img": _asset("close"),
     }
 
 
@@ -276,6 +423,6 @@ def apply(app: QApplication):
     app.setPalette(palette)
     font = QFont("Segoe UI Variable Text")
     font.setFamilies(["Segoe UI Variable Text", "Segoe UI"])
-    font.setPixelSize(13)
+    font.setPixelSize(12)
     app.setFont(font)
     app.setStyleSheet(stylesheet())

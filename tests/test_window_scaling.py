@@ -61,20 +61,16 @@ def check_layout(scale):
                 assert window._right_split.parentWidget() is window.centralWidget()
             else:
                 assert window._split.count() == 3 and window._properties.isVisible()
-            for widget in (bar.copy, bar.export, props.copy_style, props.copy_all, props.paste):
+            for widget in (bar.copy, bar.export, props.paste, props.copy_seg, bar.format):
                 assert QRegion(widget.rect()).subtracted(widget.visibleRegion()).isEmpty(), (width, family, widget)
+                assert widget.width() >= widget.minimumSizeHint().width() - 1, (width, family, widget)
+            for widget in (bar.copy, bar.export, props.paste, bar.format):
                 assert widget.width() >= widget.sizeHint().width() - 1, (width, family, widget)
-            format_widget = bar.format if bar.format.isVisible() else bar.format_options
-            assert QRegion(format_widget.rect()).subtracted(format_widget.visibleRegion()).isEmpty()
-            if bar.page_button.isVisible():
-                assert QRegion(bar.page_button.rect()).subtracted(bar.page_button.visibleRegion()).isEmpty()
-                bar.page_button.click()
-                app.processEvents()
-            for spin in (bar.width_mm, bar.height_mm, bar.dpi):
-                assert QRegion(spin.rect()).subtracted(spin.visibleRegion()).isEmpty()
-                longest = spin.textFromValue(spin.maximum()) + spin.suffix()
-                assert spin.lineEdit().contentsRect().width() >= spin.fontMetrics().horizontalAdvance(longest)
-            bar.page_dialog.hide()
+            for field in (bar.width_mm, bar.height_mm, bar.dpi):
+                assert QRegion(field.rect()).subtracted(field.visibleRegion()).isEmpty()
+                longest = "2400" if field is bar.dpi else "2000.00"
+                assert field.edit.contentsRect().width() >= field.edit.fontMetrics().horizontalAdvance(longest)
+            assert QRegion(bar.rect()).subtracted(bar.visibleRegion()).isEmpty()
             if compact:
                 for _, button, _ in window._panel_buttons:
                     button.click()

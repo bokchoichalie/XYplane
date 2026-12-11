@@ -6,10 +6,12 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtWidgets import QApplication, QToolButton
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import QApplication
 
 from xyplane.model import Board, Folder, Graph, Project
 from xyplane.ui import board as board_mod, graph as graph_mod
+from xyplane.ui.color_picker import ColorPicker, Honeycomb, SwatchRow
 from xyplane.ui.mainwindow import MainWindow
 from xyplane.ui.properties import ColorButton
 
@@ -52,11 +54,31 @@ def test_free_mode_drag_snaps_8px_and_alt_disables_snap(qapp):
 def test_color_button_honeycomb_swatches_pick_and_close(qapp):
     picked = []
     btn = ColorButton(lambda c: picked.append(c))
-    swatches = [b for b in btn._panel.findChildren(QToolButton) if b.objectName() == "ColorSwatch"]
-    assert len(swatches) == 50  # 14 preset + 36 honeycomb
+    honey = btn._panel.findChild(Honeycomb)
+    assert len(honey.colors()) == 36
+    # The menu shows every preset row and the shades row, but not the free picker.
+    assert [r.accessibleName() for r in btn._panel.findChildren(SwatchRow)] == [
+        "Color, Default", "Color, Rainbow", "Color, Pastel", "Color, Deep", "Color, Grays", "Color, shades"]
+    assert btn._panel.findChild(ColorPicker) is None
 
-    honey = next(b for b in swatches if b.property("swatchColor") == "#0B2242")
-    honey.click()
+    honey.picked.emit("#0B2242")
     assert picked == ["#0B2242"]
     assert btn.color() == "#0B2242"
+    btn.deleteLater()
+
+
+def test_color_button_custom_opens_a_popover_with_square_hue_and_hex(qapp):
+    picked = []
+    btn = ColorButton(lambda c: picked.append(c))
+    btn.set_color("#1A6FDF")
+    btn.show()
+    btn._custom()
+    picker = btn._popover.findChild(ColorPicker)
+    assert picker is not None and picker.hex.text() == "#1A6FDF"
+    picker.hex.setText("#FF8800")
+    picker.hex.textEdited.emit("#FF8800")
+    assert picked == ["#FF8800"] and btn.color() == "#FF8800"
+    picker.square.changed.emit(1.0, 1.0)
+    assert picked[-1] == QColor.fromHsvF(picker._hue / 360.0, 1.0, 1.0).name().upper()
+    btn._popover.close()
     btn.deleteLater()

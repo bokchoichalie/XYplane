@@ -60,7 +60,7 @@ def test_panel_ignores_signals_after_the_view_is_deleted(editor):
     import shiboken6
     panel = editor.panel
     shiboken6.delete(editor.view)
-    panel.sheet_name.editingFinished.emit()
+    panel.long_name.editingFinished.emit()
     panel.name.editingFinished.emit()
 
 
@@ -131,7 +131,7 @@ def test_formula_row_calculates_and_shows_errors(editor):
     # Errors are reported per column.
     m.setData(m.index(3, 1), "nope(A)")
     assert editor.errors[b.id] == "unknown function"
-    assert m.data(m.index(3, 1), 8) is not None  # ToolTipRole
+    assert m.data(m.index(3, 1), Qt.ToolTipRole) == "unknown function"
     m.setData(m.index(3, 1), "B")
     assert editor.errors[b.id] == "circular reference"
     m.setData(m.index(3, 1), "")
@@ -241,7 +241,7 @@ def test_roles_and_properties_panel(editor, window):
     assert editor.sheet.columns[1].role == "Y"
 
     editor.panel.unit.setText("MPa")
-    editor.panel.unit.editingFinished.emit()
+    editor.panel.unit.edit.editingFinished.emit()
     assert editor.sheet.columns[1].unit == "MPa"
     editor.panel.name.setText("C")
     editor.panel.name.editingFinished.emit()
@@ -252,22 +252,24 @@ def test_roles_and_properties_panel(editor, window):
     editor.panel.format.setCurrentText("Text")
     editor.panel.format.activated.emit(1)
     assert not editor.sheet.columns[1].is_numeric
-    editor.panel.format.setCurrentText("Numeric")
+    editor.panel.format.setCurrentText("Number")
     editor.panel.format.activated.emit(0)
     assert editor.sheet.columns[1].is_numeric and editor.sheet.columns[1].values[0] == 2
-    editor.panel.decimals.setValue(2)
+    editor.panel.decimals.setCurrentText("2")
+    editor.panel.decimals.activated.emit(3)
     assert editor.model.data(editor.model.index(data_row(0), 1)) == "2.00"
 
 
 def test_decimals_live_on_the_column_and_undo(editor, window):
     select(editor, 0, 1, 0, 1)
-    editor.panel.decimals.setValue(2)
+    editor.panel.decimals.setCurrentText("2")
+    editor.panel.decimals.activated.emit(3)
     assert editor.sheet.columns[1].decimals == 2
-    assert editor.panel.decimals.value() == 2
+    assert editor.panel.decimals.currentText() == "2"
     window.undo_stack.undo()
     assert editor.sheet.columns[1].decimals is None
     assert editor.model.data(editor.model.index(data_row(0), 1)) == "2"
-    assert editor.panel.decimals.value() == -1
+    assert editor.panel.decimals.currentText() == "Auto"
     window.undo_stack.redo()
     assert editor.model.data(editor.model.index(data_row(0), 1)) == "2.00"
     assert editor.set_decimals(1, 2) is False
@@ -305,6 +307,28 @@ def test_edit_in_one_editor_refreshes_the_other(editor, window):
     window._tabs.addTab(other, "Second view")
     editor.model.setData(editor.model.index(data_row(0), 0), "42")
     assert other.model.data(other.model.index(data_row(0), 0)) == "42"
+
+
+def test_double_clicking_a_sheet_tab_renames_it(editor, window):
+    from PySide6.QtTest import QTest
+
+    editor.show()
+    QApplication.processEvents()
+    tab = editor.tabs._tabs[0]
+    QTest.mouseDClick(tab, Qt.LeftButton)
+    edit = editor.tabs.findChild(type(editor.panel.name))
+    assert edit is not None and edit.text() == "Sheet1"
+    edit.setText("Raw")
+    edit.editingFinished.emit()
+    assert editor.tabs.tabText(0) == "Raw"
+
+
+def test_panel_title_names_the_column_and_its_path(editor):
+    select(editor, 0, 1, 0, 1)
+    panel = editor.panel
+    assert panel.title.text() == "Column B"
+    assert panel.path.text().startswith(f"{editor.book.name} › {editor.sheet.name}")
+    assert not hasattr(panel, "sheet_name")
 
 
 def test_sheet_tabs_add_rename_delete_undo(editor, window):
@@ -600,12 +624,12 @@ def test_column_panel_formula_role_buttons_and_statistics(window):
     assert panel.stat_mean.text() == "25"
     assert panel.stat_min.text() == "10"
     assert panel.stat_max.text() == "40"
-    assert panel.role_buttons["Y"].isChecked()
+    assert panel.role.currentText() == "Y"
 
-    panel.role_buttons["Z"].click()
+    panel.role.setCurrentText("Z")
+    panel.role.activated.emit(2)
     assert editor.sheet.columns[1].role == "Z"
     assert panel.role.currentText() == "Z"
-    assert panel.role_buttons["Z"].isChecked()
 
     panel.formula.setText("A * 2")
     panel.formula.editingFinished.emit()

@@ -6,6 +6,8 @@ Keys (all optional, missing keys take the defaults below):
   text {family, tick_pt, title_pt, color}      ticks {major_pt, minor_pt, width_pt, label_gap_pt}
   legend {show, place, font_pt, line_width}
   series [{book, sheet, x, y, y_err, x_id, y_id, y_err_id, kind, style{}, name, layer}]
+  all_series {kind, style{}, colors[hex], symbols[{marker, fill, pattern}], lines[dash]}  Values for every series.
+    A series' own style wins; the lists are used by series position and start again at the end.
   layers [{x_range, x_scale, x_step, x_title, x_minor, x_ticks, x_labels, x_line, y_*, top_*, right_*}]
   annotations [{id, type, name, ...}]
   stat_plot {kind, columns: [column id, ...], report}  Statistical graph inputs. Report plots use analysis output.
@@ -21,9 +23,21 @@ PALETTE = ("#515151", "#F14040", "#1A6FDF", "#37AD6B", "#B177DE", "#CC9900",
            "#00CBCC", "#7D4E4E", "#8E8E00", "#FB6501", "#6699CC", "#6FB802")
 FIRST_LINE_COLOR = "#000000"
 MARKER_ORDER = ("square", "circle", "triangle_up", "triangle_down", "diamond")
-MARKER_FILLS = ("filled", "hollow")
-FILL_PATTERNS = ("solid", "diag_right", "diag_left", "cross", "horiz", "vert", "dots")
+MARKER_FILLS = ("solid", "light", "white", "none")
+# Files saved before the symbol fill list existed hold "filled" and "hollow".
+_MARKER_FILL_ALIASES = {"filled": "solid", "hollow": "white"}
+FILL_PATTERNS = ("none", "horiz", "vert", "diag_right", "diag_left", "grid", "diag_cross", "dots")
+# The old "cross" was a square crosshatch, which is what "grid" is now; "cross" no longer means that.
+_PATTERN_ALIASES = {"solid": "none", "cross": "grid"}
 DASHES = ("solid", "dash", "dot", "dashdot", "dashdotdot", "shortdash", "shortdot", "shortdashdot")
+SERIES_DASHES = ("solid", "dash", "dot", "dashdot", "longdash")
+_SERIES_DASH_ALIASES = {"dashdotdot": "dashdot", "shortdash": "dash", "shortdot": "dot", "shortdashdot": "dashdot"}
+ERR_STYLES = ("bars", "band")
+ERR_DIRECTIONS = ("both", "plus", "minus")
+ERR_COLORS = ("series", "black")
+LIST_MAX = 10
+ERR_DEFAULTS = {"err_show": True, "err_style": "bars", "err_dir": "both", "err_cap": 6.0, "err_color": "series"}
+BAR_WIDTH_DEFAULT = 80.0
 KINDS = ("line", "scatter", "line+symbol", "column", "bar", "area")
 KIND_LABELS = {"line": "Line", "scatter": "Scatter", "line+symbol": "Line + Symbol",
                "column": "Column", "bar": "Bar", "area": "Area"}
@@ -102,8 +116,32 @@ def axis_option(layer, axis, key, default=_MISSING):
     return AXIS_DEFAULTS.get(key)
 
 
+def canon_marker_fill(value):
+    value = _MARKER_FILL_ALIASES.get(value, value)
+    return value if value in MARKER_FILLS else "solid"
+
+
+def canon_pattern(value):
+    value = _PATTERN_ALIASES.get(value, value)
+    return value if value in FILL_PATTERNS else "none"
+
+
+def canon_series_dash(value):
+    value = _SERIES_DASH_ALIASES.get(value, value)
+    return value if value in SERIES_DASHES else "solid"
+
+
+def _listed(all_series, key, index):
+    """The entry of an All series list that series `index` takes. A series past the end starts the list again."""
+    items = all_series.get(key) if isinstance(all_series, dict) else None
+    if isinstance(items, list) and items:
+        return items[index % len(items)]
+    return None
+
+
 def series_style(series, index, kind=None, all_series=None):
-    """The full style of one series: per-series overrides, then all_series defaults, then automatic values."""
+    """The full style of one series. Highest first: the series' own values, the single values of All series, the
+    All series lists (colors, symbols, line styles) by position, then automatic values."""
     base_kind = all_series.get("kind") if isinstance(all_series, dict) else None
     kind = canon_kind((series.get("kind") or base_kind) if kind is None else kind)
     base_st = all_series.get("style") if isinstance(all_series, dict) and isinstance(all_series.get("style"), dict) else {}
@@ -116,25 +154,36 @@ def series_style(series, index, kind=None, all_series=None):
             return base_st[key]
         return fallback
 
-    auto = FIRST_LINE_COLOR if index == 0 and kind == "line" else PALETTE[index % len(PALETTE)]
+    listed_color = _listed(all_series, "colors", index)
+    auto = listed_color if isinstance(listed_color, str) else (
+        FIRST_LINE_COLOR if index == 0 and kind == "line" else PALETTE[index % len(PALETTE)])
     color = pick("color", auto)
-    marker_fill = pick("marker_fill", "filled")
-    if marker_fill not in MARKER_FILLS:
-        marker_fill = "filled"
-    fill_pattern = pick("fill_pattern", "solid")
-    if fill_pattern not in FILL_PATTERNS:
-        fill_pattern = "solid"
+    symbol = _listed(all_series, "symbols", index)
+    symbol = symbol if isinstance(symbol, dict) else {}
+    listed_dash = _listed(all_series, "lines", index)
+    linewidth = pick("linewidth", 0.5)
     out = {
         "color": color,
-        "linewidth": pick("linewidth", 0.5),
-        "dash": pick("dash", "solid"),
-        "marker": pick("marker", MARKER_ORDER[index % len(MARKER_ORDER)]),
+        "linewidth": linewidth,
+        "dash": canon_series_dash(pick("dash", listed_dash if isinstance(listed_dash, str) else "solid")),
+        "marker": pick("marker", symbol.get("marker") or MARKER_ORDER[index % len(MARKER_ORDER)]),
         "markersize": pick("markersize", 9.0),
         "marker_color": pick("marker_color", color),
-        "marker_fill": marker_fill,
+        "marker_fill": canon_marker_fill(pick("marker_fill", symbol.get("fill", "solid"))),
+        "marker_pattern": canon_pattern(pick("marker_pattern", symbol.get("pattern", "none"))),
         "opacity": pick("opacity", 0.4 if kind == "area" else 1.0),
-        "fill_pattern": fill_pattern,
+        "fill_pattern": canon_pattern(pick("fill_pattern", "none")),
+        "bar_width": pick("bar_width", BAR_WIDTH_DEFAULT),
+        "err_show": bool(pick("err_show", ERR_DEFAULTS["err_show"])),
+        "err_style": pick("err_style", ERR_DEFAULTS["err_style"]),
+        "err_dir": pick("err_dir", ERR_DEFAULTS["err_dir"]),
+        "err_cap": pick("err_cap", ERR_DEFAULTS["err_cap"]),
+        "err_width": pick("err_width", max(linewidth, 0.75)),
+        "err_color": pick("err_color", ERR_DEFAULTS["err_color"]),
     }
+    for key, allowed in (("err_style", ERR_STYLES), ("err_dir", ERR_DIRECTIONS), ("err_color", ERR_COLORS)):
+        if out[key] not in allowed:
+            out[key] = ERR_DEFAULTS[key]
     return out
 
 

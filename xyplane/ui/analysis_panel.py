@@ -14,11 +14,12 @@ import copy
 import logging
 import time
 
-from PySide6.QtCore import QTimer, Qt
+from PySide6.QtCore import QRectF, QSize, QTimer, Qt
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from shiboken6 import isValid
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
+    QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QScrollArea, QSizePolicy, QStyle,
+    QStyledItemDelegate, QVBoxLayout, QWidget,
 )
 
 from xyplane.model import Book, Graph
@@ -30,6 +31,11 @@ from xyplane.ui.analysis_core import (
 )
 from xyplane.ui.analysis_ops import OPS
 from xyplane.ui.graph import GraphEditor, hub_for
+from xyplane.ui.kit import (
+    SEMIBOLD, CheckBox, Dropdown, NumberField, PropertyRow, SectionGrid, StackedField, TextField, accent_button,
+    push_button,
+)
+from xyplane.ui.properties import ElidedLabel
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +49,50 @@ PREVIEW_DELAY_MS = 150
 ROW_NUMBER = "(row number)"
 NO_COLUMN = "(none)"
 PLACES = (("columns", "New columns in this sheet"), ("sheet", "New sheet"))
+NAME_WIDTH = 84
+ROW_HEIGHT = 28
+ROW_GAP = 8
+NAME_ROLE = Qt.UserRole + 1
+STATE_ROLE = Qt.UserRole + 2
+
+
+class _RowDelegate(QStyledItemDelegate):
+    """One analysis as a 28 px box: its name on the left, its state on the right."""
+
+    def sizeHint(self, option, index):
+        return QSize(option.rect.width(), ROW_HEIGHT + ROW_GAP)
+
+    def paint(self, p, option, index):
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing)
+        on = bool(option.state & QStyle.State_Selected)
+        rect = QRectF(option.rect.adjusted(0, 0, 0, -ROW_GAP)).adjusted(0.5, 0.5, -0.5, -0.5)
+        p.setPen(QPen(QColor(theme.ACCENT if on else theme.LINE2), 1))
+        p.setBrush(QColor(theme.ACCENT_BG if on else theme.WORK))
+        p.drawRoundedRect(rect, 4, 4)
+        inner = rect.adjusted(8, 0, -8, 0)
+        base = QFont(option.font)
+        small = QFont(base)
+        small.setPixelSize(11)
+        small.setWeight(QFont.Weight.Normal)
+        state = index.data(STATE_ROLE) or ""
+        p.setFont(small)
+        p.setPen(QColor(theme.TEXT2))
+        p.drawText(inner, Qt.AlignVCenter | Qt.AlignRight, state)
+        state_w = QFontMetrics(small).horizontalAdvance(state)
+        big = QFont(base)
+        big.setPixelSize(12)
+        big.setWeight(SEMIBOLD if on else QFont.Weight.Normal)
+        p.setFont(big)
+        p.setPen(QColor(theme.INK))
+        room = max(0, inner.width() - state_w - 8)
+        p.drawText(inner, Qt.AlignVCenter | Qt.AlignLeft,
+                   QFontMetrics(big).elidedText(index.data(NAME_ROLE) or "", Qt.ElideRight, int(room)))
+        p.restore()
+
+
+def _step(field):
+    return 0.1 if field.hi - field.lo <= 10 else 1.0
 
 
 def owner_of(editor):
@@ -78,25 +128,19 @@ def make_widget(field):
     """The widget that edits one Field, set to its default."""
     k = field.kind
     if k == "int":
-        w = QSpinBox()
-        w.setRange(int(field.lo), int(min(field.hi, 2_000_000_000)))
-        w.setKeyboardTracking(False)
+        w = NumberField(minimum=int(field.lo), maximum=int(min(field.hi, 2_000_000_000)), step=1, decimals=0)
     elif k == "float":
-        w = QDoubleSpinBox()
-        w.setDecimals(field.decimals)
-        w.setRange(field.lo, field.hi)
-        w.setKeyboardTracking(False)
+        w = NumberField(minimum=field.lo, maximum=field.hi, step=_step(field), decimals=field.decimals)
     elif k == "optfloat":
-        w = QLineEdit()
-        w.setPlaceholderText("Auto")
+        w = TextField(placeholder="Auto")
     elif k == "choice":
-        w = QComboBox()
+        w = Dropdown()
         for value, label in field.choices:
             w.addItem(label, value)
     elif k == "bool":
-        w = QCheckBox()
+        w = CheckBox()
     elif k == "text":
-        w = QLineEdit()
+        w = TextField()
     elif k == "multi":
         w = QListWidget()
         _fill_checks(w, field.choices, [])
@@ -128,7 +172,7 @@ def set_widget_value(field, w, value):
 def read_widget(field, w):
     k = field.kind
     if k in ("int", "float"):
-        return w.value()
+        return int(w.value()) if k == "int" else w.value()
     if k == "optfloat":
         text = w.text().strip()
         try:
@@ -171,10 +215,22 @@ class AnalysisPanel(QWidget):
         self._timer.setInterval(PREVIEW_DELAY_MS)
         self._timer.timeout.connect(self.update_overlays)
 
+        self._section_name = ""
+        self._pages = []
+        self._param_rows = {}
+        self.chips = None
+        self.state_label = None
+
         root = QVBoxLayout(self)
-        root.setContentsMargins(8, 8, 8, 8)
-        root.setSpacing(8)
+        root.setContentsMargins(14, 2, 14, 12)
+        root.setSpacing(ROW_GAP)
         self.list = QListWidget()
+        self.list.setObjectName("AnalysisRows")
+        self.list.setItemDelegate(_RowDelegate(self.list))
+        self.list.setFrameShape(QFrame.NoFrame)
+        self.list.setStyleSheet("QListWidget#AnalysisRows { background: transparent; border: 0; outline: 0; }")
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.list.setFocusPolicy(Qt.NoFocus)
         self.list.currentItemChanged.connect(self._on_item)
         root.addWidget(self.list)
         self.hint = QLabel("No analyses yet. Use the Analyze menu.")
@@ -187,9 +243,11 @@ class AnalysisPanel(QWidget):
         self._scroll.setFrameShape(QFrame.NoFrame)
         self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self._host = QWidget()
+        # Ignored keeps a wide row from widening the scrolled page past the panel.
+        self._host.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self._form = QVBoxLayout(self._host)
-        self._form.setContentsMargins(0, 0, 4, 0)
-        self._form.setSpacing(8)
+        self._form.setContentsMargins(0, 0, 0, 0)
+        self._form.setSpacing(ROW_GAP)
         self._scroll.setWidget(self._host)
         root.addWidget(self._scroll, 1)
 
@@ -311,13 +369,14 @@ class AnalysisPanel(QWidget):
         self._loading = True
         self.list.clear()
         for rec, state_text in zip(recs, statuses):
-            item = QListWidgetItem(f"{rec.get('name', '')}  ·  {state_text}")
+            item = QListWidgetItem()
             item.setData(Qt.UserRole, rec["id"])
+            self._set_row_text(item, rec.get("name", ""), state_text)
             self.list.addItem(item)
             if rec["id"] == self.current:
                 self.list.setCurrentItem(item)
         self._loading = False
-        self.list.setFixedHeight(min(len(recs), 4) * 26 + 6)
+        self.list.setFixedHeight(max(min(len(recs), 4) * (ROW_HEIGHT + ROW_GAP) - ROW_GAP, 0))
         self.hint.setVisible(not recs)
         self.list.setVisible(bool(recs))
         self._scroll.setVisible(bool(recs))
@@ -411,8 +470,18 @@ class AnalysisPanel(QWidget):
             item = self.list.item(i)
             rec = self.record(item.data(Qt.UserRole))
             if rec is not None:
-                item.setText(f"{rec.get('name', '')}  ·  {self._status(self._window.project, rec, index)}")
+                self._set_row_text(item, rec.get("name", ""), self._status(self._window.project, rec, index))
         self._loading = False
+        current = self.record()
+        if self.state_label is not None and current is not None:
+            self.state_label.setText(self.status(current))
+
+    @staticmethod
+    def _set_row_text(item, name, state):
+        # The text stays "name  ·  state" for readers of the list; the row paints name and state apart.
+        item.setText(f"{name}  ·  {state}")
+        item.setData(NAME_ROLE, name)
+        item.setData(STATE_ROLE, state)
 
     # Form
 
@@ -429,16 +498,29 @@ class AnalysisPanel(QWidget):
                 widget.deleteLater()
             elif child is not None:
                 self._drop_layout(child)
-    def _section(self, title):
-        label = QLabel(title.upper())
-        label.setObjectName("PanelTitle")
-        self._form.addWidget(label)
-        form = QFormLayout()
-        form.setContentsMargins(0, 0, 0, 4)
-        form.setSpacing(8)
-        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
-        self._form.addLayout(form)
-        return form
+
+    def _page(self):
+        """The body of one section: rows of a name column and a field, 8 px apart."""
+        page = QWidget()
+        rows = QVBoxLayout(page)
+        rows.setContentsMargins(0, 0, 0, 0)
+        rows.setSpacing(ROW_GAP)
+        return page, rows
+
+    @staticmethod
+    def _row(label, field):
+        """A name column and a field. A list of checks gets its name above it, where it has the full width."""
+        if isinstance(field, QListWidget):
+            return StackedField(label, field)
+        field.setMinimumWidth(40)
+        return PropertyRow(label, field, name_width=NAME_WIDTH)
+
+    def _show_page(self, index):
+        for n, page in enumerate(self._pages):
+            page.setVisible(n == index)
+        if self.chips is not None:
+            self.chips.set_current(index)
+            self._section_name = self.chips.labels()[index]
 
     def _build_form(self):
         self._host.setUpdatesEnabled(False)
@@ -450,16 +532,13 @@ class AnalysisPanel(QWidget):
     def _build_form_body(self):
         self._clear_form()
         self.fields, self.inputs = {}, {}
+        self._pages, self._param_rows = [], {}
+        self.chips = self.state_label = None
         self.place = self.sheet_name = self.apply_button = self.revert_button = self.error = self.show_box = None
         rec = self.record()
         if rec is None:
             return
         op = OPS.get(rec.get("op"))
-        title = QLabel(rec.get("name", ""))
-        font = title.font()
-        font.setBold(True)
-        title.setFont(font)
-        self._form.addWidget(title)
         if op is None:
             self._form.addWidget(QLabel("This analysis is not available in this version."))
             self._form.addStretch(1)
@@ -470,9 +549,10 @@ class AnalysisPanel(QWidget):
         columns = sheet.columns if sheet is not None else []
         numeric = [c for c in columns if c.is_numeric]
         self._loading = True
+        pages = []
 
         if op.inputs:
-            form = self._section("Input")
+            page, rows = self._page()
             for spec in op.inputs:
                 value = rec["inputs"].get(spec.key)
                 if spec.kind == "nums":
@@ -480,7 +560,7 @@ class AnalysisPanel(QWidget):
                     _fill_checks(w, [(c.id, _column_label(c)) for c in numeric], value or [])
                     w.itemChanged.connect(self._on_edit)
                 else:
-                    w = QComboBox()
+                    w = Dropdown()
                     pool = columns if spec.kind == "any" else numeric
                     if value is not None and index.by_id.get(value) is None:
                         w.addItem("(missing column)", value)
@@ -491,42 +571,58 @@ class AnalysisPanel(QWidget):
                     w.setCurrentIndex(max(0, w.findData(value)))
                     w.currentIndexChanged.connect(self._on_edit)
                 self.inputs[spec.key] = w
-                form.addRow(spec.label, w)
+                rows.addWidget(self._row(spec.label, w))
+            pages.append(("Input", page))
 
         if op.fields:
-            self._param_form = form = self._section("Method")
+            page, rows = self._page()
             for f in op.fields:
                 w = make_widget(f)
                 set_widget_value(f, w, rec["params"].get(f.key, f.default))
                 self.fields[f.key] = (f, w)
-                form.addRow(f.label, w)
+                self._param_rows[f.key] = row = self._row(f.label, w)
+                rows.addWidget(row)
                 getattr(w, _change_signal(f, w)[0]).connect(self._on_edit)
+            pages.append(("Method", page))
 
-        form = self._section("Output")
+        page, rows = self._page()
         applied = rec.get("applied") is not None
-        self.place = QComboBox()
+        self.place = Dropdown()
         for value, label in PLACES:
             self.place.addItem(label, value)
         self.place.setCurrentIndex(max(0, self.place.findData(rec.get("place", "columns"))))
-        self.show_box = QCheckBox()
+        self.show_box = CheckBox("Show on graph")
         self.show_box.setChecked(bool(rec.get("show", True)))
         self.show_box.setToolTip("Add the result curves to the graph, or take them off. Applied results change at once")
-        self.sheet_name = QLineEdit(rec.get("sheet_name") or "")
+        self.sheet_name = TextField(rec.get("sheet_name") or "")
         self.sheet_name.setPlaceholderText(next_sheet_name(book, op.prefix) if book is not None else "")
         self.sheet_name.setToolTip("Name of the sheet that holds the result")
         if op.curves:
-            form.addRow("Curves", self.place)
+            rows.addWidget(self._row("Curves", self.place))
             self.place.currentIndexChanged.connect(self._on_edit)
             if self.owner is not None and not isinstance(self.owner, Book):
-                form.addRow("Show on graph", self.show_box)
+                rows.addWidget(self._row("Show", self.show_box))
                 self.show_box.toggled.connect(self._on_edit)
         if op.make is None:
-            form.addRow("Result sheet", self.sheet_name)
+            rows.addWidget(self._row("Result sheet", self.sheet_name))
         self.sheet_name.textChanged.connect(self._on_edit)
         # Where the result lives is fixed by the first Apply; a later Apply updates it in place.
         self.place.setEnabled(not applied)
         self.sheet_name.setEnabled(not applied)
+        if rows.count():
+            pages.append(("Output", page))
 
+        self.chips = SectionGrid([name for name, _ in pages])
+        self._form.addWidget(self.chips)
+        self._pages = [page for _, page in pages]
+        for page in self._pages:
+            self._form.addWidget(page)
+        names = [name for name, _ in pages]
+        self.chips.currentChanged.connect(self._show_page)
+        self._show_page(names.index(self._section_name) if self._section_name in names else 0)
+
+        self.state_label = ElidedLabel(self.status(rec))
+        self._form.addWidget(PropertyRow("Status", self.state_label, name_width=NAME_WIDTH))
         self.error = QLabel()
         self.error.setWordWrap(True)
         self.error.setStyleSheet(f"color: {theme.ERROR};")
@@ -534,10 +630,11 @@ class AnalysisPanel(QWidget):
             self.error.setText(rec["error"].get("message", ""))
         self._form.addWidget(self.error)
         row = QHBoxLayout()
-        self.apply_button = QPushButton("Apply")
-        self.revert_button = QPushButton("Revert")
-        self.remove_button = QPushButton("Remove")
-        self.remove_button.setToolTip("Remove this analysis from the list. Its results stay.")
+        row.setSpacing(6)
+        self.apply_button = accent_button("Apply", pad=14)
+        self.revert_button = push_button("Revert", pad=14)
+        self.remove_button = push_button("Remove", pad=14)
+        self.remove_button.set_tip("Remove this analysis from the list. Its results stay.")
         self.apply_button.clicked.connect(self.apply)
         self.revert_button.clicked.connect(self.revert)
         self.remove_button.clicked.connect(self.remove)
@@ -550,18 +647,16 @@ class AnalysisPanel(QWidget):
         self._update_visibility()
 
     def _update_visibility(self):
-        for f, w in self.fields.values():
+        for key, (f, w) in self.fields.items():
             if f.when is None:
                 continue
-            key, values = f.when
+            when_key, values = f.when
             try:
-                show = read_widget(*self.fields[key]) in values
+                show = read_widget(*self.fields[when_key]) in values
             except AnalysisError:
                 continue
             w.setVisible(show)
-            label = self._param_form.labelForField(w)
-            if label is not None:
-                label.setVisible(show)
+            self._param_rows[key].setVisible(show)
 
     def _collect(self, op):
         inputs = {}

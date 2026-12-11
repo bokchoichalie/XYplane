@@ -9,13 +9,14 @@ import numpy as np
 import pytest
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QComboBox, QDoubleSpinBox, QPushButton, QSpinBox
+from PySide6.QtWidgets import QApplication, QComboBox, QToolButton
 
 from xyplane import plot, xypfile
 from xyplane.model import Book, Column, Folder, Project, Sheet
 from xyplane.ui import board, graph, sheet
+from xyplane.ui.kit import NumberField
 from xyplane.ui.mainwindow import MainWindow, iter_nodes
-from xyplane.ui.properties import ColorButton
+from xyplane.ui.color_picker import ColorPalette
 
 
 @pytest.fixture(scope="session")
@@ -145,21 +146,24 @@ def test_per_point_formatting_renders_saves_and_resets(graph_setup, tmp_path):
     sec = ed.properties.section("Points")
     assert sec is not None
 
-    pt_spin = next(c for c in sec.findChildren(QSpinBox) if c.accessibleName() == "Point index")
-    color_btn = next(c for c in sec.findChildren(ColorButton) if c.accessibleName() == "Point color")
-    size_spin = next(c for c in sec.findChildren(QDoubleSpinBox) if c.accessibleName() == "Point size")
+    pt_spin = next(c for c in sec.findChildren(NumberField) if c.accessibleName() == "Point index")
+    palette = next(c for c in sec.findChildren(ColorPalette) if c.accessibleName() == "Point color")
+    size_spin = next(c for c in sec.findChildren(NumberField) if c.accessibleName() == "Point size")
     shape_cmb = next(c for c in sec.findChildren(QComboBox) if c.accessibleName() == "Point shape")
-    rst_one = next(b for b in sec.findChildren(QPushButton) if b.text() == "Reset point")
-    rst_all = next(b for b in sec.findChildren(QPushButton) if b.text() == "Reset all")
+    rst_one = next(b for b in sec.findChildren(QToolButton) if b.text() == "Use series style")
+    rst_all = next(b for b in sec.findChildren(QToolButton) if b.text() == "Clear point styles")
+    assert not [b for b in sec.findChildren(QToolButton) if b.text() == "Reset point"]
 
+    assert ed.properties.path.text().endswith("› Point 1")
     pt_spin.setValue(2)  # 1-based point #2 -> index "1"
-    color_btn._pick("#FF00AA")
+    assert ed.properties.path.text().endswith("› Point 2")
+    palette.picked.emit("#FF00AA")
     size_spin.setValue(14.0)
-    idx_star = shape_cmb.findData("star")
-    shape_cmb.setCurrentIndex(idx_star)
+    idx_diamond = shape_cmb.findData("diamond")
+    shape_cmb.setCurrentIndex(idx_diamond)
 
     override = g.settings["series"][0]["point_styles"]["1"]
-    assert override == {"color": "#FF00AA", "size": 14.0, "marker": "star"}
+    assert override == {"color": "#FF00AA", "size": 14.0, "marker": "diamond"}
     assert 1 in ed.scene.series[0].point_styles
 
     # Render image succeeds with per-point styles active
@@ -171,15 +175,15 @@ def test_per_point_formatting_renders_saves_and_resets(graph_setup, tmp_path):
     assert w.save_project(save_path)
     reloaded = xypfile.load(save_path)
     rg = next(n for n in iter_nodes(reloaded.root) if n.id == g.id)
-    assert rg.settings["series"][0]["point_styles"]["1"] == {"color": "#FF00AA", "size": 14.0, "marker": "star"}
+    assert rg.settings["series"][0]["point_styles"]["1"] == {"color": "#FF00AA", "size": 14.0, "marker": "diamond"}
 
-    # Reset point clears point "1" and Undo restores it
+    # Use series style clears point "1" and Undo restores it
     rst_one.click()
     assert "point_styles" not in g.settings["series"][0]
     w.undo_stack.undo()
     assert "1" in g.settings["series"][0]["point_styles"]
 
-    # Reset all clears all point styles
+    # Clear point styles clears all point styles
     rst_all.click()
     assert "point_styles" not in g.settings["series"][0]
 

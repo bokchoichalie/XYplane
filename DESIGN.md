@@ -9,7 +9,7 @@
 - 플랫폼: Windows 데스크톱, Python + PySide6(Qt).
 - UI 언어: 영어.
 - 테마: light 하나. 브랜드 자산은 용도에 따라 두 벌로 나눈다.
-  - OS·창·파비콘 아이콘(작업표시줄·시작메뉴·바탕화면·창·웹 탭): `branding/windows/xyplane-light.ico`(`16`–`256px` 7프레임), `branding/svg/xyplane-app-icon-light.svg`, `branding/png/app/`, `branding/web/`, `docs/favicon.svg`. `tools/app_icon.py`로 생성하며, 원본 4분할 종이비행기(`3.60x`) 앞쪽 좌하단에 배경색 윤곽선으로 분리한 각진 `XY`(`16`–`32px`·`docs/favicon.svg`는 바깥쪽 `24px`/`stroke-width="48"`, `48px` 이상·`xyplane-app-icon-light.svg`는 바깥쪽 `16px`/`stroke-width="32"`)를 배치한다.
+  - OS·창·파비콘 아이콘(작업표시줄·시작메뉴·바탕화면·창·웹 탭): `branding/windows/xyplane-light.ico`(`16`–`256px` 7프레임), `branding/svg/xyplane-app-icon-light.svg`, `branding/png/app/`, `branding/web/`, `docs/favicon.svg`. `tools/app_icon.py`로 생성하며, 원본 4분할 종이비행기(`3.70x`, 기수 `912, 128`) 앞쪽 우하단(`536, 623`)에 배경색 윤곽선으로 분리한 각진 `XY`(`16`–`32px`·`docs/favicon.svg`는 바깥쪽 `24px`/`stroke-width="48"`, `48px` 이상·`xyplane-app-icon-light.svg`는 바깥쪽 `16px`/`stroke-width="32"`)를 배치해 Windows 바탕화면 바로가기 화살표를 피한다.
   - 큰 브랜드 심볼·배너(96px 이상, `About XYplane` 창·`README.md`·문서·인스톨러): `branding/svg/xyplane-icon-light.svg`, `branding/svg/xyplane-logo-light.svg`, `branding/png/light/`. 좌표평면·곡선·종이비행기 전체 로고를 쓴다.
 - 프로젝트 파일 확장자: `.xyp`.
 - 가져오기: CSV, Excel, `.opju` 파일.
@@ -68,7 +68,8 @@
     - 계열 서식은 순서대로 붙인다. 남는 계열은 기본 색 순서를 따른다. 축 제목 글자는 복사하지 않고 모양만 복사한다.
     - Overview에서 여러 그래프를 고르고 Paste Graph Format을 누르면 모두에 적용한다.
 - 위: 메뉴(File, Data, Plot, Analyze, Statistics, DOE, Reliability, Help), 도구 막대, 명령 검색(Ctrl+K).
-  - Help: Documentation, Keyboard Shortcuts, Check for Updates, Report a Problem, About XYplane. Settings는 File 메뉴 맨 아래(Exit 위)에 둔다.
+  - Help: Documentation, DOE & Reliability Guides…, Keyboard Shortcuts, Check for Updates, Report a Problem, Open Logs Folder, Search commands, About XYplane. Settings는 File 메뉴 맨 아래(Exit 위)에 둔다.
+  - Plot 메뉴에는 그래프 종류 외에 Bar(가로 막대) 항목과 Board 하위 메뉴(배치 방식, 확대·축소, 메모, 보드 복제, Save as board, Paste graph format)를 둔다.
   - Edit 메뉴는 두지 않는다. Undo와 Redo는 메뉴 줄 단추, Cut, Copy, Paste, Delete는 단축키와 오른쪽 클릭 메뉴, Duplicate와 Rename은 프로젝트 트리의 오른쪽 클릭 메뉴, 명령 찾기는 검색 칸(Ctrl+K)이 맡는다.
   - Undo, Redo 단추는 메뉴 줄의 Help 오른쪽에 둔다. 모든 화면에서 같다.
   - 모든 페이지의 도구 막대는 New project, Open, Save | Overview로 시작한다. 그 뒤에 페이지별 단추가 온다.
@@ -78,8 +79,9 @@
 - 좁은 창(창 모드, Windows 배율 125%, 150%): 입력 칸과 단추 글자는 줄이지 않는다. 덜 중요한 것부터 접는다. 순서: 그래프를 화면에 맞게 축소 → 픽셀 크기 글자 줄임(…) → 형식 단추를 드롭다운으로 → 도구 막대 넘침 메뉴(») → Project 패널을 아이콘 줄로 → W, H, dpi를 Page… 단추로 → Properties 패널을 숨기고 고를 때 겹쳐 연다. Copy와 Export는 항상 보인다. 창 최소 크기는 1024 × 640. Properties 폭은 기본 280 px, 끌어서 240–400 px.
   - 4단계에서 Qt 화면 테스트로 확인한다: 창 폭 1024, 1280, 1600, 1920 px × 배율 100, 125, 150% × 글꼴 2종에서 글자 잘림과 가로 넘침이 없어야 한다.
   - 메인 창의 폭이 Qt 논리 픽셀로 1100 이하면 양쪽 패널을 아이콘 줄로 접는다. Project 단추는 Assistant가 포함된 왼쪽 패널을, Properties 단추는 Analysis가 포함된 오른쪽 패널을 연다. 그래프의 페이지 막대는 패널 위에 둔다.
-- 열 역할을 색으로 표시한다. 예: Y 열은 주황 배경.
-- 그래프 탭은 탭 줄 바로 밑에 페이지 막대를 항상 둔다. 페이지 폭과 높이(mm), 내보내기 형식(PNG, TIF, JPG, PDF), 해상도(dpi), 출력 픽셀 크기, Copy와 Export 단추가 있다.
+- 열 역할은 열 머리의 열 글자 옆 역할 칩(X, Y, Z, YErr, Label)으로 표시한다. 고른 열은 머리와 본문 전체에 옅은 색을 칠한다. 시트 이름은 시트 탭을 두 번 눌러 바꾼다.
+- 화면 부품은 `xyplane/ui/kit.py`에 모은다. 목업의 입력 칸, 분할 단추, 섹션 단추 격자(3열 균등), 패널 머리글, Copy·Export 단추, 역할 칩, 번호 배지를 여기서 가져다 쓴다.
+- 그래프 탭은 탭 줄 바로 밑에 페이지 막대를 항상 둔다. 페이지 폭과 높이(mm), 내보내기 형식(PNG, TIF, JPG, PDF, SVG), 해상도(dpi. PDF와 SVG에서는 숨긴다), 출력 픽셀 크기, Copy와 Export 단추가 있다.
   - 막대가 좁아도 입력 칸은 줄이지 않는다. 칸의 폭은 들어갈 가장 긴 숫자(W, H는 7자, dpi는 4자)에 맞춘다. 자리가 모자라면 픽셀 크기 글자만 줄이고 끝을 …로 줄인다.
   - Copy는 누르는 즉시 그래프를 클립보드에 넣는다. 형식과 해상도는 막대의 설정을 따른다. 단추 글자가 잠시 Copied로 바뀐다.
 - 그래프 위에 커서를 올려도 색을 칠하지 않는다. 고른 대상만 선택 표시를 그린다.
@@ -124,12 +126,13 @@
    - Save as board는 지금 배치를 새 보드로 저장해 프로젝트 트리에 추가한다(Board 2, Board 3…).
    - 끄면 켜기 직전 페이지로 돌아간다.
    - 트리의 Overview 항목도 Overview를 연다. Overview는 페이지 탭으로 열리지 않는다.
-   - Layout 패널: Overview와 보드 탭에서 Properties 위에 둔다. 제목 줄 단추로 접고 편다. Overview와 각 보드는 배치를 따로 기억한다. Save as board는 배치 방식, 열, 행, 창 자리와 크기를 함께 저장한다.
+   - Layout 패널: Overview와 보드 탭에서 Properties 위에 둔다. 제목 줄 단추로 접고 편다. 순서는 LAYOUT, FIGURE OPTIONS(폭 프리셋, Panel letters, Selected graphs only. 처음에는 접힘), PROPERTIES다. 패널은 스크롤 없이 한 번에 보인다. 확대·축소, 메모, 보드 복제, Save as board, 여러 그래프에 Paste는 도구 막대와 Plot › Board 메뉴에 둔다. Overview와 각 보드는 배치를 따로 기억한다. Save as board는 배치 방식, 열, 행, 창 자리와 크기를 함께 저장한다.
      - Fit과 Grid는 모든 그래프를 같은 배율로 그린다. 글자 크기와 선 굵기가 같아야 비교하기 쉽다. Horizontal offset과 Vertical offset(mm, 기본 5)은 그래프 사이 간격이다. 판 가장자리에도 같은 간격을 둔다. 두 모드가 같은 값을 쓴다. 그래프 박스(축 상자) 테두리끼리 정렬한다. 같은 열은 박스 왼쪽 변, 같은 행은 박스 위쪽 변이 맞는다. 칸 폭은 모든 그래프의 최대 왼쪽 여백(눈금 숫자, 축 타이틀) + 최대 박스 폭 + 최대 오른쪽 여백이고, 높이도 같은 방식이다. 칸에 탭은 넣지 않는다. 탭은 그래프 영역 바로 위, 위쪽 간격 안에 그린다. 판 맨 위에는 탭 높이만큼 자리를 둔다. offset이 탭보다 작으면 탭이 위 그래프에 겹칠 수 있다. 스크롤하지 않으면 Fit, Grid, Full screen 모두 빈 칸을 포함한 칸 묶음을 판 가운데에 놓는다. 그래서 행과 열이 같으면 Fit과 Grid 사이를 바꿔도 그래프가 움직이지 않는다. 스크롤하는 Grid는 스크롤 방향으로 간격만큼 떨어진 곳에서 시작하고, 다른 방향으로는 가운데에 놓는다.
      - Fit: 모든 그래프가 한 화면에 들어가도록 열과 행을 정한다. 그래프가 가장 크게 보이는 조합을 고른다.
      - Grid: 열과 행(1–8)을 입력한다. 배율은 min(열, 행)개 칸이 작업 공간에 들어가게 정한다. 행이 많으면(예: 2×6) 가로를 채우고 아래로 스크롤한다. 열이 많으면(예: 6×2) 세로를 채우고 오른쪽으로 스크롤하며, 열 순서로 채운다. 같으면 화면에 꼭 맞는다. 빈 칸은 점선 상자로 그린다. 스크롤은 한 방향으로만 생긴다.
      - Free: 창을 계단식으로 놓는다. 창 크기는 작업 공간의 약 60%이고, 고른 창이 맨 앞 마지막 자리에 온다. 창 오른쪽 아래 모서리를 끌어 크기를 바꾸면 그래프 배율이 따라 바뀐다. 최소 200 × 150 px.
-     - 그림으로 저장: Layout 패널의 Full screen 아래에 Copy와 Export… 단추, 형식(PNG, TIF, JPG, PDF), dpi(기본 300, 1–2400), 출력 크기(mm, px)를 둔다. 그림은 지금 배열(Free는 Fit 배열)을 실제 크기로 놓는다. 그래프는 페이지 mm, 간격은 offset mm이고, 박스 테두리 정렬은 화면과 같다. 범위는 그래프가 있는 넓힌 칸의 묶음이다. 바탕은 흰색이고, 탭, 번호, 점선은 넣지 않는다. 형식과 dpi는 Overview와 Board가 따로 기억한다.
+     - Fit에서는 Columns, Rows를 숨기고 Grid에서만 보인다.
+     - 그림으로 저장: Layout 패널의 Full screen 아래에 Copy와 Export… 단추, 형식(PNG, TIF, JPG, PDF, SVG), dpi(기본 300, 1–2400. PDF와 SVG에서는 숨긴다), 출력 크기(mm, px)를 둔다. 그림은 지금 배열(Free는 Fit 배열)을 실제 크기로 놓는다. 그래프는 페이지 mm, 간격은 offset mm이고, 박스 테두리 정렬은 화면과 같다. 범위는 그래프가 있는 넓힌 칸의 묶음이다. 바탕은 흰색이고, 탭, 번호, 점선은 넣지 않는다. 형식과 dpi는 Overview와 Board가 따로 기억한다.
      - Full screen: 앱이 OS 전체 화면이 된다. 메뉴, 도구 막대, 탭 줄, 양쪽 패널, 상태 줄을 숨기고 지금 판의 배열(Fit이나 Grid의 행, 열, 순서. Free는 Fit 규칙)을 그대로 쓴다. 그래프가 있는 칸(간격 절반씩 넓힌 영역)을 묶어 화면에 맞추고 가운데에 둔다. 배경은 회색(#E9EEF5)이고, 그래프 영역만 흰색이다. 탭, 번호, 점선, 창 제목 줄, 테두리, 선택 표시는 그리지 않는다. 휠은 포인터 중심으로 1.1배씩 확대한다(0.5–8배). 5 px 넘게 끌면 화면을 옮기고, 묶음은 가로세로 80 px 이상 화면에 남는다. Full screen은 보기 전용이다. 그래프 안 빈 곳을 눌러 그래프를 고르는 기능은 두지 않는다. Fit to screen 단추와 0 키가 처음 크기로 되돌린다. 다시 들어가면 처음 크기다. Esc나 오른쪽 위 Exit full screen 단추로 나가면 원래 배치로 돌아간다.
 3. 보드 탭: 프로젝트 항목으로 저장되는 작업판. 트리의 보드 항목을 누르면 페이지 탭으로 열린다. Overview와 같은 작업 공간과 Layout 패널을 쓴다. 보드 탭에서 Overview 단추는 꺼짐 상태다. 그래프나 폴더 안 항목 중 원하는 것만 골라 배치한다. 새 보드는 빈 판, 기존 보드 복제, Overview의 Save as board로 만든다. 만든 뒤에는 자유롭게 바꾼다. 그래프 카드를 자유롭게 놓고 크기를 바꾼다. 확대, 축소, 전체 맞춤, 메모 카드를 지원한다. 카드를 두 번 누르면 그 그래프 탭이 열린다. 카드는 실제 그래프라서 데이터를 고치면 바로 바뀐다.
 4. 탭 떼어 내기: 탭을 창 밖으로 끌면 별도 창이 된다. 모니터가 여러 대일 때 쓴다.
@@ -289,7 +292,8 @@
   - 로컬: Ollama, LM Studio처럼 내 PC에서 도는 모델. 키가 필요 없고 데이터가 밖으로 나가지 않는다.
   - 로컬 모델에는 현재 실행할 수 있는 명령을 기능별 도구로 전달한다. 한 축 범위는 축과 두 경곗값, 두 축 범위는 네 경곗값을 받는다. 도구 호출은 공통 명령으로 변환해 기존 승인과 Undo 규칙을 적용한다.
   - 도구 호출(tool calling)을 못 하는 모델은 고를 때 경고한다. 작은 무료 모델은 명령을 잘못 고를 수 있다.
-- 키는 제공자별로 앱 세션 메모리에만 둔다. OpenAI 호환 키는 설정한 주소에만 쓴다. 로컬 모델은 키가 필요 없다. 추후 Windows 자격 증명 관리자를 연결하면 사용자가 영구 저장을 선택할 수 있다.
+- 키는 제공자별로 Windows 자격 증명 관리자(`XYplane/assistant/<provider>`)에 저장한다. Assistant 설정 팝오버의 Remember key(기본 켬)를 끄면 앱 세션 메모리에만 두고, Forget key는 저장한 키를 지운다. 자격 증명 관리자를 쓸 수 없으면 세션 메모리만 쓰고 한 줄로 알린다. 키는 로그, 설정 파일, 오류 메시지에 쓰지 않는다. 저장한 키는 저장할 때의 주소에만 돌려준다. 로컬 모델은 키가 필요 없다.
+- Assistant 설정은 패널의 톱니 단추 아래에 붙는 팝오버로 연다.
 - 요청마다 토큰 수와 대략의 비용을 대화 아래에 보인다(가격을 아는 제공자만).
 - MCP 서버: 같은 명령 목록을 MCP 도구로 내보낸다. Claude Desktop, Claude Code 같은 외부 AI 프로그램이 열린 XYplane을 조작한다. 외부에서 한 변경도 Undo 한 번 단위로 기록하고, 승인 규칙도 같다.
 ### 데이터 모델과 `.xyp`

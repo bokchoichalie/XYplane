@@ -31,24 +31,23 @@ import time
 import uuid
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QGuiApplication, QPainter, QPen, QUndoCommand, QUndoStack
 from PySide6.QtWidgets import (
-    QButtonGroup, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel,
-    QPushButton, QScrollArea, QSpinBox, QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
+    QDialog, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QPushButton, QStackedWidget, QVBoxLayout,
+    QWidget,
 )
-from shiboken6 import isValid
 
 from xyplane import plot, prefs
 from xyplane.model import Board, Folder, Graph
 from xyplane.plot import settings as st
-from xyplane.ui import figure, theme
+from xyplane.ui import figure, kit, theme
 from xyplane.ui.commands import Command
 from xyplane.ui.graph import FILE_FILTERS, MERGE_WINDOW_S, GraphEditor, SettingsCommand, hub_for
 from xyplane.ui.mainwindow import dragged_node_ids, iter_nodes
 from xyplane.ui.properties import clipboard
 
-VIEW_BACKGROUND = "#E9EEF5"
+VIEW_BACKGROUND = theme.VIEW_BACKGROUND
 TAB_H = 22
 NUMBER_PX = 16
 TRASH_PX = 22
@@ -58,6 +57,8 @@ DEFAULT_LAYOUT = {"mode": "fit", "cols": 2, "rows": 2, "h_offset_mm": 5.0, "v_of
 DEFAULT_EXPORT = {"format": "png", "dpi": 300, "width_mm": 90.0, "panel_letters": False}
 WIDTH_PRESETS = ((0.0, "Actual size"), (90.0, "90 mm"), (180.0, "180 mm"))
 MODES = ("fit", "grid", "free")
+VECTOR_FORMATS = ("pdf", "svg")
+MM_PER_INCH = 25.4
 FREE_PX_PER_MM = 3.0
 ZOOM_RANGE = (0.1, 8.0)
 ZOOM_STEP = 1.25
@@ -832,6 +833,13 @@ class OverviewEditor(BoardEditor):
         self.undo_stack.indexChanged.connect(self._use_layout_undo)
         self.undo_stack.canUndoChanged.connect(lambda _: window.commands.refresh())
         self.undo_stack.canRedoChanged.connect(lambda _: window.commands.refresh())
+        self.select_first()
+
+    def select_first(self):
+        """Pick the first graph when nothing is picked, so that Properties always has a graph to show."""
+        graphs = self.graphs()
+        if graphs and not self.selected:
+            self.select([graphs[0].id])
 
     def edit_stack(self):
         return self.undo_stack
@@ -859,10 +867,8 @@ class OverviewEditor(BoardEditor):
 
 
 class OverviewPanel(QWidget):
-    """Properties area of the Overview: the Layout panel on top (it folds), and below it the Properties of the
-    selected graph, the same panel that the graph tab shows."""
-
-    LAYOUT_HEIGHT = 260
+    """Properties area of a board: the Layout panel on top, the Figure options panel (closed) under it, and the
+    Properties of the selected graph below. That is the panel of the graph tab, with its Copy graph format row."""
 
     def __init__(self, editor):
         super().__init__()
@@ -871,61 +877,29 @@ class OverviewPanel(QWidget):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        self.layout_toggle = QToolButton()
-        self.layout_toggle.setObjectName("LayoutToggle")
-        self.layout_toggle.setCheckable(True)
-        self.layout_toggle.setChecked(True)
-        self.layout_toggle.setToolButtonStyle(Qt.ToolButtonTextOnly)
-        self.layout_toggle.setStyleSheet(
-            f"QToolButton#LayoutToggle {{ border: none; border-bottom: 1px solid {theme.LINE}; text-align: left;"
-            f" padding: 6px 12px; font-weight: bold; background: {theme.PANEL}; }}")
-        self.layout_toggle.toggled.connect(self._fold_layout)
-        outer.addWidget(self.layout_toggle)
+        # Both fold panels keep their natural height: the Layout controls never scroll or get cut.
+        self.layout_panel = kit.FoldPanel("Layout")
+        self.layout_panel.body_layout.addWidget(editor.panel)
+        outer.addWidget(self.layout_panel)
+        self.options_panel = kit.FoldPanel("Figure options", open=False)
+        self.options_panel.body_layout.addWidget(editor.panel.options)
+        outer.addWidget(self.options_panel)
 
-        self._split = QSplitter(Qt.Vertical)
-        self._split.setChildrenCollapsible(False)
-        self._layout_scroll = QScrollArea()
-        self._layout_scroll.setWidgetResizable(True)
-        self._layout_scroll.setFrameShape(QScrollArea.NoFrame)
-        self._layout_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self._layout_scroll.setWidget(editor.panel)
-        self._split.addWidget(self._layout_scroll)
-
-        lower = QWidget()
-        lower_layout = QVBoxLayout(lower)
-        lower_layout.setContentsMargins(0, 0, 0, 0)
-        lower_layout.setSpacing(0)
-        self.graph_title = QLabel()
-        self.graph_title.setObjectName("PanelTitle")
-        self.graph_title.setContentsMargins(12, 8, 12, 4)
-        lower_layout.addWidget(self.graph_title)
         self._stack = QStackedWidget()
         self._hint = QLabel("Select a graph to see its Properties")
         self._hint.setObjectName("EmptyHint")
         self._hint.setAlignment(Qt.AlignCenter)
         self._hint.setWordWrap(True)
         self._stack.addWidget(self._hint)
-        lower_layout.addWidget(self._stack, 1)
-        self._split.addWidget(lower)
-        self._split.setStretchFactor(0, 0)
-        self._split.setStretchFactor(1, 1)
-        self._split.setSizes([self.LAYOUT_HEIGHT, 400])
-        outer.addWidget(self._split, 1)
+        outer.addWidget(self._stack, 1)
 
-        self._fold_layout(True)
         editor.selection_changed.connect(self.update_graph)
         self.update_graph()
-
-    def _fold_layout(self, open_):
-        self.layout_toggle.setText(("▾" if open_ else "▸") + "  LAYOUT")
-        self._layout_scroll.setVisible(open_)
 
     def update_graph(self, *_):
         """Show the Properties of the selected graph, or a hint when no graph is selected."""
         target = self.editor.graph_target()
         if target is None:
-            self.graph_title.setText("")
-            self.graph_title.hide()
             self._stack.setCurrentWidget(self._hint)
             return
         panel = target.properties_widget()
@@ -933,8 +907,6 @@ class OverviewPanel(QWidget):
             self._stack.addWidget(panel)
         panel.refresh()
         self._stack.setCurrentWidget(panel)
-        self.graph_title.setText(f"Graph: {target.graph.name}")
-        self.graph_title.show()
 
 
 class BoardFullScreen(QDialog):
@@ -1278,9 +1250,15 @@ class BoardCanvas(QWidget):
             square = self.number_rect(pl)
             p.setPen(Qt.NoPen)
             p.setBrush(color)
-            p.drawRect(square)
+            p.drawRoundedRect(square, 2, 2)
+            badge_font = QFont(p.font())
+            badge_font.setPixelSize(10)
+            badge_font.setBold(True)
+            p.save()
+            p.setFont(badge_font)
             p.setPen(QColor("#FFFFFF"))
             p.drawText(square, Qt.AlignCenter, str(pl.index + 1))
+            p.restore()
 
     # Mouse and keys
 
@@ -1523,142 +1501,102 @@ class BoardCanvas(QWidget):
 
 
 class BoardPanel(QWidget):
-    """Layout, Graph format and Figure sections for the Properties area."""
+    """The Layout section: mode, columns and rows (Grid), offsets (Fit and Grid), Full screen, Copy, Export and the
+    export format. The rarer Figure settings are in `options`, which the Properties area puts in its own panel.
+    Memo cards, Duplicate, Save as board and zoom have toolbar and menu commands, so they have no button here."""
 
     def __init__(self, editor):
         super().__init__()
         self.editor = editor
         self._loading = False
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(12, 10, 12, 10)
+        outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(8)
 
-        outer.addWidget(self._title("Layout"))
-        self.mode_buttons = {}
+        self.mode = kit.SegmentedButton([m.capitalize() for m in MODES], equal=True)
+        self.mode.currentChanged.connect(lambda i: self._set(mode=MODES[i]))
+        outer.addWidget(self.mode)
 
-        group = QButtonGroup(self)
-        group.setExclusive(True)
-        for mode, text in (("fit", "Fit"), ("grid", "Grid"), ("free", "Free")):
-            button = QPushButton(text)
-            button.setCheckable(True)
-            button.clicked.connect(lambda _=False, m=mode: self._set(mode=m))
-            group.addButton(button)
-            self.mode_buttons[mode] = button
-        buttons = QWidget()
-        buttons_layout = QHBoxLayout(buttons)
-        buttons_layout.setContentsMargins(0, 0, 0, 0)
-        for b in self.mode_buttons.values():
-            buttons_layout.addWidget(b, 1)
-        outer.addWidget(buttons)
+        self.cols = self._number(2, 1, figure.MAX_GRID, 0, lambda v: self._set(cols=int(v)))
+        self.rows = self._number(2, 1, figure.MAX_GRID, 0, lambda v: self._set(rows=int(v)))
+        self.grid_row = self._pair(kit.StackedField("Columns", self.cols), kit.StackedField("Rows", self.rows))
+        outer.addWidget(self.grid_row)
+        self.h_offset = self._number(5.0, 0, 1000, 1, lambda v: self._set(h_offset_mm=float(v)), "mm")
+        self.v_offset = self._number(5.0, 0, 1000, 1, lambda v: self._set(v_offset_mm=float(v)), "mm")
+        self.offset_row = self._pair(kit.StackedField("Horizontal offset", self.h_offset),
+                                     kit.StackedField("Vertical offset", self.v_offset))
+        outer.addWidget(self.offset_row)
 
-        form = QFormLayout()
-        form.setContentsMargins(0, 0, 0, 0)
-        self.cols = self._spin(QSpinBox(), 1, figure.MAX_GRID, lambda v: self._set(cols=int(v)))
-        self.rows = self._spin(QSpinBox(), 1, figure.MAX_GRID, lambda v: self._set(rows=int(v)))
-        self.h_offset = self._spin(QDoubleSpinBox(), 0, 1000, lambda v: self._set(h_offset_mm=float(v)), " mm")
-        self.v_offset = self._spin(QDoubleSpinBox(), 0, 1000, lambda v: self._set(v_offset_mm=float(v)), " mm")
-        form.addRow("Columns", self.cols)
-        form.addRow("Rows", self.rows)
-        form.addRow("Horizontal offset", self.h_offset)
-        form.addRow("Vertical offset", self.v_offset)
-        outer.addLayout(form)
-        self.full_screen_button = QPushButton("Full screen")
+        self.full_screen_button = kit.push_button("Full screen", height=28, tip="Show the graphs over the whole window")
         self.full_screen_button.clicked.connect(editor.show_full_screen)
         outer.addWidget(self.full_screen_button)
 
-        outer.addWidget(self._title("View and notes"))
-        view_row = QWidget()
-        view_layout = QHBoxLayout(view_row)
-        view_layout.setContentsMargins(0, 0, 0, 0)
-        self.zoom_out_button = QPushButton("Zoom out")
-        self.zoom_in_button = QPushButton("Zoom in")
-        self.zoom_fit_button = QPushButton("Fit all")
-        self.zoom_out_button.clicked.connect(lambda: self.editor.zoom_out())
-        self.zoom_in_button.clicked.connect(lambda: self.editor.zoom_in())
-        self.zoom_fit_button.clicked.connect(lambda: self.editor.zoom_fit())
-        for b in (self.zoom_out_button, self.zoom_in_button, self.zoom_fit_button):
-            view_layout.addWidget(b, 1)
-        outer.addWidget(view_row)
-        self.zoom_label = QLabel()
-        self.zoom_label.setObjectName("EmptyHint")
-        outer.addWidget(self.zoom_label)
-        self.note_button = QPushButton("Add note")
-        self.note_button.clicked.connect(lambda: self.editor.add_note())
-        outer.addWidget(self.note_button)
-        self.duplicate_button = QPushButton("Duplicate board")
-        self.duplicate_button.clicked.connect(lambda: self.editor.duplicate_board())
-        outer.addWidget(self.duplicate_button)
-        self.save_board_button = QPushButton("Save as board")
-        self.save_board_button.clicked.connect(lambda: self.editor.save_as_board())
-        outer.addWidget(self.save_board_button)
-        if editor.is_overview:
-            # The Overview is not a project item: it has no memo cards and nothing to duplicate.
-            self.note_button.hide()
-            self.duplicate_button.hide()
+        self.copy_button = kit.CopyButton()
+        self.copy_button.setToolTip("Copy the arranged graphs as one picture")
+        self.copy_button.clicked.connect(self.copy)
+        self.export_button = kit.export_button("Export…")
+        self.export_button.setToolTip("Save the arranged graphs as one picture")
+        self.export_button.clicked.connect(self.editor.export_dialog)
+        export_row = QHBoxLayout()
+        export_row.setContentsMargins(0, 0, 0, 0)
+        export_row.setSpacing(8)
+        export_row.addWidget(self.copy_button, 1)
+        export_row.addWidget(self.export_button, 1)
+        outer.addLayout(export_row)
 
-        outer.addWidget(self._title("Graph format"))
-        self.selection_label = QLabel()
-        self.paste_button = QPushButton("Paste graph format")
-        self.paste_button.clicked.connect(self.paste)
-        outer.addWidget(self.selection_label)
-        outer.addWidget(self.paste_button)
+        self.format = kit.SegmentedButton([f.upper() for f in figure.FIGURE_FORMATS], equal=True)
+        self.format.currentChanged.connect(lambda i: self._set_export(format=figure.FIGURE_FORMATS[i]))
+        outer.addWidget(self.format)
+        self.dpi = self._number(300, 1, 2400, 0, lambda v: self._set_export(dpi=int(v)), "dpi", step=10)
+        self.dpi.setInputChars(4)
+        self.dpi_row = QWidget()
+        dpi_layout = QHBoxLayout(self.dpi_row)
+        dpi_layout.setContentsMargins(0, 0, 0, 0)
+        dpi_layout.addWidget(self.dpi)
+        dpi_layout.addStretch(1)
+        outer.addWidget(self.dpi_row)
+        self.vector_label = kit.Lbl("Vector, same page size")
+        outer.addWidget(self.vector_label)
+        self.size_label = kit.Lbl()
+        self.size_label.setWordWrap(True)
+        outer.addWidget(self.size_label)
 
-        outer.addWidget(self._title("Figure"))
-        figure_form = QFormLayout()
-        figure_form.setContentsMargins(0, 0, 0, 0)
-        self.format = QComboBox()
-        for fmt in figure.FIGURE_FORMATS:
-            self.format.addItem(fmt.upper(), fmt)
-        self.format.currentIndexChanged.connect(lambda _: self._set_export(format=self.format.currentData()))
-        self.dpi = self._spin(QSpinBox(), 1, 2400, lambda v: self._set_export(dpi=int(v)), " dpi")
-        self.width_mm = self._spin(QDoubleSpinBox(), 0, 10000, lambda v: self._set_export(width_mm=float(v)), " mm")
-        self.width_mm.setSpecialValueText("Actual size")
-        self.width_preset = QComboBox()
+        self.options = QWidget()
+        options = QVBoxLayout(self.options)
+        options.setContentsMargins(0, 0, 0, 0)
+        options.setSpacing(8)
+        self.width_preset = kit.Dropdown()
         for mm, text in WIDTH_PRESETS:
             self.width_preset.addItem(text, mm)
         self.width_preset.addItem("Custom", None)
         self.width_preset.activated.connect(self._pick_width)
-        self.letters = QCheckBox("Panel letters (a), (b), (c)")
+        self.width_mm = self._number(90.0, 0, 10000, 1, lambda v: self._set_export(width_mm=float(v)), "mm")
+        self.width_mm.setToolTip("0 keeps the actual size of the graphs")
+        self.letters = kit.CheckBox("Panel letters (a), (b), (c)")
         self.letters.toggled.connect(lambda on: self._set_export(panel_letters=bool(on)))
-        self.only_selected = QCheckBox("Selected graphs only")
+        self.only_selected = kit.CheckBox("Selected graphs only")
         self.only_selected.toggled.connect(lambda _: self._update_size())
-        self.size_label = QLabel()
-        self.size_label.setObjectName("EmptyHint")
-        figure_form.addRow("Format", self.format)
-        figure_form.addRow("Resolution", self.dpi)
-        figure_form.addRow("Width", self.width_preset)
-        figure_form.addRow("", self.width_mm)
-        outer.addLayout(figure_form)
-        outer.addWidget(self.letters)
-        outer.addWidget(self.only_selected)
-        outer.addWidget(self.size_label)
-        self.copy_button = QPushButton("Copy")
-        self.copy_button.setStyleSheet(f"QPushButton {{ border-color: {theme.ACCENT}; }}")
-        self.copy_button.clicked.connect(self.copy)
-        self.export_button = QPushButton("Export…")
-        self.export_button.clicked.connect(self.editor.export_dialog)
-        export_row = QHBoxLayout()
-        export_row.setContentsMargins(0, 0, 0, 0)
-        export_row.setSpacing(6)
-        export_row.addWidget(self.copy_button)
-        export_row.addWidget(self.export_button)
-        outer.addLayout(export_row)
-        outer.addStretch(1)
+        options.addWidget(kit.StackedField("Figure width", self.width_preset))
+        options.addWidget(self.width_mm)
+        options.addWidget(self.letters)
+        options.addWidget(self.only_selected)
         self.load()
 
-    def _title(self, text):
-        label = QLabel(text.upper())
-        label.setObjectName("PanelTitle")
-        return label
+    def _number(self, value, lo, hi, decimals, on_change, unit="", step=1.0):
+        field = kit.NumberField(value, unit=unit, minimum=lo, maximum=hi, step=step, decimals=decimals)
+        field.valueChanged.connect(lambda v: None if self._loading else on_change(v))
+        return field
 
-    def _spin(self, spin, lo, hi, on_change, suffix=""):
-        spin.setRange(lo, hi)
-        if isinstance(spin, QDoubleSpinBox):
-            spin.setDecimals(1)
-            spin.setSingleStep(1.0)
-        spin.setSuffix(suffix)
-        spin.valueChanged.connect(lambda v: None if self._loading else on_change(v))
-        return spin
+    def _pair(self, left, right):
+        row = QWidget()
+        grid = QGridLayout(row)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(8)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        grid.addWidget(left, 0, 0)
+        grid.addWidget(right, 0, 1)
+        return row
 
     def selected_only(self):
         return self.only_selected.isChecked()
@@ -1674,8 +1612,7 @@ class BoardPanel(QWidget):
 
     def copy(self):
         if self.editor.copy_figure(selected_only=self.selected_only()):
-            self.copy_button.setText("Copied")
-            QTimer.singleShot(1500, lambda: self.copy_button.setText("Copy") if isValid(self.copy_button) else None)
+            self.copy_button.show_copied()
 
     def paste(self):
         n = self.editor.paste_format()
@@ -1689,50 +1626,41 @@ class BoardPanel(QWidget):
 
     def _update_size(self):
         w, h = self.editor.figure_size(selected_only=self.selected_only())
-        self.size_label.setText(f"{w:.1f} × {h:.1f} mm" if w else "No graphs")
+        if not w:
+            self.size_label.setText("No graphs")
+            return
+        text = f"{w:.1f} × {h:.1f} mm"
+        ex = self.editor.export_settings()
+        if ex["format"] not in VECTOR_FORMATS:
+            text += f" · {round(w / MM_PER_INCH * ex['dpi'])} × {round(h / MM_PER_INCH * ex['dpi'])} px"
+        self.size_label.setText(text)
 
     def load(self):
-        """Show the current settings. Fit shows the columns and rows it picked."""
+        """Show the current settings. Columns and rows show in Grid only; offsets hide in Free, where cards have
+        places of their own (the settings stay)."""
         editor = self.editor
         ls, ex = editor.layout_settings(), editor.export_settings()
         self._loading = True
         try:
-            self.mode_buttons[ls["mode"]].setChecked(True)
-            cols, rows = ls["cols"], ls["rows"]
-            if ls["mode"] != "grid":
-                lay = editor.figure_layout()
-                cols, rows = min(lay.cols, figure.MAX_GRID), min(lay.rows, figure.MAX_GRID)
-            self.cols.setValue(cols)
-            self.rows.setValue(rows)
-            self.cols.setEnabled(ls["mode"] == "grid")
-            self.rows.setEnabled(ls["mode"] == "grid")
+            self.mode.setCurrentIndex(MODES.index(ls["mode"]))
+            self.cols.setValue(ls["cols"])
+            self.rows.setValue(ls["rows"])
             self.h_offset.setValue(ls["h_offset_mm"])
             self.v_offset.setValue(ls["v_offset_mm"])
-            self.format.setCurrentIndex(self.format.findData(ex["format"]))
+            self.grid_row.setVisible(ls["mode"] == "grid")
+            self.offset_row.setVisible(ls["mode"] != "free")
+            self.format.setCurrentIndex(figure.FIGURE_FORMATS.index(ex["format"]))
             self.dpi.setValue(ex["dpi"])
+            vector = ex["format"] in VECTOR_FORMATS
+            self.dpi_row.setVisible(not vector)
+            self.vector_label.setVisible(vector)
             self.width_mm.setValue(ex["width_mm"])
             preset = self.width_preset.findData(ex["width_mm"])
             self.width_preset.setCurrentIndex(preset if preset >= 0 else self.width_preset.count() - 1)
             self.letters.setChecked(ex["panel_letters"])
-            free = ls["mode"] == "free"
-            for b in (self.zoom_out_button, self.zoom_in_button, self.zoom_fit_button):
-                b.setEnabled(free)
-            self.zoom_label.setText(f"Zoom {editor.zoom * 100:.0f}%" if free else "Zoom works in Free layout")
-            n = len(editor.selected)
-            self.selection_label.setText(f"{n} graph{'s' if n != 1 else ''} selected")
-            self.paste_button.setEnabled(editor.can_paste_format())
-            fmt = clipboard.graph_format
-            if fmt is None:
-                tip = "Copy a graph format in a graph tab first"
-            elif fmt["scope"] == "style":
-                tip = f"Style only from {clipboard.graph_source}"
-            else:
-                tip = f"Style and layout from {clipboard.graph_source}"
-            self.paste_button.setToolTip(tip)
-            self.copy_button.setEnabled(bool(editor.graphs()))
-            self.export_button.setEnabled(bool(editor.graphs()))
-            self.save_board_button.setEnabled(bool(editor.graphs()))
-            self.full_screen_button.setEnabled(bool(editor.graphs()))
+            has_graphs = bool(editor.graphs())
+            for b in (self.copy_button, self.export_button, self.full_screen_button):
+                b.setEnabled(has_graphs)
             self._update_size()
         finally:
             self._loading = False
@@ -1816,7 +1744,6 @@ def install(window):
         sub.addAction(window.commands.action(cid))
     save_as = window.add_to_toolbar("board.save_as", "board", before="graph.pointer")
     save_as.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-    save_as.setFixedWidth(save_as.fontMetrics().horizontalAdvance(save_as.text()) + 44)
     for cid in ("board.fit", "board.grid", "board.free", "board.zoom_in", "board.zoom_out",
                 "board.zoom_fit", "board.add_note", "board.duplicate", "board.paste_format", "board.export_figure"):
         window.add_to_toolbar(cid, "board")
@@ -1830,6 +1757,8 @@ def install(window):
             editor.changed.connect(sync)
             editor.view_changed.connect(sync)
             editor._synced = True
+        if isinstance(editor, BoardEditor) and editor.is_overview:
+            editor.select_first()
         window.set_tree_badges(editor.tree_badges() if isinstance(editor, BoardEditor) else None)
 
     window.current_editor_changed.connect(on_current)

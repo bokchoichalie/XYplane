@@ -14,7 +14,9 @@ from PySide6.QtGui import (
 from xyplane.plot import scale as sc
 from xyplane.calc.reliability import prob_transform
 from xyplane.plot.data import ColumnIndex, resolve_series
-from xyplane.plot.settings import PT_PER_MM, axis_option, canon_kind, effective, series_style
+from xyplane.plot.settings import (
+    PT_PER_MM, axis_option, canon_kind, canon_marker_fill, canon_pattern, effective, series_style,
+)
 from xyplane.plot.statistical import PLOT_KINDS, prepare
 
 _FONT_PX = 100
@@ -26,7 +28,7 @@ TITLE_GAP = 10.0
 OUTSIDE_GAP = 3 * PT_PER_MM
 ACCENT = "#0992AA"
 DASH_PATTERNS = {"dash": [6, 3], "dot": [1, 2], "dashdot": [6, 2, 1, 2], "dashdotdot": [6, 2, 1, 2, 1, 2],
-                 "shortdash": [3, 2], "shortdot": [1, 1], "shortdashdot": [3, 2, 1, 2]}
+                 "shortdash": [3, 2], "shortdot": [1, 1], "shortdashdot": [3, 2, 1, 2], "longdash": [10, 4]}
 
 
 # Text
@@ -256,9 +258,11 @@ class Scene:
 
 _BRUSH_PATTERNS = {
     "solid": Qt.SolidPattern,
+    "none": Qt.SolidPattern,
     "diag_right": Qt.BDiagPattern,
     "diag_left": Qt.FDiagPattern,
-    "cross": Qt.DiagCrossPattern,
+    "grid": Qt.CrossPattern,
+    "diag_cross": Qt.DiagCrossPattern,
     "horiz": Qt.HorPattern,
     "vert": Qt.VerPattern,
     "dots": Qt.Dense4Pattern,
@@ -554,7 +558,8 @@ def _series_scene(i, s, kind, st, d, axes, frame, yscale, xscale):
         ss.base = frame.left() if xscale == "log10" else float(np.clip(axes["x"].pos(0.0), frame.left(), frame.right()))
     if kind in ("column", "bar"):
         sp = _min_spacing(py if swapped else px)
-        ss.half = max(0.4 * sp, 0.5) if sp else 0.05 * (frame.height() if swapped else frame.width())
+        fraction = min(max(float(st["bar_width"]), 1.0), 100.0) / 200.0
+        ss.half = max(fraction * sp, 0.5) if sp else 0.05 * (frame.height() if swapped else frame.width())
     return ss
 
 
@@ -709,19 +714,34 @@ def marker_path(name, size):
     return path, filled
 
 
-def _draw_markers(p, px, py, marker, size, color, marker_fill="filled"):
+def _light_color(color):
+    """The color pulled 70 % toward white, for the Light symbol fill."""
+    c = _qcolor(color)
+    return QColor.fromRgbF(1 - 0.3 * (1 - c.redF()), 1 - 0.3 * (1 - c.greenF()), 1 - 0.3 * (1 - c.blueF()))
+
+
+def _draw_markers(p, px, py, marker, size, color, marker_fill="solid", pattern="none"):
     path, filled = marker_path(marker, size)
-    if filled and marker_fill == "hollow":
-        p.setBrush(QColor("#FFFFFF"))
-        p.setPen(_pen(color, 1.2, cap=Qt.RoundCap))
+    fill = canon_marker_fill(marker_fill)
+    pattern = canon_pattern(pattern)
+    brushes = []
+    if not filled:
+        p.setPen(_pen(color, 1.0, cap=Qt.RoundCap))
+        brushes = [Qt.NoBrush]
     else:
-        p.setBrush(_qcolor(color) if filled else Qt.NoBrush)
-        p.setPen(_pen(color, 0.5 if filled else 1.0, cap=Qt.RoundCap))
+        p.setPen(_pen(color, 0.5 if fill == "solid" else 1.2, cap=Qt.RoundCap))
+        base = {"solid": _qcolor(color), "light": _light_color(color), "white": QColor("#FFFFFF")}.get(fill)
+        brushes = [QBrush(base) if base is not None else Qt.NoBrush]
+        # On a solid fill the pattern is cut out in white, because a pattern in the fill color would not show.
+        if pattern != "none":
+            brushes.append(QBrush(QColor("#FFFFFF") if fill == "solid" else _qcolor(color), _BRUSH_PATTERNS[pattern]))
     for x, y in zip(px, py):
         if math.isfinite(x) and math.isfinite(y):
             p.save()
             p.translate(x, y)
-            p.drawPath(path)
+            for brush in brushes:
+                p.setBrush(brush)
+                p.drawPath(path)
             p.restore()
 
 
@@ -764,13 +784,15 @@ def _draw_series(p, ss):
         _draw_error_bars(p, ss)
     if kind in ("scatter", "line+symbol"):
         idx = np.concatenate(runs) if runs else np.empty(0, dtype=int)
-        m_fill = st.get("marker_fill", "filled")
+        m_fill = st.get("marker_fill", "solid")
+        m_pat = st.get("marker_pattern", "none")
         if not ss.point_styles:
-            _draw_markers(p, px[idx], py[idx], st["marker"], st["markersize"], st["marker_color"], m_fill)
+            _draw_markers(p, px[idx], py[idx], st["marker"], st["markersize"], st["marker_color"], m_fill, m_pat)
         else:
             normal = [int(j) for j in idx if int(j) not in ss.point_styles]
             if normal:
-                _draw_markers(p, px[normal], py[normal], st["marker"], st["markersize"], st["marker_color"], m_fill)
+                _draw_markers(p, px[normal], py[normal], st["marker"], st["markersize"], st["marker_color"], m_fill,
+                              m_pat)
             for j in idx:
                 override = ss.point_styles.get(int(j))
                 if override:
@@ -782,26 +804,58 @@ def _draw_series(p, ss):
                         float(override.get("size", st["markersize"])),
                         override.get("color", st["marker_color"]),
                         override.get("marker_fill", m_fill),
+                        m_pat,
                     )
 
 
 def _draw_error_bars(p, ss):
-    p.setPen(_pen(ss.style["color"], max(ss.style["linewidth"], 0.75)))
-    cap = 3.0
+    st = ss.style
+    if not st["err_show"]:
+        return
+    color = "#000000" if st["err_color"] == "black" else st["color"]
+    centre = ss.px if ss.swapped else ss.py
+    # Screen y grows downward, so err_a is the minus side and err_b the plus side.
+    err_a = centre if st["err_dir"] == "plus" else ss.err_a
+    err_b = centre if st["err_dir"] == "minus" else ss.err_b
+    if st["err_style"] == "band":
+        _draw_error_band(p, ss, color, err_a, err_b)
+        return
+    p.setPen(_pen(color, st["err_width"]))
+    cap = float(st["err_cap"]) / 2
     for j in range(len(ss.px)):
-        a, b = ss.err_a[j], ss.err_b[j]
+        a, b = err_a[j], err_b[j]
         if not (math.isfinite(ss.px[j]) and math.isfinite(ss.py[j]) and math.isfinite(a) and math.isfinite(b)):
             continue
         if ss.swapped:
             y = ss.py[j]
             p.drawLine(QPointF(a, y), QPointF(b, y))
-            p.drawLine(QPointF(a, y - cap), QPointF(a, y + cap))
-            p.drawLine(QPointF(b, y - cap), QPointF(b, y + cap))
+            if cap > 0:
+                p.drawLine(QPointF(a, y - cap), QPointF(a, y + cap))
+                p.drawLine(QPointF(b, y - cap), QPointF(b, y + cap))
         else:
             x = ss.px[j]
             p.drawLine(QPointF(x, a), QPointF(x, b))
-            p.drawLine(QPointF(x - cap, a), QPointF(x + cap, a))
-            p.drawLine(QPointF(x - cap, b), QPointF(x + cap, b))
+            if cap > 0:
+                p.drawLine(QPointF(x - cap, a), QPointF(x + cap, a))
+                p.drawLine(QPointF(x - cap, b), QPointF(x + cap, b))
+
+
+def _draw_error_band(p, ss, color, err_a, err_b):
+    """A translucent band between the two error edges, one polygon for each unbroken run of points."""
+    ok = np.isfinite(ss.px) & np.isfinite(ss.py) & np.isfinite(err_a) & np.isfinite(err_b)
+    runs = _runs(np.where(ok, ss.px, np.nan), ss.py)
+    p.setPen(Qt.NoPen)
+    p.setBrush(_qcolor(color, 0.25))
+    for run in runs:
+        if len(run) < 2:
+            continue
+        if ss.swapped:
+            edge_a = [QPointF(err_a[j], ss.py[j]) for j in run]
+            edge_b = [QPointF(err_b[j], ss.py[j]) for j in run]
+        else:
+            edge_a = [QPointF(ss.px[j], err_a[j]) for j in run]
+            edge_b = [QPointF(ss.px[j], err_b[j]) for j in run]
+        p.drawPolygon(QPolygonF(edge_a + edge_b[::-1]))
 
 
 def highlight_series(p, ss):
@@ -910,7 +964,7 @@ def _draw_legend(p, lg):
         x0, cy = row.left(), row.center().y()
         if ss.kind in ("column", "bar", "area"):
             p.setPen(_pen("#000000", 0.5))
-            p.setBrush(_fill_brush(st["color"], st["opacity"], st.get("fill_pattern", "solid")))
+            p.setBrush(_fill_brush(st["color"], st["opacity"], st.get("fill_pattern", "none")))
             p.drawRect(QRectF(x0, cy - row.height() * 0.3, LEGEND_SAMPLE, row.height() * 0.6))
         else:
             if ss.kind in ("line", "line+symbol"):
@@ -918,7 +972,7 @@ def _draw_legend(p, lg):
                 p.drawLine(QPointF(x0, cy), QPointF(x0 + LEGEND_SAMPLE, cy))
             if ss.kind in ("scatter", "line+symbol"):
                 _draw_markers(p, [x0 + LEGEND_SAMPLE / 2], [cy], st["marker"], st["markersize"],
-                              st["marker_color"], st.get("marker_fill", "filled"))
+                              st["marker_color"], st.get("marker_fill", "solid"), st.get("marker_pattern", "none"))
         TextItem(ss.name, x0 + LEGEND_SAMPLE + 8, cy, lg.pt, "ml", family=lg.family).draw(p)
 
 
