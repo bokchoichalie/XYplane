@@ -6,7 +6,7 @@ os.environ.setdefault("QT_QPA_FONTDIR", "C:/Windows/Fonts")
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt
 from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QToolButton, QWidget
 
 from xyplane.model import Book, Column, Folder, Graph, Project, Sheet
@@ -260,13 +260,13 @@ def test_copy_and_paste_graph_format_between_graphs(window):
     dst.settings["layers"] = [{"x_title": "Mine"}]
 
     ed_src = open_graph(window, src)
-    assert not ed_src.properties.paste.isEnabled()
-    ed_src.properties.copy_seg.activated.emit(0)
-    assert ed_src.properties.paste.isEnabled()
+    assert not ed_src.page_bar.formats.paste.isEnabled()
+    ed_src.page_bar.formats.copy_seg.activated.emit(0)
+    assert ed_src.page_bar.formats.paste.isEnabled()
     ed_dst = open_graph(window, dst)
-    assert "Style only from Source" in ed_dst.properties.paste.tip_text()
+    assert "Style only from Source" in ed_dst.page_bar.formats.paste.tip_text()
     window.undo_stack.clear()
-    ed_dst.properties.paste.click()
+    ed_dst.page_bar.formats.paste.click()
     assert [s["style"] for s in dst.settings["series"]] == [{"color": "#112233", "linewidth": 2.0}, {"color": "#445566"}, {}]
     assert dst.settings["layers"][0] == {"x_title": "Mine"}
     assert dst.settings["text"]["tick_pt"] == 12.0 and "width_mm" not in dst.settings.get("page", {})
@@ -274,10 +274,10 @@ def test_copy_and_paste_graph_format_between_graphs(window):
     assert dst.settings["series"][2]["style"] == {"color": "#999999"}
 
     open_graph(window, src)
-    ed_src.properties.copy_seg.activated.emit(1)
+    ed_src.page_bar.formats.copy_seg.activated.emit(1)
     open_graph(window, dst)
-    assert "All but data" in ed_dst.properties.paste.tip_text()
-    ed_dst.properties.paste.click()
+    assert "All but data" in ed_dst.page_bar.formats.paste.tip_text()
+    ed_dst.page_bar.formats.paste.click()
     layer = dst.settings["layers"][0]
     assert layer["x_range"] == [1, 5] and layer["x_scale"] == "log10" and layer["x_title"] == "Mine"
     assert dst.settings["page"]["width_mm"] == 150.0
@@ -377,6 +377,69 @@ def test_click_selects_targets(window):
     assert not ed.show_selection and ed.target == ("legend",)
 
 
+def test_the_legend_drags_with_a_grabbing_hand_in_one_undo_step(window):
+    from PySide6.QtTest import QTest
+    g = graph_with_series(window, "B", "C")
+    ed = open_graph(window, g)
+    ed.view.resize(800, 600)
+    QApplication.processEvents()
+    rect = ed.scene.legend.rect
+    frame = ed.scene.frame
+    a = ed.view.to_widget(rect.center()).toPoint()
+    ed.view.mouseMoveEvent(_mouse_event(ed.view, a))
+    assert ed.view.cursor().shape() == Qt.OpenHandCursor
+    window.undo_stack.clear()
+    QTest.mousePress(ed.view, Qt.LeftButton, Qt.NoModifier, a)
+    assert ed.target == ("legend",) and ed.view.cursor().shape() == Qt.ClosedHandCursor
+    shift = QPointF(frame.width() / 4, frame.height() / 3)
+    for step in (0.5, 1.0):
+        b = ed.view.to_widget(rect.center() + shift * step).toPoint()
+        ed.view.mouseMoveEvent(_mouse_event(ed.view, b))
+    QTest.mouseRelease(ed.view, Qt.LeftButton, Qt.NoModifier, b)
+    assert ed.view.cursor().shape() == Qt.OpenHandCursor
+    legend = g.settings["legend"]
+    assert legend["place"] == "free"
+    moved = ed.scene.legend.rect.topLeft() - rect.topLeft()
+    # The screen point rounds to whole pixels, so allow about one pixel of page distance.
+    tol = 1.5 / ed.view.page_transform()[0]
+    assert moved.x() == pytest.approx(shift.x(), abs=tol) and moved.y() == pytest.approx(shift.y(), abs=tol)
+    assert legend["x_mm"] * st.PT_PER_MM == pytest.approx(ed.scene.legend.rect.left() - frame.left(), abs=0.01)
+    assert window.undo_stack.count() == 1
+    window.undo_stack.undo()
+    assert "place" not in g.settings.get("legend", {}) and ed.scene.legend.rect == rect
+
+
+def test_a_click_on_the_legend_without_moving_changes_nothing(window):
+    from PySide6.QtTest import QTest
+    g = graph_with_series(window, "B")
+    ed = open_graph(window, g)
+    window.undo_stack.clear()
+    a = ed.view.to_widget(ed.scene.legend.rect.center()).toPoint()
+    QTest.mouseClick(ed.view, Qt.LeftButton, Qt.NoModifier, a)
+    assert ed.target == ("legend",) and window.undo_stack.count() == 0
+
+
+def test_a_dragged_legend_moves_with_the_frame():
+    import importlib
+    render = importlib.import_module("xyplane.plot.render")
+    settings = {"legend": {"place": "free", "x_mm": 10.0, "y_mm": 5.0}}
+    eff = st.effective(settings)
+    frame = QRectF(100, 50, 400, 300)
+    ss = type("S", (), {"index": 0, "name": "B"})()
+    lg = render._make_legend(eff, [ss], [], frame)
+    assert lg.rect.topLeft() == QPointF(100 + 10 * st.PT_PER_MM, 50 + 5 * st.PT_PER_MM)
+    lg = render._make_legend(eff, [ss], [], frame.translated(30, 20))
+    assert lg.rect.topLeft() == QPointF(130 + 10 * st.PT_PER_MM, 70 + 5 * st.PT_PER_MM)
+
+
+def test_copy_all_format_carries_the_dragged_legend_place():
+    fmt = st.extract_format({"legend": {"place": "free", "x_mm": 12.0, "y_mm": 3.0}}, "all")
+    out = {}
+    st.apply_format(out, fmt)
+    assert out["legend"]["place"] == "free" and (out["legend"]["x_mm"], out["legend"]["y_mm"]) == (12.0, 3.0)
+    assert "x_mm" not in st.extract_format({"legend": {"place": "free", "x_mm": 12.0}}, "style")["legend"]
+
+
 def test_pan_tool_drag_and_wheel(window):
     g = graph_with_series(window, "B")
     ed = open_graph(window, g)
@@ -445,14 +508,15 @@ def test_empty_graph_opens(window):
     assert ed.properties.section_names() == ["Frame", "Position"]
 
 
-def test_page_bar_writes_page_size_and_shows_pixels(window):
+def test_page_bar_shows_pixels_and_follows_the_page_size(window):
     g = graph_with_series(window, "B")
     ed = open_graph(window, g)
     bar = ed.page_bar
     assert bar.pixels.text() == "3216 × 2462 px" and bar.height() == 36
-    window.undo_stack.clear()
-    bar.width_mm.setValue(200.0)
-    assert g.settings["page"]["width_mm"] == 200.0
+    assert not hasattr(bar, "width_mm")
+    # The page size is set in Properties now; the pixel size follows it.
+    ed.set_value(("page", "width_mm"), 200.0, "Change page size")
+    assert bar.pixels.text().startswith("2362 × ")
     assert bar.dpi.value() == 300 and not bar.dpi.isHidden()
     bar.format.setCurrentText("PDF")
     assert ed.export_format == "pdf"
@@ -461,6 +525,17 @@ def test_page_bar_writes_page_size_and_shows_pixels(window):
     assert ed.export_format == "tif" and not bar.dpi.isHidden() and "px" in bar.pixels.text()
     bar.dpi.setValue(600)
     assert ed.export_dpi == 600 and bar.pixels.text() == "4724 × 4924 px"
+
+
+def test_page_bar_puts_format_copy_left_and_export_settings_beside_copy(window):
+    _, bar = _fit_bar(window, 1600)
+    x = lambda w: w.mapTo(bar, QPoint(0, 0)).x()
+    right = lambda w: x(w) + w.width()
+    assert bar.stage == bar.FULL and x(bar.format_label) < x(bar.formats) < x(bar.format)
+    # The export format, dpi and pixel size sit together next to Copy, with the free room to their left.
+    assert x(bar.format) - right(bar.formats) > 100
+    assert right(bar.format) + bar.GAP == x(bar.dpi) and right(bar.dpi) + bar.GAP == x(bar.pixels)
+    assert right(bar.pixels) + bar.GAP == x(bar.copy)
 
 
 def test_export_from_editor(window, tmp_path):
@@ -569,6 +644,18 @@ def test_graph_toolbar_buttons_show_only_on_graph_tabs(window):
     assert shown(window, pointer)
     window.open_item(window.book)
     assert not shown(window, pointer)
+
+
+def test_toolbar_buttons_show_only_their_own_tip(window):
+    from PySide6.QtGui import QHelpEvent
+    from PySide6.QtWidgets import QToolTip
+    pointer = next(b for b in window.findChildren(CommandButton)
+                   if b.defaultAction() is window.commands.action("graph.pointer"))
+    assert pointer.defaultAction().toolTip()
+    QToolTip.hideText()
+    event = QHelpEvent(QEvent.ToolTip, QPoint(4, 4), pointer.mapToGlobal(QPoint(4, 4)))
+    # The action's Qt tooltip would be a second tip beside the button's own balloon.
+    assert pointer.event(event) and not QToolTip.isVisible() and pointer.tip_text()
 
 
 def test_closing_one_graph_tab_keeps_properties_of_the_other(window):
@@ -701,13 +788,13 @@ def test_page_bar_fields_are_not_cut_when_narrow(window, width):
     QApplication.processEvents()
     assert bar.height() == 36
     rects = []
-    for w in (bar.width_mm, bar.height_mm, bar.format, bar.dpi, bar.copy, bar.export):
+    fmt = bar.format if bar.format.isVisible() else bar.format_menu
+    for w in (bar.formats, fmt, bar.dpi, bar.copy, bar.export):
         top_left = w.mapTo(bar, QPoint(0, 0))
         assert top_left.x() >= 0 and top_left.x() + w.width() <= width, w
         if hasattr(w, "edit"):
-            digits = "2400" if w is bar.dpi else "2000.00"
-            assert w.edit.contentsRect().width() >= w.edit.fontMetrics().horizontalAdvance(digits), w
-        else:
+            assert w.edit.contentsRect().width() >= w.edit.fontMetrics().horizontalAdvance("2400"), w
+        elif w is not bar.formats:
             assert w.width() >= w.sizeHint().width() - 1, w
         assert 0 <= top_left.y() and top_left.y() + w.height() <= bar.height(), w
         rects.append(QRect(top_left, w.size()))
@@ -715,10 +802,6 @@ def test_page_bar_fields_are_not_cut_when_narrow(window, width):
         assert all(not a.intersects(b) for b in rects[i + 1:]), (width, a)
     label = bar.pixels.mapTo(bar, QPoint(0, 0))
     assert label.x() + bar.pixels.width() <= bar.copy.mapTo(bar, QPoint(0, 0)).x()
-    before = bar.width_mm.value()
-    bar.width_mm.setValue(before + 10)
-    window.undo_stack.undo()
-    assert bar.width_mm.value() == before
 
 
 def test_add_data_to_graph_undoes(window):
@@ -813,20 +896,30 @@ def test_plot_menu_has_recent_and_category_submenus(window):
     assert getattr(window, "plot_picker", None) is None
 
 
-@pytest.mark.parametrize("width", [240, 270, 400])
-def test_copy_format_buttons_keep_their_text_when_the_panel_is_narrow(window, width):
-    ed = open_graph(window, graph_with_series(window, "B"))
-    props = ed.properties
-    props.setFixedWidth(width)
-    props.resize(width, 600)
-    props.show()
-    QApplication.processEvents()
-    seg = props.copy_seg
+@pytest.mark.parametrize("width", [1600, 620, 540])
+def test_copy_format_buttons_keep_their_text_when_the_bar_is_narrow(window, width):
+    _, bar = _fit_bar(window, width)
+    formats = bar.formats
+    assert bar.stage != bar.MENU
+    seg = formats.copy_seg
     # Every segment is as wide as its text needs: nothing is cut to "...".
     assert all(w >= b - 1 for w, b in zip(seg.segment_widths(), seg._basis()))
-    seg_right = seg.mapTo(props, seg.rect().topRight()).x()
-    assert seg_right < props.paste.mapTo(props, props.paste.rect().topLeft()).x()
-    assert props.paste.mapTo(props, props.paste.rect().topRight()).x() <= width
+    seg_right = seg.mapTo(bar, seg.rect().topRight()).x()
+    assert seg_right < formats.paste.mapTo(bar, formats.paste.rect().topLeft()).x()
+    assert formats.paste.mapTo(bar, formats.paste.rect().topRight()).x() <= width
+
+
+def test_a_short_bar_folds_the_format_buttons_into_one_menu(window):
+    ed, bar = _fit_bar(window, 420)
+    formats = bar.formats
+    assert bar.stage == bar.MENU and formats.menu_button.isVisible() and not formats.paste.isVisible()
+    assert not formats.paste_action.isEnabled()
+    formats.menu.actions()[0].trigger()
+    assert formats.paste_action.isEnabled()
+    bar.setFixedWidth(1600)
+    QApplication.processEvents()
+    assert bar.stage == bar.FULL and formats.paste.isVisible() and not formats.menu_button.isVisible()
+    assert formats.paste.isEnabled()
 
 
 @pytest.mark.parametrize("width", [240, 270, 400])
@@ -1487,15 +1580,15 @@ def _fit_bar(window, width):
     return ed, bar
 
 
-@pytest.mark.parametrize("width", [400, 500, 600, 700, 800, 1000, 1600])
+@pytest.mark.parametrize("width", [420, 500, 600, 700, 800, 1000, 1600])
 def test_page_bar_never_overflows_and_keeps_copy_and_export(window, width):
     _, bar = _fit_bar(window, width)
+    assert bar.minimumSizeHint().width() <= 420
     for w in (bar.copy, bar.export):
         assert w.isVisible()
         assert 0 <= w.mapTo(bar, QPoint(0, 0)).x() and w.mapTo(bar, QPoint(w.width(), 0)).x() <= width
         assert w.width() >= w.sizeHint().width() - 1
-    shown = [w for w in (bar.width_mm, bar.height_mm, bar.format, bar.format_menu, bar.dpi, bar.page_button)
-             if w.isVisible()]
+    shown = [w for w in (bar.format_label, bar.formats, bar.format, bar.format_menu, bar.dpi) if w.isVisible()]
     for w in shown:
         assert w.mapTo(bar, QPoint(w.width(), 0)).x() <= width, w
     rects = [QRect(w.mapTo(bar, QPoint(0, 0)), w.size()) for w in shown + [bar.copy, bar.export]]
@@ -1506,36 +1599,28 @@ def test_page_bar_never_overflows_and_keeps_copy_and_export(window, width):
 def test_page_bar_folds_in_order_and_unfolds(window):
     _, bar = _fit_bar(window, 1600)
     assert bar.stage == bar.FULL and bar.format.isVisible() and not bar.format_menu.isVisible()
-    assert not bar.page_button.isVisible() and bar.width_mm.isVisible()
+    assert bar.format_label.isVisible()
     bar.setFixedWidth(bar._needed(bar.FULL) - 1)
     QApplication.processEvents()
     assert bar.stage == bar.DROPDOWN and bar.format_menu.isVisible() and not bar.format.isVisible()
-    assert bar.width_mm.isVisible() and bar.dpi.isVisible()
+    assert bar.format_label.isVisible() and bar.dpi.isVisible()
     bar.setFixedWidth(bar._needed(bar.DROPDOWN) - 1)
     QApplication.processEvents()
-    assert bar.stage == bar.PAGE_BUTTON and bar.page_button.isVisible() and bar.format_menu.isVisible()
-    assert not bar.width_mm.isVisible() and not bar.dpi.isVisible()
+    assert bar.stage == bar.COMPACT and not bar.format_label.isVisible() and bar.formats.paste.isVisible()
+    bar.setFixedWidth(bar._needed(bar.COMPACT) - 1)
+    QApplication.processEvents()
+    assert bar.stage == bar.MENU and bar.formats.menu_button.isVisible() and bar.dpi.isVisible()
     bar.setFixedWidth(1600)
     QApplication.processEvents()
-    assert bar.stage == bar.FULL and bar.format.isVisible() and bar.width_mm.isVisible() and bar.dpi.isVisible()
-    assert not bar.page_button.isVisible() and not bar.format_menu.isVisible()
+    assert bar.stage == bar.FULL and bar.format.isVisible() and bar.format_label.isVisible() and bar.dpi.isVisible()
+    assert not bar.formats.menu_button.isVisible() and not bar.format_menu.isVisible()
 
 
-def test_page_bar_popover_round_trips_values_and_format(window):
-    ed, bar = _fit_bar(window, 400)
-    assert bar.stage == bar.PAGE_BUTTON
-    bar.page_button.click()
-    QApplication.processEvents()
-    assert bar.page_popover.isVisible() and bar.width_mm.isVisible() and bar.dpi.isVisible()
-    assert bar.page_popover.isAncestorOf(bar.width_mm) and bar.page_popover.isAncestorOf(bar.dpi)
-    bar.width_mm.setValue(210.0)
-    bar.height_mm.setValue(150.0)
+def test_page_bar_format_menu_keeps_the_format_and_dpi(window):
+    ed, bar = _fit_bar(window, 420)
     bar.dpi.setValue(600)
-    page = ed.graph.settings["page"]
-    assert (page["width_mm"], page["height_mm"], ed.export_dpi) == (210.0, 150.0, 600)
     bar.format_menu.setCurrentIndex(3)
     assert ed.export_format == "pdf" and bar.format.currentText() == "PDF" and not bar.dpi.isVisible()
     bar.setFixedWidth(1600)
     QApplication.processEvents()
-    assert bar.width_mm.value() == 210.0 and bar.height_mm.value() == 150.0 and bar.dpi.value() == 600
-    assert bar.width_mm.parentWidget() is bar and bar.format.currentText() == "PDF"
+    assert bar.dpi.value() == 600 and bar.format.currentText() == "PDF"

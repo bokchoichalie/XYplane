@@ -64,7 +64,8 @@ BAR_DIRECTIONS = ("vertical", "horizontal")
 BORDER_COLORS = ("black", "series", "none")
 DROP_TARGETS = ("x", "y", "both")
 _KIND_ALIASES = {"symbol": "scatter", "box": "column", "hist": "column", "line_symbol": "line+symbol"}
-LEGEND_PLACES = ("inside_top_left", "inside_top_right", "inside_bottom_right", "outside_left", "outside_right")
+# "free" is where the user dragged the legend: legend x_mm, y_mm from the top left of the frame to its top left.
+LEGEND_PLACES = ("inside_top_left", "inside_top_right", "inside_bottom_right", "outside_left", "outside_right", "free")
 AXES = ("x", "y", "top", "right")
 AXIS_LABELS = {"x": "X axis", "y": "Y axis", "top": "Top axis", "right": "Right axis"}
 # Graph kinds that need more than one layer or an offset between series. Y_AXIS_LAYOUTS add Y axes to one frame,
@@ -399,6 +400,7 @@ def extract_format(settings, scope):
         fmt["frame"].update({k: eff["frame"][k] for k in ("left_mm", "top_mm", "width_mm", "height_mm")})
         fmt["page"] = {k: eff["page"][k] for k in ("width_mm", "height_mm", "background")}
         fmt["legend"]["place"] = eff["legend"]["place"]
+        fmt["legend"].update({k: eff["legend"][k] for k in ("x_mm", "y_mm") if k in eff["legend"]})
         for ax in fmt["axes"]:
             n, base = split_axis(ax)
             source = layer if n == 0 else (eff["layers"][n] if n < len(eff["layers"]) else {})

@@ -8,7 +8,7 @@ editor.properties_widget()              Optional. The widget the PROPERTIES pane
 window.refresh_properties(editor)       Call it when properties_widget() of `editor` would return something else.
                                          It acts only while `editor` is the current editor.
 window.set_properties(widget_or_None)   Show a widget in the PROPERTIES panel directly; None shows the empty state.
-window.show_project_panel()              Open the Project and Assistant overlay when the side panels are collapsed.
+window.show_project_panel()              Open the Project and Assistant panel when the side panels are collapsed.
 window.set_analysis_widget(widget_or_None)  Content of the ANALYSIS panel above PROPERTIES; None shows the empty hint.
 window.expand_analysis(True/False)      Open or fold the ANALYSIS panel. It starts folded. window.analysis_expanded reads it.
 window.status_message(text)             Message in the status bar.

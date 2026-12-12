@@ -1035,6 +1035,10 @@ def _make_legend(eff, series, items, frame):
         x, y = frame.left() - edge, frame.top() - OUTSIDE_GAP - h
     elif place == "outside_right":
         x, y = frame.right() + edge - w, frame.top() - OUTSIDE_GAP - h
+    elif place == "free":
+        # Kept against the frame, so the legend moves with the graph when the frame moves or the page grows.
+        x = frame.left() + float(lg.get("x_mm", 0.0)) * PT_PER_MM
+        y = frame.top() + float(lg.get("y_mm", 0.0)) * PT_PER_MM
     else:
         x, y = frame.left() + inset_x, frame.top() + inset_y
     rows = [(ss, QRectF(x + LEGEND_PAD, y + LEGEND_PAD + n * row_h, w - 2 * LEGEND_PAD, row_h)) for n, ss in enumerate(ordered)]

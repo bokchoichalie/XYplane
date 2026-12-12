@@ -34,8 +34,8 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QGuiApplication, QPainter, QPen, QUndoCommand, QUndoStack
 from PySide6.QtWidgets import (
-    QDialog, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QPushButton, QStackedWidget, QVBoxLayout,
-    QWidget,
+    QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QPushButton, QStackedWidget,
+    QVBoxLayout, QWidget,
 )
 
 from xyplane import plot, prefs
@@ -45,7 +45,7 @@ from xyplane.ui import figure, kit, theme
 from xyplane.ui.commands import Command
 from xyplane.ui.graph import FILE_FILTERS, MERGE_WINDOW_S, GraphEditor, SettingsCommand, hub_for
 from xyplane.ui.mainwindow import dragged_node_ids, iter_nodes
-from xyplane.ui.properties import clipboard
+from xyplane.ui.properties import ElidedLabel, FormatButtons, clipboard
 
 VIEW_BACKGROUND = theme.VIEW_BACKGROUND
 TAB_H = 22
@@ -869,7 +869,8 @@ class OverviewEditor(BoardEditor):
 
 class OverviewPanel(QWidget):
     """Properties area of a board: the Layout panel on top, the Figure options panel (closed) under it, and the
-    Properties of the selected graph below. That is the panel of the graph tab, with its Copy graph format row."""
+    Properties of the selected graph below, and under them Copy graph format and Paste for that graph. The graph
+    tab has those buttons in its page bar, which the Overview does not show."""
 
     def __init__(self, editor):
         super().__init__()
@@ -894,15 +895,30 @@ class OverviewPanel(QWidget):
         self._stack.addWidget(self._hint)
         outer.addWidget(self._stack, 1)
 
+        self.format_row = QFrame()
+        self.format_row.setObjectName("FormatRow")
+        self.format_row.setStyleSheet(
+            f"QFrame#FormatRow {{ border: 0; border-top: 1px solid {theme.LINE}; background: {theme.WORK}; }}")
+        row = QHBoxLayout(self.format_row)
+        row.setContentsMargins(8, 8, 8, 8)
+        row.setSpacing(6)
+        row.addWidget(ElidedLabel("Copy graph format", color=theme.TEXT2, px=12, fill=True), 1)
+        self.formats = FormatButtons()
+        row.addWidget(self.formats)
+        outer.addWidget(self.format_row)
+
         editor.selection_changed.connect(self.update_graph)
         self.update_graph()
 
     def update_graph(self, *_):
         """Show the Properties of the selected graph, or a hint when no graph is selected."""
         target = self.editor.graph_target()
+        self.formats.editor = target
+        self.format_row.setVisible(target is not None)
         if target is None:
             self._stack.setCurrentWidget(self._hint)
             return
+        self.formats.update_paste()
         panel = target.properties_widget()
         if self._stack.indexOf(panel) < 0:
             self._stack.addWidget(panel)
@@ -1583,10 +1599,10 @@ class BoardPanel(QWidget):
         outer.addWidget(self.full_screen_button)
 
         self.copy_button = kit.CopyButton()
-        self.copy_button.setToolTip("Copy the arranged graphs as one picture")
+        self.copy_button.set_tip("Copy the arranged graphs as one picture")
         self.copy_button.clicked.connect(self.copy)
         self.export_button = kit.export_button("Export…")
-        self.export_button.setToolTip("Save the arranged graphs as one picture")
+        self.export_button.set_tip("Save the arranged graphs as one picture")
         self.export_button.clicked.connect(self.editor.export_dialog)
         export_row = QHBoxLayout()
         export_row.setContentsMargins(0, 0, 0, 0)
