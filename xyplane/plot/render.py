@@ -224,6 +224,10 @@ class Scene:
     # Layers of a multi-axis or panel graph (see xyplane.plot.layout). `frame` is then the whole plot area.
     layers: list = field(default_factory=list)
     layout: object = None
+    # Graph.settings["view_3d"]: the turn and tilt of the 3D box (see Box3D).
+    view_3d: object = None
+    # Graph.settings["floor_grid_3d"]: grid lines on the floor of the 3D box.
+    floor_grid: bool = True
 
     @property
     def page_rect(self):
@@ -564,7 +568,8 @@ def build_scene(graph, project):
             series[-1].marks = {"size": None, "size_key": None, "color": None, "color_key": curve_keys[j],
                                 "density": False}
     legend = _make_legend(eff, series, items, frame) if eff["legend"]["show"] else None
-    scene = Scene(pw, ph, eff, frame, axes, series, legend, [], statistical, layer_scenes if layout else [], layout)
+    scene = Scene(pw, ph, eff, frame, axes, series, legend, [], statistical, layer_scenes if layout else [], layout,
+                  graph.settings.get("view_3d"), graph.settings.get("floor_grid_3d", True) is not False)
     scene.annotations = [_annotation_scene(a, scene) for a in eff["annotations"]]
     return scene
 
@@ -1662,41 +1667,317 @@ def _draw_height_key(p, scene, low, high, title):
     TextItem(title, x, y - 7, 10, "br").draw(p)
 
 
-def surface_projection(frame):
-    """project(u, v, w) -> (x, y) in page pt for unit-cube coordinates, the oblique view of the 3D Surface."""
-    def project(u, v, w):
-        return (frame.left() + frame.width() * (0.08 + 0.56 * u + 0.25 * v),
-                frame.bottom() - frame.height() * (0.23 - 0.11 * u + 0.23 * v + 0.43 * w))
-    return project
+def view_3d_numbers(view):
+    """(turn, tilt) in degrees from a saved `view_3d` value. Turn wraps to 0..360. Anything that is not a finite
+    number counts as 0, because a saved file can hold any text."""
+    def number(key):
+        try:
+            value = float(view.get(key, 0.0)) if isinstance(view, dict) else 0.0
+        except (TypeError, ValueError, OverflowError):
+            return 0.0
+        return value if math.isfinite(value) else 0.0
+    return number("turn") % 360.0, number("tilt")
+
+
+# Room in pt that a corner of the box keeps free for labels: left, top, right, bottom. A long axis title can still
+# reach past the frame edge, as it does in the default view.
+_LABEL_MARGIN = (36.0, 28.0, 36.0, 32.0)
+# The elevation stops short of straight up or down, where the Z axis would shrink to a point.
+MAX_ELEVATION = 89.0
+BOX_COLOR = "#617181"
+_FLAT_EDGE = math.tan(math.radians(20))
+# Offsets (dx, dy, anchor) of a tick label and an axis title on each side of the box.
+_TICK_AT = {"below": (0, 4, "tc"), "above": (0, -4, "bc"), "right": (5, 0, "ml"), "left": (-5, 0, "mr")}
+_TITLE_AT = {"below": (0, 17, "tc"), "above": (0, -17, "bc"), "right": (18, 12, "tc"), "left": (-18, 12, "tc")}
+
+
+@dataclass
+class BoxLabel:
+    axis: int
+    frac: float
+    title: bool
+    point: tuple
+    dx: float
+    dy: float
+    anchor: str
+
+
+class Box3D:
+    """The 3D axis box of a graph in the unit cube (u, v, w), drawn through a turntable camera.
+
+    The fixed oblique picture of the 3D Surface (x = 0.08 W + 0.56 W u + 0.25 W v, up = 0.23 H - 0.11 H u +
+    0.23 H v + 0.43 H w) is an orthographic projection of a box with edges (A, B, C) seen from azimuth th and
+    elevation ph:
+        screen x = A u cos th + B v sin th
+        screen up = (-A u sin th + B v cos th) sin ph + C w cos ph
+        depth (larger is farther) = (-A u sin th + B v cos th) cos ph - C w sin ph
+    Matching the five coefficients gives tan th0 = 0.11 H / (0.56 W sin ph0), sin^2 ph0 = (0.11 H 0.23 H) /
+    (0.56 W 0.25 W), A = 0.56 W / cos th0, B = 0.25 W / sin th0 and C = 0.43 H / cos ph0. The saved view turns
+    the camera by `turn` and tilts it by `tilt` degrees around the middle of the box, whose place on the page
+    stays the same. A turned box shrinks about that middle by the ratio of the room it has to the room of the
+    default view (corners and label places), and never past the frame."""
+
+    def __init__(self, frame, view=None):
+        self.frame = QRectF(frame)
+        w, h = self.frame.width(), self.frame.height()
+        a, b, c, d, e = 0.56 * w, 0.25 * w, 0.11 * h, 0.23 * h, 0.43 * h
+        # The frame must be flatter than about 2.3 : 1 (height : width) for the picture to be exact; taller frames
+        # keep the nearest elevation.
+        sin_phi0 = min(math.sqrt(c * d / (a * b)), 0.999)
+        self.phi0 = math.asin(sin_phi0)
+        self.theta0 = math.atan2(c, a * sin_phi0)
+        self._a, self._b = a / math.cos(self.theta0), b / math.sin(self.theta0)
+        self._c = e / math.cos(self.phi0)
+        self.cx = self.frame.left() + 0.485 * w
+        self.cy = self.frame.bottom() - 0.505 * h
+        self.turn, self.tilt = view_3d_numbers(view)
+        self.is_default = self.turn == 0.0 and self.tilt == 0.0
+        self.theta = self.theta0 + math.radians(self.turn)
+        limit = math.radians(MAX_ELEVATION)
+        self.phi = min(max(self.phi0 + math.radians(self.tilt), -limit), limit)
+        self._st, self._ct = math.sin(self.theta), math.cos(self.theta)
+        self._sp, self._cp = math.sin(self.phi), math.cos(self.phi)
+        self._plan()
+        self._corner_limit, self._fit_value = self._fit()
+        if self.is_default:
+            self.scale = 1.0
+        else:
+            # Relative to the default view, so the box size changes smoothly around it.
+            reference = Box3D(frame)._fit_value
+            self.scale = min(1.0, self._corner_limit, self._fit_value / reference if reference > 0 else 1.0)
+
+    def _raw(self, u, v, w):
+        """(screen x, screen up, depth) of a point from the middle of the box, before the scale."""
+        du, dv, dw = u - 0.5, v - 0.5, w - 0.5
+        ground = -self._a * du * self._st + self._b * dv * self._ct
+        return (self._a * du * self._ct + self._b * dv * self._st,
+                ground * self._sp + self._c * dw * self._cp,
+                ground * self._cp - self._c * dw * self._sp)
+
+    def project(self, u, v, w):
+        """(x, y) in page pt of unit-cube coordinates (numbers or arrays)."""
+        if self.is_default:
+            f = self.frame
+            return (f.left() + f.width() * (0.08 + 0.56 * u + 0.25 * v),
+                    f.bottom() - f.height() * (0.23 - 0.11 * u + 0.23 * v + 0.43 * w))
+        x, up, _ = self._raw(u, v, w)
+        return self.cx + self.scale * x, self.cy - self.scale * up
+
+    def depth(self, u, v, w):
+        """Distance from the camera in pt: larger is farther."""
+        return self._raw(u, v, w)[2]
+
+    # Where the axes stand
+
+    def _plan(self):
+        """Pick the box edges and label places. The X, Y and Z axes all start at the floor corner that is leftmost
+        on the page. Its vertical edge and one of its floor edges are on the outline of the box; the other floor
+        edge runs behind the data, so the labels of that axis go to its parallel floor edge on the outline instead.
+        Labels go to the outer side of their edge, and the Z labels to the left."""
+        if self.is_default:
+            # The default view is a fixed picture that does not depend on the frame ratio.
+            self.corner = (0, 0)
+        else:
+            # Rounding keeps a tie between two corners on one upright edge from flipping on float noise; the nearer
+            # corner then wins.
+            self.corner = min(((0, 0), (1, 0), (0, 1), (1, 1)),
+                              key=lambda c: (round(self._raw(c[0], c[1], 0)[0], 6), self._raw(c[0], c[1], 0)[2]))
+        ku, kv = self.corner
+        self.x_edge = ((0, kv, 0), (1, kv, 0))
+        self.y_edge = ((ku, 0, 0), (ku, 1, 0))
+        self.z_edge = ((ku, kv, 0), (ku, kv, 1))
+        labels = []
+        corner_ticks = []
+        for axis, edge in ((0, self.x_edge), (1, self.y_edge)):
+            edge = self._label_edge(axis, edge)
+            fixed = edge[0][1 - axis]
+            normal = (0, 1 if fixed else -1) if axis == 0 else (1 if fixed else -1, 0)
+            # The default view keeps its label sides at every frame ratio, as the picture itself does.
+            side = ("below" if axis == 0 else "right") if self.is_default else self._side(edge, normal)
+            for frac in (0, 0.5, 1):
+                point = self._along(edge, frac)
+                label = BoxLabel(axis, frac, False, point, *_TICK_AT[side])
+                labels.append(label)
+                if point[:2] == self.corner:
+                    corner_ticks.append((side, label))
+            labels.append(BoxLabel(axis, 0.5, True, self._along(edge, 0.5), *_TITLE_AT[side]))
+        self._split_shared_corner([l for l in labels if not l.title])
+        z_low = BoxLabel(2, 0, False, (ku, kv, 0), -5, 0, "mr")
+        self._clear_corner(corner_ticks, z_low)
+        labels.append(z_low)
+        for frac in (0.5, 1):
+            labels.append(BoxLabel(2, frac, False, (ku, kv, frac), -5, 0, "mr"))
+        labels.append(BoxLabel(2, 1, True, (ku, kv, 1), -5, -14, "bl"))
+        self.labels = labels
+
+    def _label_edge(self, axis, edge):
+        """The floor edge that carries the labels of an axis: of the axis edge and its parallel floor edge, the one
+        lower on the page. That one is on the outline of the box, from above and from below."""
+        if self.is_default:
+            return ((0, 0, 0), (1, 0, 0)) if axis == 0 else ((1, 0, 0), (1, 1, 0))
+        other = tuple(tuple(1 - c if i == 1 - axis else c for i, c in enumerate(end)) for end in edge)
+
+        def up(e):
+            return self._raw(*self._along(e, 0.5))[1]
+        return other if up(other) < up(edge) - 1e-9 else edge
+
+    def _split_shared_corner(self, ticks):
+        """The X and Y label edges meet at one floor corner, where an end tick of each would read as one number.
+        Each of the two moves a few pt along its own edge, away from that corner, and is anchored at its end that
+        faces the corner so that the text grows away from the other one."""
+        x_ends = {l.point for l in ticks if l.axis == 0 and l.frac in (0, 1)}
+        shared = [l for l in ticks if l.axis == 1 and l.frac in (0, 1) and l.point in x_ends]
+        if not shared:
+            return
+        corner = shared[0].point
+        for label in ticks:
+            if label.point != corner or label.frac not in (0, 1):
+                continue
+            end = list(corner)
+            end[label.axis] = 1 - end[label.axis]
+            (x0, y0, _), (x1, y1, _) = self._raw(*corner), self._raw(*end)
+            length = math.hypot(x1 - x0, y1 - y0)
+            if length > 1e-9:
+                ex, ey = (x1 - x0) / length, -(y1 - y0) / length
+                label.dx += 6 * ex
+                label.dy += 6 * ey
+                vertical, horizontal = label.anchor
+                if horizontal == "c":
+                    horizontal = "l" if ex >= 0 else "r"
+                if vertical == "m":
+                    vertical = "t" if ey >= 0 else "b"
+                label.anchor = vertical + horizontal
+
+    @staticmethod
+    def _clear_corner(corner_ticks, z_low):
+        """Three tick labels share the axis corner: the low Z label and one end of each floor axis. A floor tick
+        on the left side of its edge would sit on the Z label, so the Z label moves up the Z axis; a tick below
+        or above its edge moves off the corner along the page, away from the Z labels."""
+        for side, label in corner_ticks:
+            if side == "left":
+                z_low.dy = -14
+            elif side in ("below", "above"):
+                label.dx, label.anchor = 2, label.anchor[0] + "l"
+
+    @staticmethod
+    def _along(edge, frac):
+        (u0, v0, w0), (u1, v1, w1) = edge
+        return u0 + (u1 - u0) * frac, v0 + (v1 - v0) * frac, w0 + (w1 - w0) * frac
+
+    def _side(self, edge, normal):
+        """Where the labels of a floor edge go on the page: below, above, right or left of it. An edge that runs
+        flat across the page takes its labels above or below, any other edge to the side."""
+        s, e = self._raw(*edge[0])[:2], self._raw(*edge[1])[:2]
+        middle = self._raw(0.5, 0.5, 0)[:2]
+        out = self._raw(0.5 + normal[0], 0.5 + normal[1], 0)[:2]
+        down, across = -(out[1] - middle[1]), out[0] - middle[0]
+        if abs(e[1] - s[1]) < _FLAT_EDGE * abs(e[0] - s[0]):
+            return "below" if down >= 0 else "above"
+        return "right" if across >= 0 else "left"
+
+    def _fit(self):
+        """(corner limit, label fit): the largest scales at which the eight corners stay inside the frame, and at
+        which they stay inside it with room for the labels. Neither is cut at 1. The label room is the same around
+        every corner, whichever side the labels are on, so the fit changes smoothly while the view turns."""
+        f = self.frame
+
+        def room(value, plus, minus):
+            plus, minus = max(plus, 1e-6), max(minus, 1e-6)
+            return plus / value if value > 1e-12 else minus / -value if value < -1e-12 else math.inf
+        limit = fit = math.inf
+        left, top, right, bottom = _LABEL_MARGIN
+        for u in (0, 1):
+            for v in (0, 1):
+                for w in (0, 1):
+                    x, up, _ = self._raw(u, v, w)
+                    limit = min(limit, room(x, f.right() - self.cx, self.cx - f.left()),
+                                room(up, self.cy - f.top(), f.bottom() - self.cy))
+                    fit = min(fit, room(x, f.right() - right - self.cx, self.cx - f.left() - left),
+                              room(up, self.cy - f.top() - top, f.bottom() - bottom - self.cy))
+        return limit, fit
+
+
+def tilt_limits(frame):
+    """(lowest, highest) tilt in degrees that still changes the view: the elevation of the default view plus the
+    tilt stays within the elevations the camera can reach."""
+    phi0 = math.degrees(Box3D(frame).phi0)
+    return -MAX_ELEVATION - phi0, MAX_ELEVATION - phi0
+
+
+def surface_projection(frame, view=None):
+    """project(u, v, w) -> (x, y) in page pt for unit-cube coordinates, the view of the 3D Surface and the 3D kinds.
+    `view` is Graph.settings["view_3d"]; without it the view is the default one."""
+    return Box3D(frame, view).project
+
+
+def scene_box(scene):
+    return Box3D(scene.frame, getattr(scene, "view_3d", None))
+
+
+FLOOR_GRID_COLOR = "#B4C0CC"
+
+
+def draw_box_back(p, box, grid=True):
+    """The floor grid at the tick places and the three axis lines, drawn before the data so that they never
+    cover it."""
+    if grid:
+        p.setPen(_pen(FLOOR_GRID_COLOR, 0.75))
+        for frac in (0, 0.5, 1):
+            p.drawLine(QPointF(*box.project(frac, 0, 0)), QPointF(*box.project(frac, 1, 0)))
+            p.drawLine(QPointF(*box.project(0, frac, 0)), QPointF(*box.project(1, frac, 0)))
+    p.setPen(_pen(BOX_COLOR, 0.75))
+    for start, end in (box.x_edge, box.y_edge, box.z_edge):
+        p.drawLine(QPointF(*box.project(*start)), QPointF(*box.project(*end)))
+
+
+def draw_box_front(p, box, ranges, titles, z_title=None):
+    """The tick labels and axis titles, drawn after the data. `ranges` are the (low, high) of X, Y and Z, `titles`
+    those of X and Y. Without `z_title` the Z axis has no labels (the 3D Surface shows Z by color)."""
+    items = []
+    for label in box.labels:
+        if label.axis == 2 and z_title is None:
+            continue
+        lo, hi = ranges[label.axis]
+        px, py = box.project(*label.point)
+        if label.title:
+            items.append((True, TextItem(titles[label.axis] if label.axis < 2 else z_title, px + label.dx,
+                                         py + label.dy, 12, label.anchor)))
+        else:
+            items.append((False, TextItem(f"{lo + (hi - lo) * label.frac:.4g}", px + label.dx, py + label.dy, 10,
+                                          label.anchor)))
+    for item in box_label_items(items):
+        item.draw(p)
+
+
+def box_label_items(items):
+    """The labels to draw from (is title, TextItem) pairs. Near a side view the X and Y floor edges lie on one line
+    and their tick labels collide, so a tick label that overlaps one already kept is dropped; titles come first and
+    are always kept."""
+    kept = [item for title, item in items if title]
+    taken = [item.rect() for item in kept]
+    for title, item in items:
+        if title:
+            continue
+        r = item.rect()
+        if not any(r.intersects(t) for t in taken):
+            kept.append(item)
+            taken.append(r)
+    return kept
 
 
 def _draw_surface(p, scene, xy, z, triangles, title):
-    f = scene.frame
     u, v = ((xy - xy.min(axis=0)) / np.ptp(xy, axis=0)).T
     w = (z - z.min()) / (np.ptp(z) or 1)
 
-    project = surface_projection(f)
-    sx, sy = project(u, v, w)
-    p.setPen(_pen("#617181", 0.75))
-    origin = QPointF(*project(0, 0, 0))
-    for u1, v1, w1 in ((1, 0, 0), (0, 0, 1)):
-        p.drawLine(origin, QPointF(*project(u1, v1, w1)))
-    # The projection looks toward increasing v and decreasing u, so far faces paint first.
-    for tri in triangles[np.argsort(-np.mean(v[triangles] - u[triangles], axis=1))]:
+    box = scene_box(scene)
+    sx, sy = box.project(u, v, w)
+    draw_box_back(p, box, scene.floor_grid)
+    # Far faces paint first.
+    depth = box.depth(u, v, w)
+    for tri in triangles[np.argsort(-np.mean(depth[triangles], axis=1))]:
         p.setBrush(_height_color(w[tri].mean()))
         p.drawPolygon(QPolygonF([QPointF(sx[i], sy[i]) for i in tri]))
-    p.drawLine(QPointF(*project(1, 0, 0)), QPointF(*project(1, 1, 0)))
-    start, end = xy.min(axis=0), xy.max(axis=0)
-    for i, (a, b) in enumerate(((1, 0), (0, 1))):
-        # Draw the Y axis at the right foot of the surface where its labels remain visible.
-        u0, v0 = (0, 0) if i == 0 else (1, 0)
-        for frac in (0, 0.5, 1):
-            value = start[i] + (end[i] - start[i]) * frac
-            px, py = project(u0 + a * frac, v0 + b * frac, 0)
-            TextItem(f"{value:.4g}", px + (5 if b else 0), py + (0 if b else 4), 10,
-                     "ml" if b else "tc").draw(p)
-        px, py = project(u0 + a * 0.5, v0 + b * 0.5, 0)
-        TextItem(scene.statistical.titles[i], px + (18 if b else 0), py + (12 if b else 17), 12, "tc").draw(p)
+    draw_box_front(p, box, list(zip(xy.min(axis=0), xy.max(axis=0))), scene.statistical.titles)
     _draw_height_key(p, scene, z.min(), z.max(), title)
 
 

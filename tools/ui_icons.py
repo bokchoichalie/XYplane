@@ -112,6 +112,9 @@ ICONS = [
 
     ("Graph Tools", "Pointer", "선택", [("ink", "M6 3v15l4-3.5 2.8 6 2.2-1-2.8-6H18z")]),
     ("Graph Tools", "Zoom", "확대", mag() + [("accent", "M8 10.5h5M10.5 8v5")]),
+    ("Graph Tools", "Rotate 3D", "3D 돌리기", [("ink", "M11.5 3l5.5 3.2v6.4l-5.5 3.2L6 12.6V6.2z"),
+                                           ("frame", "M6 6.2l5.5 3.2L17 6.2M11.5 9.4v6.4"),
+                                           ("accent", "M5 19.2c3.8 2.4 10.2 2.4 14 0M16.06 18.82L19 19.2l-.89 2.83")]),
     # Tick gaps grow away from the origin, so the axes read as stretched while the cross moves the data.
     ("Graph Tools", "Pan and Scale", "이동과 축 배율",
      [("frame", "M4 3v17h17"), ("frame", "M7 20v-1.5M10.5 20v-1.5M15 20v-1.5M20.5 20v-1.5M4 16.5h1.5M4 13h1.5M4 8.5h1.5M4 3h1.5", 'stroke-width="1"'),

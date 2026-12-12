@@ -134,7 +134,8 @@ def test_view_projection_matches_the_surface_frame():
     view = three_d.View(frame, ((0, 10), (0, 4), (0, 2)))
     expected = surface_projection(frame)(0.5, 0.25, 1.0)
     assert view.point(5, 1, 2) == pytest.approx(expected)
-    assert view.depth(np.array([0.0, 10]), np.array([4.0, 0])).tolist() == [1, -1]
+    far, near = view.depth(np.array([0.0, 10]), np.array([4.0, 0]))
+    assert far > near
 
 
 def test_color_range_keeps_a_typed_end_and_a_width():

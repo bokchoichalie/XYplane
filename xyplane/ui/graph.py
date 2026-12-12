@@ -4,6 +4,7 @@ Every change to a graph goes through GraphEditor.edit(): it snapshots Graph.sett
 pushes one QUndoCommand on window.undo_stack. Properties and the view never write settings directly."""
 
 import copy
+import itertools
 import math
 import time
 
@@ -15,7 +16,7 @@ from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QInputDialog, QLineEdit,
 
 from xyplane import plot, prefs
 from xyplane.model import Graph
-from xyplane.plot.render import highlight_series
+from xyplane.plot.render import highlight_series, tilt_limits, view_3d_numbers
 from xyplane.plot.export import pixel_size
 from xyplane.plot import scale as axis_scale
 from xyplane.plot import settings as st
@@ -41,6 +42,9 @@ RANGE_LIMITS = (1e-3, 100.0)
 VIEW_MARGIN = 16
 PX_PER_PT = 96 / 72
 ZOOM_RANGE = (0.25, 4.0)
+ROTATE_DEG_PER_PX = 0.5
+# Every drag of the Rotate 3D tool gets its own number, across all graph views, so two drags never merge.
+_DRAG_IDS = itertools.count(1)
 VIEW_BACKGROUND = theme.VIEW_BACKGROUND
 EXPORT_FORMATS = (("png", "PNG"), ("tif", "TIF"), ("jpg", "JPG"), ("pdf", "PDF"), ("svg", "SVG"))
 FILE_FILTERS = {"png": "PNG image (*.png)", "tif": "TIFF image (*.tif)", "jpg": "JPEG image (*.jpg)",
@@ -53,6 +57,7 @@ TOOLS = (
     ("graph.pan_scale", "Pan and Scale", "Pan_and_Scale", "pan_scale",
      "Drag to move the data. Wheel changes Y, Shift + wheel changes X"),
     ("graph.zoom_box", "Zoom", "Zoom", "zoom", "Drag a box on the graph to zoom into that range"),
+    ("graph.rotate_3d", "Rotate 3D", "Rotate_3D", "rotate_3d", "Drag to turn the 3D view. Double-click to reset"),
     ("graph.data_reader", "Data reader", "Data_Reader", "data_reader",
      "Click a data point to read its X and Y coordinates"),
     ("graph.mask_points", "Mask points", "Mask_Points", "mask_points",
@@ -103,8 +108,10 @@ class SettingsCommand(QUndoCommand):
         return 0x5859 if self._key is not None else -1
 
     def mergeWith(self, other):
+        # A drag is one undo step however long the pointer rests during it.
+        held = isinstance(self._key, tuple) and self._key[:1] == ("drag",)
         if (other._graph is not self._graph or other._key != self._key
-                or other._stamp - self._stamp > MERGE_WINDOW_S):
+                or (other._stamp - self._stamp > MERGE_WINDOW_S and not held)):
             return False
         self._after, self._stamp = other._after, other._stamp
         return True
@@ -352,6 +359,14 @@ class GraphView(QWidget):
         elif tool == "zoom":
             if scene.frame.contains(pt):
                 self._drag = ("zoom_box", pt, pt)
+        elif tool == "rotate_3d":
+            if ed.is_3d():
+                turn, tilt = view_3d_numbers(ed.graph.settings.get("view_3d"))
+                # The tilt limits come from the frame once, so a drag that starts past a limit does not stall.
+                limits = ed.tilt_limits()
+                tilt = min(max(tilt, limits[0]), limits[1])
+                self._drag = ("rotate", pos, turn, tilt, ("drag", next(_DRAG_IDS)), limits)
+                self.setCursor(Qt.ClosedHandCursor)
         elif tool == "data_reader":
             self._pick_reader(pt)
             self._drag = ("reader",)
@@ -368,6 +383,7 @@ class GraphView(QWidget):
         ed, pos = self.editor, event.position()
         if not self._drag:
             self.setCursor(Qt.SizeAllCursor if ed.tool == "pan_scale" else
+                           Qt.OpenHandCursor if ed.tool == "rotate_3d" else
                            Qt.CrossCursor if ed.tool in (*SHAPE_TOOLS, "zoom", "data_reader", "mask_points")
                            else Qt.ArrowCursor)
             return
@@ -375,6 +391,16 @@ class GraphView(QWidget):
         if kind == "view":
             self.offset = self._drag[2] + (pos - self._drag[1])
             self.update()
+            return
+        if kind == "rotate":
+            _, start, turn, tilt, key, limits = self._drag
+            if not ed.is_3d():
+                self._drag = None
+                self.setCursor(Qt.ArrowCursor)
+                return
+            # Dragging right moves the near side right, and dragging up looks from higher above.
+            ed.set_view_3d(turn - (pos.x() - start.x()) * ROTATE_DEG_PER_PX,
+                           tilt - (pos.y() - start.y()) * ROTATE_DEG_PER_PX, key, limits=limits)
             return
         pt = self.to_page(pos)
         if kind == "shape":
@@ -404,6 +430,8 @@ class GraphView(QWidget):
             self.editor.finish_shape(drag[1], drag[2], drag[3])
         elif drag and drag[0] == "zoom_box":
             self.editor.zoom_to_rect(QRectF(drag[1], drag[2]))
+        elif drag and drag[0] == "rotate":
+            self.setCursor(Qt.OpenHandCursor)
         elif drag and drag[0] == "mask_box":
             r = QRectF(drag[1], drag[2]).normalized()
             if r.width() < 4 and r.height() < 4:
@@ -426,6 +454,10 @@ class GraphView(QWidget):
         self.update()
 
     def mouseDoubleClickEvent(self, event):
+        if self.editor.tool == "rotate_3d":
+            if event.button() == Qt.LeftButton and self.editor.is_3d():
+                self.editor.reset_view_3d()
+            return
         pt = self.to_page(event.position())
         target = self.editor.scene.hit_test(pt)
         if target and target[0] == "annot" and self.editor.annotation(target[1]).get("type") == "text":
@@ -565,6 +597,7 @@ class GraphEditor(QWidget):
         self.export_dpi = prefs.default_export_dpi()
         self._scene = None
         self._last_zoom = None
+        self._was_3d = self.is_3d()
         self.overlays = []
 
         layout = QVBoxLayout(self)
@@ -626,6 +659,13 @@ class GraphEditor(QWidget):
         if graph is not self.graph:
             return
         self._invalidate()
+        if self.is_3d() != self._was_3d:
+            # Plot type changes, in Properties or by Undo, turn the Rotate 3D command on or off.
+            self._was_3d = not self._was_3d
+            if not self._was_3d and self.tool == "rotate_3d":
+                self.set_tool("pointer")
+                self.view.setCursor(Qt.ArrowCursor)
+            self.main_window.commands.refresh()
         # The page is not in the Selection list (a click on the blank page selects it), so a graph change keeps it.
         if self.target != ("page",) and self.target not in [t for _, t in self.targets()]:
             self.target = ("frame",)
@@ -742,6 +782,49 @@ class GraphEditor(QWidget):
                 return False
             new[source] = rng
         return self.set_ranges(new) if new else False
+
+    def is_3d(self):
+        """True for a graph with a 3D box: the 3D Surface and the 3D kinds."""
+        spec = self.graph.settings.get("stat_plot")
+        return isinstance(spec, dict) and spec.get("kind") in st.KINDS_3D
+
+    def tilt_limits(self):
+        """(lowest, highest) tilt in degrees that still changes the view."""
+        return tilt_limits(self.scene.frame)
+
+    def set_view_3d(self, turn, tilt, key=None, text="Rotate 3D view", limits=None):
+        """Set the turn and tilt of the 3D view in degrees from the default view. The tilt is cut to `limits`
+        (default: `tilt_limits()`). A drag passes the same `key` for all its moves, so it is one undo step."""
+        low, high = limits or self.tilt_limits()
+        turn = round(turn % 360.0, 2) % 360.0
+        tilt = min(max(round(tilt, 2), low), high)
+
+        def fn(s):
+            if turn == 0.0 and tilt == 0.0:
+                s.pop("view_3d", None)
+            else:
+                # A saved file can hold anything under this key, so the value is replaced as a whole.
+                s["view_3d"] = {"turn": turn, "tilt": tilt}
+        return self._use_project_undo(self.edit(text, fn, key))
+
+    def reset_view_3d(self):
+        return self._use_project_undo(self.edit("Reset 3D view", lambda s: s.pop("view_3d", None)))
+
+    def set_floor_grid(self, on):
+        """Show or hide the floor grid of the 3D box. On is the default, so it is stored only when off."""
+        def fn(s):
+            if on:
+                s.pop("floor_grid_3d", None)
+            else:
+                s["floor_grid_3d"] = False
+        return self._use_project_undo(self.edit("Show floor grid" if on else "Hide floor grid", fn))
+
+    def _use_project_undo(self, changed):
+        """In the Overview, Undo and Redo follow the project stack for this edit, as for a change of plot type."""
+        overview = getattr(self.parentWidget(), "use_project_undo", None)
+        if changed and callable(overview) and not getattr(self.parentWidget(), "project_undo", True):
+            overview()
+        return changed
 
     def has_masked_points(self):
         return any(bool(s.get("masked")) for s in self.graph.settings.get("series", []) if isinstance(s, dict))
@@ -1239,7 +1322,8 @@ def install(window):
     group = QActionGroup(window)
     group.setExclusive(True)
     for cid, text, icon, tool, tip in TOOLS:
-        reg(Command(cid, text, icon, "", tip, call(lambda ed, t=tool: ed.set_tool(t)), in_graph))
+        enabled = (lambda: in_graph() and _graph_editor(window).is_3d()) if tool == "rotate_3d" else in_graph
+        reg(Command(cid, text, icon, "", tip, call(lambda ed, t=tool: ed.set_tool(t)), enabled))
         action = window.commands.action(cid)
         action.setCheckable(True)
         group.addAction(action)
@@ -1289,7 +1373,7 @@ def install(window):
     window.commands.action("plot.picker").changed.connect(lambda: plot_button.setText("Plot"))
     window.add_toolbar_separator("book")
 
-    for cid in ("graph.pointer", "graph.pan_scale", "graph.zoom_box", "graph.data_reader",
+    for cid in ("graph.pointer", "graph.pan_scale", "graph.zoom_box", "graph.rotate_3d", "graph.data_reader",
                 "graph.mask_points", "graph.unmask_points", "graph.rescale", "graph.rescale_x", "graph.rescale_y"):
         _tool_button(window, cid)
     window.add_toolbar_separator("graph")

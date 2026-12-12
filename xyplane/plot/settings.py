@@ -15,6 +15,8 @@ Keys (all optional, missing keys take the defaults below):
     their layer with `layer`. Without this key only layers[0] is drawn and series on other layers are ignored.
   annotations [{id, type, name, ...}]
   stat_plot {kind, columns: [column id, ...], report}  Statistical graph inputs. Report plots use analysis output.
+  view_3d {turn, tilt}  Degrees from the default view of a 3D graph. Missing or 0, 0 is the default view.
+  floor_grid_3d  False hides the floor grid of a 3D graph. Missing is on.
 An axis of layer n > 0 is named like its layer-0 axis plus the number n + 1 ("y2", "x3"). Its options are the
 `{x,y,top,right}_*` keys of layers[n].
 """
@@ -23,6 +25,8 @@ import copy
 import uuid
 
 PT_PER_MM = 72.0 / 25.4
+# The stat_plot kinds that draw a 3D box (see xyplane.plot.render.Box3D).
+KINDS_3D = ("surface", "scatter-3d", "bars-3d", "trajectory-3d", "vector-3d", "waterfall-3d")
 
 PALETTE = ("#515151", "#F14040", "#1A6FDF", "#37AD6B", "#B177DE", "#CC9900",
            "#00CBCC", "#7D4E4E", "#8E8E00", "#FB6501", "#6699CC", "#6FB802")

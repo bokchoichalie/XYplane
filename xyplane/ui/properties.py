@@ -25,6 +25,7 @@ from xyplane.plot import settings as st
 from xyplane.plot.data import ColumnIndex, resolve
 from xyplane.plot.render import _draw_markers, _pen
 from xyplane.plot import kinds as plot_kinds
+from xyplane.plot.kinds import three_d
 from xyplane.plot.statistical import is_stat_kind
 from xyplane.ui import theme
 from xyplane.ui.color_picker import COLOR_PRESETS, ColorPalette, ColorPicker, preset_colors
@@ -866,11 +867,16 @@ class PropertiesPanel(QWidget):
             kind = self._registered_kind()
         layout = st.active_layout(self.editor.graph.settings)
         # The layout decides which axes follow another axis and which sections the Frame has.
-        return (t, kind, layout["kind"] if layout else None)
+        return (t, kind, layout["kind"] if layout else None, t[0] == "frame" and self._is_surface())
 
     def _registered_kind(self):
         spec = self.editor.graph.settings.get("stat_plot")
         return plot_kinds.get(spec.get("kind")) if isinstance(spec, dict) else None
+
+    def _is_surface(self):
+        """The 3D Surface is a statistical kind that no kind module registers, so the Frame adds its section here."""
+        spec = self.editor.graph.settings.get("stat_plot")
+        return isinstance(spec, dict) and spec.get("kind") == "surface"
 
     def _rebuild(self, key):
         target, kind = key[:2]
@@ -927,6 +933,8 @@ class PropertiesPanel(QWidget):
                 out.append(("Layout", self._layout))
             if kind is not None and kind.sections is not None:
                 out += list(kind.sections(self.editor))
+            elif self._is_surface():
+                out.append(("3D Surface", lambda s: three_d.view_rows(s, self.editor)))
             return out
         if k == "axis":
             ax = target[1]

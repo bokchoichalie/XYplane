@@ -40,6 +40,7 @@ Plot,Line + Symbol,선 + 점,Line_and_Symbol.svg
 Plot,Column,세로 막대,Column.svg
 Graph Tools,Pointer,선택,Pointer.svg
 Graph Tools,Zoom,확대,Zoom.svg
+Graph Tools,Rotate 3D,3D 돌리기,Rotate_3D.svg
 Graph Tools,Pan and Scale,이동과 축 배율,Pan_and_Scale.svg
 Graph Tools,Rescale,축 범위 맞춤,Rescale.svg
 Graph Tools,Rescale X,X축 범위 맞춤,Rescale_X.svg

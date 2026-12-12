@@ -1,8 +1,8 @@
 """Heatmap and the five 3D kinds that share the oblique view of the 3D Surface.
 
-Every 3D kind draws in the unit cube that `surface_projection` maps to the frame, so a Surface, a 3D Scatter and
-a 3D Bars graph have the same axis box, tick positions and color key. The axes of the graph stay hidden
-(`axes="none"`) and each kind draws the box itself.
+Every 3D kind draws in the unit cube that `Box3D` (xyplane.plot.render) maps to the frame, so a Surface, a 3D Scatter
+and a 3D Bars graph have the same axis box, tick positions and color key, and turn together with
+Graph.settings["view_3d"]. The axes of the graph stay hidden (`axes="none"`) and each kind draws the box itself.
 """
 
 import numpy as np
@@ -10,13 +10,12 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPolygonF
 
 from xyplane.plot import kinds, scale as sc, statistical
-from xyplane.plot.render import (TextItem, draw_arrow_head, draw_height_key, draw_markers, height_color,
-                                 make_pen, surface_projection)
+from xyplane.plot.render import (Box3D, draw_arrow_head, draw_box_back, draw_box_front, draw_height_key,
+                                 draw_markers, height_color, make_pen, view_3d_numbers)
 
 MAX_CELLS = 250_000
 MAX_BARS = 20_000
 MAX_CURVES = 200
-BOX_COLOR = "#617181"
 NEEDS_XYZ = "Needs numeric X, Y and Z columns."
 NEEDS_VECTOR = "Needs numeric X, Y and Z columns (a second X, Y and Z set gives the end points)."
 NEEDS_HEATMAP = "Needs a Z column."
@@ -127,10 +126,12 @@ def _rows(columns, keep_gaps=False):
 # The 3D box
 
 class View:
-    """Data values to page pt in the oblique view of the 3D Surface."""
+    """Data values to page pt in the view of the 3D Surface. `view` is Graph.settings["view_3d"]."""
 
-    def __init__(self, frame, ranges):
-        self.project = surface_projection(frame)
+    def __init__(self, frame, ranges, view=None, floor_grid=True):
+        self.box = Box3D(frame, view)
+        self.floor_grid = floor_grid
+        self.project = self.box.project
         self.ranges = ranges
 
     def units(self, x, y, z):
@@ -139,10 +140,15 @@ class View:
     def point(self, x, y, z):
         return self.project(*self.units(x, y, z))
 
-    def depth(self, x, y):
-        """Larger is farther: the view looks toward increasing Y and decreasing X."""
+    def depth(self, x, y, z=None):
+        """Larger is farther. Without `z` the point is at the middle of the box height."""
         u, v = unit(x, *self.ranges[0]), unit(y, *self.ranges[1])
-        return v - u
+        w = 0.5 if z is None else unit(z, *self.ranges[2])
+        return self.box.depth(u, v, w)
+
+
+def _view(scene, g):
+    return View(scene.frame, g["ranges"], getattr(scene, "view_3d", None), getattr(scene, "floor_grid", True))
 
 
 def _geometry(ranges, **extra):
@@ -150,35 +156,52 @@ def _geometry(ranges, **extra):
 
 
 def _box_back(p, view):
-    p.setPen(make_pen(BOX_COLOR, 0.75))
-    origin = QPointF(*view.project(0, 0, 0))
-    for u, v, w in ((1, 0, 0), (0, 0, 1)):
-        p.drawLine(origin, QPointF(*view.project(u, v, w)))
+    draw_box_back(p, view.box, view.floor_grid)
 
 
 def _box_front(p, scene, view, g):
-    """The far foot edge, tick labels and axis titles. The positions match the 3D Surface."""
-    p.setPen(make_pen(BOX_COLOR, 0.75))
-    p.drawLine(QPointF(*view.project(1, 0, 0)), QPointF(*view.project(1, 1, 0)))
-    for i, (a, b) in enumerate(((1, 0), (0, 1))):
-        lo, hi = view.ranges[i]
-        # The Y axis stands at the right foot of the box where its labels stay visible.
-        u0, v0 = (0, 0) if i == 0 else (1, 0)
-        for frac in (0, 0.5, 1):
-            px, py = view.project(u0 + a * frac, v0 + b * frac, 0)
-            TextItem(f"{lo + (hi - lo) * frac:.4g}", px + (5 if b else 0), py + (0 if b else 4), 10,
-                     "ml" if b else "tc").draw(p)
-        px, py = view.project(u0 + a * 0.5, v0 + b * 0.5, 0)
-        TextItem(scene.statistical.titles[i], px + (18 if b else 0), py + (12 if b else 17), 12, "tc").draw(p)
-    lo, hi = view.ranges[2]
-    for frac in (0, 0.5, 1):
-        px, py = view.project(0, 0, frac)
-        TextItem(f"{lo + (hi - lo) * frac:.4g}", px - 5, py, 10, "mr").draw(p)
-    # The Z title stands above the Z axis, so it is there when the color key is off.
-    px, py = view.project(0, 0, 1)
-    TextItem(g["z_title"], px - 5, py - 14, 12, "bl").draw(p)
+    """The tick labels and axis titles. The positions match the 3D Surface. The Z title stands above
+    the Z axis, so it is there when the color key is off."""
+    draw_box_front(p, view.box, view.ranges, scene.statistical.titles, g["z_title"])
     if g.get("key"):
         draw_height_key(p, scene, *g["key"])
+
+
+# Properties
+
+def view_rows(s, editor):
+    """The View rows of a 3D kind: Turn and Tilt in degrees from the default view, and a button back to it."""
+    def values():
+        turn, tilt = view_3d_numbers(editor.graph.settings.get("view_3d"))
+        low, high = editor.tilt_limits()
+        return turn, min(max(tilt, low), high)
+
+    def put(label, index):
+        def apply(v):
+            turn, tilt = values()
+            new = [turn, tilt]
+            new[index] = float(v)
+            editor.set_view_3d(*new, key=("set", "view_3d", label), text=f"Change {label}")
+        return apply
+    s.heading("View")
+    s.num("Turn", lambda: values()[0], put("Turn", 0), -360.0, 360.0, 1.0, 1, "°")
+    low, high = editor.tilt_limits()
+    s.num("Tilt", lambda: values()[1], put("Tilt", 1), round(low - 0.05, 1), round(high + 0.05, 1), 1.0, 1, "°")
+    s.button("Reset view", lambda: editor.reset_view_3d())
+    s.check("Floor grid", lambda: editor.graph.settings.get("floor_grid_3d", True) is not False,
+            lambda on: editor.set_floor_grid(bool(on)), "Show")
+
+
+def _with_view(sections):
+    """`sections` of a kind with the View rows added after its own rows."""
+    def wrapped(editor):
+        ((name, build),) = sections(editor)
+
+        def build_all(s):
+            build(s)
+            view_rows(s, editor)
+        return [(name, build_all)]
+    return wrapped
 
 
 # Kinds
@@ -210,7 +233,7 @@ def _prepare_scatter(spec, columns):
 
 
 def _draw_scatter(p, scene, g):
-    view, o = View(scene.frame, g["ranges"]), g["options"]
+    view, o = _view(scene, g), g["options"]
     a = g["points"]
     sx, sy = view.point(a[:, 0], a[:, 1], a[:, 2])
     w = unit(a[:, 2], *g["ranges"][2])
@@ -220,7 +243,7 @@ def _draw_scatter(p, scene, g):
         p.setPen(make_pen("#B8C5D2", 0.5))
         for i in range(len(a)):
             p.drawLine(QPointF(sx[i], sy[i]), QPointF(fx[i], fy[i]))
-    for i in np.argsort(-view.depth(a[:, 0], a[:, 1]), kind="stable"):
+    for i in np.argsort(-view.depth(a[:, 0], a[:, 1], a[:, 2]), kind="stable"):
         color = height_color(w[i]).name() if o["color_by_height"] else o["color"]
         draw_markers(p, [sx[i]], [sy[i]], "square", o["size"], color)
     _box_front(p, scene, view, g)
@@ -252,24 +275,52 @@ def _prepare_bars(spec, columns):
     return data
 
 
+# Shade (QColor.darker factor) of each bar face by its outward normal, whichever way the view is turned.
+FACE_SHADE = {(0, -1, 0): 112, (1, 0, 0): 135, (0, 0, 1): 100, (0, 1, 0): 118, (-1, 0, 0): 128, (0, 0, -1): 145}
+
+
+def visible_normals(box):
+    """The outward normals of the three faces of a bar that face the camera: the Y side, the X side and the
+    top or bottom. A face is visible when its normal points toward the camera, where the depth gets smaller."""
+    middle = box.depth(0.5, 0.5, 0.5)
+
+    def toward(dx, dy, dz):
+        return box.depth(0.5 + dx, 0.5 + dy, 0.5 + dz) - middle < 0
+    return [(0, -1 if toward(0, -1, 0) else 1, 0), (1 if toward(1, 0, 0) else -1, 0, 0),
+            (0, 0, 1 if toward(0, 0, 1) else -1)]
+
+
+def bar_face(normal, x0, x1, y0, y1, z0, z1):
+    """The four corners of the face of the bar box x0..x1, y0..y1, z0..z1 that has this outward normal."""
+    nx, ny, nz = normal
+    if nx:
+        x = x1 if nx > 0 else x0
+        return [(x, y0, z0), (x, y1, z0), (x, y1, z1), (x, y0, z1)]
+    if ny:
+        y = y1 if ny > 0 else y0
+        return [(x0, y, z0), (x1, y, z0), (x1, y, z1), (x0, y, z1)]
+    z = z1 if nz > 0 else z0
+    return [(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)]
+
+
 def _draw_bars(p, scene, g):
-    view, o = View(scene.frame, g["ranges"]), g["options"]
+    view, o = _view(scene, g), g["options"]
     bx, by, bz = g["bars"]
     hx, hy = bar_footprint(g["xs"], o["bar_width"]), bar_footprint(g["ys"], o["bar_width"])
     zlo, zhi = g["ranges"][2]
     base = min(max(0.0, zlo), zhi)
     _box_back(p, view)
     p.setPen(make_pen("#0B2242", 0.5))
-    for i in np.argsort(-view.depth(bx, by), kind="stable"):
+    faces = visible_normals(view.box)
+    # Bars stand on the same level, so the footprints decide which bar is in front. A tall bar far behind must not
+    # be painted over a short bar in front of it.
+    for i in np.argsort(-view.depth(bx, by, np.full(len(bx), base)), kind="stable"):
         x, y, z = bx[i], by[i], bz[i]
         color = height_color(float(unit(z, zlo, zhi))) if o["color_by_height"] else QColor(o["color"])
-        x0, x1, y0, y1 = x - hx, x + hx, y - hy, y + hy
-        # Faces toward the viewer: the front (low Y), the right (high X) and the top.
-        for corners, shade in (([(x0, y0, base), (x1, y0, base), (x1, y0, z), (x0, y0, z)], 112),
-                               ([(x1, y0, base), (x1, y1, base), (x1, y1, z), (x1, y0, z)], 135),
-                               ([(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)], 100)):
-            p.setBrush(color.darker(shade))
-            p.drawPolygon(QPolygonF([QPointF(*view.point(*c)) for c in corners]))
+        box = (x - hx, x + hx, y - hy, y + hy, min(base, z), max(base, z))
+        for normal in faces:
+            p.setBrush(color.darker(FACE_SHADE[normal]))
+            p.drawPolygon(QPolygonF([QPointF(*view.point(*c)) for c in bar_face(normal, *box)]))
     _box_front(p, scene, view, g)
 
 
@@ -294,7 +345,7 @@ def _prepare_trajectory(spec, columns):
 
 
 def _draw_trajectory(p, scene, g):
-    view, o = View(scene.frame, g["ranges"]), g["options"]
+    view, o = _view(scene, g), g["options"]
     a, ok = g["points"], g["ok"]
     sx, sy = view.point(a[:, 0], a[:, 1], a[:, 2])
     w = unit(a[:, 2], *g["ranges"][2])
@@ -335,13 +386,14 @@ def _prepare_vector(spec, columns):
 
 
 def _draw_vector(p, scene, g):
-    view, o = View(scene.frame, g["ranges"]), g["options"]
+    view, o = _view(scene, g), g["options"]
     s, e = g["start"], g["end"]
     sx, sy = view.point(s[:, 0], s[:, 1], s[:, 2])
     ex, ey = view.point(e[:, 0], e[:, 1], e[:, 2])
     low, high = g["length"].min(), g["length"].max()
     _box_back(p, view)
-    for i in np.argsort(-view.depth(s[:, 0], s[:, 1]), kind="stable"):
+    for i in np.argsort(-view.depth((s[:, 0] + e[:, 0]) / 2, (s[:, 1] + e[:, 1]) / 2,
+                                    (s[:, 2] + e[:, 2]) / 2), kind="stable"):
         color = height_color(float(unit(g["length"][i], low, high))).name() if o["color_by_length"] else o["color"]
         tail, tip = QPointF(sx[i], sy[i]), QPointF(ex[i], ey[i])
         p.setPen(make_pen(color, o["line_width"], cap=Qt.RoundCap))
@@ -382,11 +434,12 @@ def _prepare_waterfall(spec, columns):
 
 
 def _draw_waterfall(p, scene, g):
-    view, o = View(scene.frame, g["ranges"]), g["options"]
+    view, o = _view(scene, g), g["options"]
     floor = g["ranges"][2][0]
     _box_back(p, view)
-    # Far curves (high Y) paint first, and a white fill under each curve hides what stands behind it.
-    for level, x, z in sorted(g["curves"], key=lambda c: -c[0]):
+    # Far curves paint first, and a white fill under each curve hides what stands behind it.
+    middle = sum(g["ranges"][0]) / 2
+    for level, x, z in sorted(g["curves"], key=lambda c: -float(view.depth(middle, c[0], floor))):
         sx, sy = view.point(x, np.full(len(x), level), z)
         if o["fill"] and len(x) > 1:
             fx, fy = view.point(x[[-1, 0]], np.full(2, level), np.full(2, floor))
@@ -508,7 +561,7 @@ for _kind, _needs, _inputs, _prepare, _draw, _defaults, _option_rows, _title in 
      "3D Waterfall"),
 ):
     kinds.register(kinds.PlotKind(_kind, _needs, _inputs, _prepare, _draw, axes="none", options=dict(_defaults),
-                                  sections=kinds.properties_section(_title, _defaults, _option_rows)))
+                                  sections=_with_view(kinds.properties_section(_title, _defaults, _option_rows))))
 
 kinds.register(kinds.PlotKind("heatmap", NEEDS_HEATMAP, heatmap_inputs, _prepare_heatmap, _draw_heatmap,
                               options=dict(HEATMAP_OPTIONS), sections=_heatmap_sections))
