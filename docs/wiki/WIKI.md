@@ -47,6 +47,7 @@
 | 9 | 새 그래프 종류 임시 정의 확인 | done | 사용자가 정함(d44). 3D는 Rotate 3D 도구를 더한다. |
 | 9 | Rotate 3D 도구 | done | 그래프 도구 막대 Rotate 3D. 끌면 turn/tilt, 더블클릭 리셋, Properties View 줄. 기본 그림은 예전과 같다. |
 | 9 | 3D 축 한 꼭짓점과 바닥 격자 | done | X, Y, Z 축이 가장 왼쪽 바닥 꼭짓점에서 만난다. 뒤쪽 축 라벨은 앞 모서리에. 바닥 격자 기본 켬(Properties Floor grid). |
+| 9 | 탄성계수 분석 | done | Analyze ▸ Materials ▸ Elastic Modulus. Fit, Chord, Tangent. 열 단위 읽기, 하중–변위 변환. 기본 구간 없음(d47). |
 | 9 | Windows 수동 확인 | todo | 125%·150% DPI, 모니터 이동, 탭 드래그와 Esc, 자격 증명 관리자 실제 저장, exe 빌드·실행. |
 
 ## 결정
@@ -97,6 +98,7 @@
 | d42 | 보드 | Free의 창은 작업 공간 가장자리나 다른 창 가장자리에서 8 px 안이면 붙는다. 가장자리에 붙지 않으면 8 px 격자에 붙는다(Alt로 끔). 작업 공간(보이는 영역) 밖으로 나가지 않는다. |
 | d43 | 화면 | 떨어진 창도 ANALYSIS 패널과 상태 줄을 가진다. 상태 메시지와 분석 미리보기는 활성 창으로 간다. 선택판 머리줄은 열 칩과 Options 영역을 둔다. 페이지 막대는 약 695 px에서 형식 드롭다운, 약 570 px에서 Page… 팝오버로 접는다. |
 | d45 | 그래프 종류 | Rotate 3D 도구(그래프 도구 막대, Zoom 뒤): 3D Surface와 3D 5종에서만 켜진다. 가로 끌기 turn, 세로 끌기 tilt, 한 번 끌기가 Undo 한 단계, 더블클릭은 기본 보기. settings["view_3d"] = {turn, tilt}(기본 대비 차이, 도). 전체 앙각은 −89°…89°. Properties에 View 줄(Turn, Tilt, Reset view). 기본 그림은 예전 고정 사선 투영과 같다. 돌린 보기에서 겹치는 눈금 숫자는 뺀다. |
+| d47 | 분석 | Analyze ▸ Materials ▸ Elastic Modulus: Fit(구간 회귀), Chord(현계수), Tangent(접선계수). 기본 구간은 두지 않고 사용자가 From X, To X를 넣는다. 최고 응력까지의 오르는 부분만 쓴다. 열 단위를 읽고, 하중–변위는 단면적과 표점 길이로 바꾼다. 결과 GPa 또는 MPa. Assistant 연결은 다음에 한다. |
 | d46 | 그래프 종류 | 3D 축: X, Y, Z 축은 화면에서 가장 왼쪽인 바닥 꼭짓점 하나에서 만나고, 돌리면 함께 옮겨 간다. 축 선과 바닥 격자는 데이터 뒤에 그린다. 뒤쪽 모서리를 지나는 바닥 축의 라벨은 나란한 앞 모서리(상자 윤곽)에 쓴다. 바닥 격자는 기본으로 켜고 Properties Floor grid로 끈다(settings["floor_grid_3d"] = False). |
 
 ### 남은 결정
@@ -170,3 +172,4 @@
 - 검토 2회. 전체 offscreen 테스트 1229개 통과.
 - 남은 결정 3을 정했다(d44). 3D 그래프에 Rotate 3D 도구(d45). 검토 후 3D Bars 면과 순서, Undo, 도구 켜짐, 라벨 겹침 수정. 전체 offscreen 테스트 1423개 통과.
 - 3D 축을 한 꼭짓점에 모으고 바닥 격자를 더했다(d46). 전체 offscreen 테스트 1433개 통과.
+- Analyze ▸ Materials ▸ Elastic Modulus를 더했다(d47). 계산 `xyplane/calc/materials.py`, 테스트 `tests/calc/test_materials.py`, `tests/test_materials_ui.py`.

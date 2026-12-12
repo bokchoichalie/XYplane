@@ -70,6 +70,7 @@
 - 목업 남은 차이와 그래프 종류를 마쳤다. 계열 Drop lines, Columns 방향·쌓기, Border, Add error columns to every series(`plot/settings.py`, `data.py`, `render.py`, `ui/properties.py`). 선택판 열 칩과 Options(`picker.py`). Settings 창 Remember key·Forget key(`settings_dialog.py`). 페이지 막대 세 단계 접기(`graph.py`). 시작할 때 마지막 프로젝트 다시 열기(`app.py`). Free 가장자리 붙기(`board.py`). 떨어진 창의 ANALYSIS·상태 줄(`mainwindow.py`, `analysis_panel.py`, `statusbar.py`). 선택판 53종을 모두 그린다: 종류 등록소 `plot/kinds/`(`stats.py`, `three_d.py`, `special.py`, `parallel.py`)와 여러 축 레이아웃 `plot/layout.py`. 검토 2회 후 전체 offscreen 테스트 **1229개** 통과.
 - `DESIGN.md` 남은 결정 3을 사용자와 정했다. 3D 그래프에 Rotate 3D 도구를 더했다(`plot/render.py` `Box3D`, `plot/kinds/three_d.py`, `ui/graph.py`, `ui/properties.py`, 아이콘 `icons/ui24/Rotate_3D.svg`). 기본 그림은 예전 고정 사선 투영과 같고, 끌면 턴테이블 정사영으로 돌아간다. 검토 후 3D Bars 면 선택과 그리는 순서, Undo 병합, 도구 켜짐 갱신, Overview Undo, 라벨 겹침을 고쳤다. 전체 offscreen 테스트 **1423개** 통과.
 - 3D 축을 가장 왼쪽 바닥 꼭짓점 하나에 모았다(`Box3D._plan`). 뒤쪽 모서리를 지나는 바닥 축의 라벨은 나란한 앞 모서리에 쓴다. 바닥 격자를 기본으로 켜고 Properties의 Floor grid로 끈다(`floor_grid_3d`). 기본 그림은 Y 축 선과 바닥 격자, 꼭짓점 숫자 세 개 자리만 예전과 다르다. 전체 offscreen 테스트 **1433개** 통과.
+- Analyze ▸ Materials ▸ Elastic Modulus를 더했다(`calc/materials.py`, `ui/analysis_ops.py` `materials.modulus`). Fit, Chord, Tangent 세 방법, 열 단위 읽기, 하중–변위 변환. 기본 구간은 없고 사용자가 X 구간을 넣는다. Assistant 연결은 아직이다.
 
 ### 이어서 할 일
 
@@ -196,7 +197,8 @@
 ## 7. 남은 결정
 
 - 개발용 Python을 Store판에서 일반 설치판으로 바꿀지(`DESIGN.md` 남은 결정 2).
-- 새 그래프 종류의 임시 정의, 3D 보기 각도와 글자 크기, Free 격자 스냅(`DESIGN.md` 남은 결정 3).
+- 그래프 기본 서식: 기호 모양 순서, 선 그래프 첫 색(위키 o1).
+- 로컬 모델의 제품 탑재(6절 E1 제품 탑재).
 
 ## 8. 알려진 작은 문제
 

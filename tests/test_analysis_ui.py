@@ -66,7 +66,9 @@ def value_of(sh, key_column, key, value_column):
 
 def test_install_fills_menus(window):
     analyze = {a.text(): [i.text() for i in a.menu().actions()] for a in window.menu("Analyze").actions()}
-    assert list(analyze) == ["Recent", "Fitting", "Signal", "Calculus", "Peaks", "Curves", "Data Reduction"]
+    assert list(analyze) == ["Recent", "Fitting", "Signal", "Calculus", "Peaks", "Curves", "Data Reduction",
+                             "Materials"]
+    assert analyze["Materials"] == ["Elastic Modulus…"]
     assert analyze["Fitting"] == ["Linear Fit\u2026", "Polynomial Fit\u2026", "Nonlinear Fit\u2026", "User Function Fit\u2026",
                                   "Multiple Regression\u2026", "Global Fit\u2026", "Simulate Curve\u2026"]
     assert analyze["Signal"][:3] == ["Smooth\u2026", "FFT\u2026", "IFFT\u2026"] and "Envelope\u2026" in analyze["Signal"]

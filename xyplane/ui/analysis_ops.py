@@ -11,7 +11,8 @@ from scipy.interpolate import CubicSpline
 from scipy.signal import hilbert
 
 from xyplane.calc import analysis as calc_analysis
-from xyplane.calc import fitter, hypotest, multivariate, peaks, regress, signals, stats
+from xyplane import units
+from xyplane.calc import fitter, hypotest, materials, multivariate, peaks, regress, signals, stats
 from xyplane.ui.analysis_core import AnalysisError, Curve, Field, Input, Op, Result
 from xyplane.ui.doe_ops import DOE_OPS, DOE_ORDER
 from xyplane.ui.reliability_ops import RELIABILITY_OPS, RELIABILITY_ORDER
@@ -624,6 +625,70 @@ def _run_fwhm(inp, p):
              ("Height", [r["height"] for r in res]), ("FWHM", [r["fwhm"] for r in res]),
              ("Start X", [r["x1"] for r in res]), ("End X", [r["x2"] for r in res])]
     return Result(items, note=f"FWHM of {len(res)} peaks in {inp['y'].name}")
+
+
+# Materials
+
+def _or_none(value):
+    """None for NaN, so a value that does not exist for the method (R² of a chord) stays blank."""
+    return None if np.isnan(value) else value
+
+
+def _unit_factor(choice, col, group):
+    """The factor from the values of `col` to the base unit of `group`. "auto" reads the unit of the column."""
+    if choice != "auto":
+        return units.UNITS[choice].factor
+    unit = units.UNITS.get((col.unit or "").strip())
+    if unit is None or unit.group != group:
+        raise AnalysisError(f"Column {col.name} has no {group.lower()} unit. Choose the unit.")
+    return unit.factor
+
+
+def _run_modulus(inp, p):
+    x, y = xy_values(inp)
+    xcol, ycol = inp.get("x"), inp["y"]
+    if xcol is None:
+        raise AnalysisError("Choose the strain column as X.")
+    load = p["data"] == "load"
+    xf = _unit_factor(p["disp_unit"] if load else p["strain_unit"], xcol, "Length" if load else "Strain")
+    yf = _unit_factor(p["load_unit"] if load else p["stress_unit"], ycol, "Force" if load else "Stress")
+    if load:
+        if not p["area"] or p["area"] <= 0:
+            raise AnalysisError("Enter the cross-section area.")
+        if not p["gauge"] or p["gauge"] <= 0:
+            raise AnalysisError("Enter the gauge length.")
+        # Displacement over the gauge length is the strain; load over the area is the stress (mm and mm² to SI).
+        xf, yf = xf / (p["gauge"] * 1e-3), yf / (p["area"] * 1e-6)
+    method = p["method"]
+    if method == "tangent":
+        if p["at"] is None:
+            raise AnalysisError("Enter the X of the tangent point.")
+    elif p["x1"] is None or p["x2"] is None:
+        raise AnalysisError("Enter the X range: From X and To X.")
+    strain, stress = x * xf, y * yf
+    try:
+        if method == "fit":
+            r = materials.modulus_fit(strain, stress, p["x1"] * xf, p["x2"] * xf, p["origin"])
+        elif method == "chord":
+            r = materials.modulus_chord(strain, stress, p["x1"] * xf, p["x2"] * xf)
+        else:
+            r = materials.modulus_tangent(strain, stress, p["at"] * xf, p["points"])
+    except ValueError as e:
+        raise AnalysisError(str(e)) from None
+    out = p["out_unit"]
+    scale = units.UNITS[out].factor
+    start, end = r["start"] / xf, r["end"] / xf
+    name = ycol.name
+    label = dict(materials.METHODS)[method]
+    text = f"E = {r['modulus'] / scale:.4g} {out} ({label}, X {start:.4g} to {end:.4g}) of {name}"
+    items = [(f"Modulus ({out})", r["modulus"] / scale), ("Intercept (Y units)", r["intercept"] / yf),
+             ("R-Square", _or_none(r["r2"])), ("Points", r["n"]), (f"Standard Error ({out})", _or_none(r["se"] / scale)),
+             ("From X", start), ("To X", end)]
+    line_x = np.linspace(start, end, 50)
+    line_y = (r["modulus"] * line_x * xf + r["intercept"]) / yf
+    return Result(_kv(items, "Item", "Value"),
+                  [Curve(f"{name}_Modulus", line_y, line_x, f"{name}_ModulusX", f"{label} modulus line of {name}",
+                         text)], text)
 
 
 # More curves
@@ -1377,6 +1442,31 @@ _OPS = (
        (Input("y", "Data", "num"), Input("fa", "Factor A", "any"), Input("fb", "Factor B", "any")),
        (_ALPHA, Field("interaction", "Include interaction", "bool", True)),
        tables=True, tip="Effect of two factors on one data column"),
+    Op("materials.modulus", "Elastic Modulus", ("Analyze", "Materials"), "Modulus", _run_modulus,
+       (Input("x", "Strain (X)", "x"), Input("y", "Stress (Y)", "num")),
+       (Field("data", "Data", "choice", "stress", (("stress", "Stress-strain"), ("load", "Load-displacement"))),
+        Field("strain_unit", "Strain unit", "choice", "auto", (("auto", "From column"), ("%", "%"), ("mm/mm", "mm/mm")),
+              when=("data", ("stress",))),
+        Field("stress_unit", "Stress unit", "choice", "auto",
+              (("auto", "From column"), ("Pa", "Pa"), ("kPa", "kPa"), ("MPa", "MPa"), ("GPa", "GPa")),
+              when=("data", ("stress",))),
+        Field("disp_unit", "Displacement unit", "choice", "auto",
+              (("auto", "From column"), ("µm", "µm"), ("mm", "mm"), ("m", "m")), when=("data", ("load",))),
+        Field("load_unit", "Load unit", "choice", "auto", (("auto", "From column"), ("N", "N"), ("kN", "kN")),
+              when=("data", ("load",))),
+        _opt("area", "Cross-section area (mm²)", "", ("data", ("load",))),
+        _opt("gauge", "Gauge length (mm)", "", ("data", ("load",))),
+        Field("method", "Method", "choice", "fit", materials.METHODS,
+              tip="Fit: line through the points in the range. Chord: line between two points. Tangent: slope at "
+                  "one point"),
+        _opt("x1", "From X", "In the units of the X column", ("method", ("fit", "chord"))),
+        _opt("x2", "To X", "In the units of the X column", ("method", ("fit", "chord"))),
+        _opt("at", "At X", "In the units of the X column", ("method", ("tangent",))),
+        Field("points", "Points", "int", 5, lo=2, hi=1001, when=("method", ("tangent",)),
+              tip="Measured points nearest to At X"),
+        Field("origin", "Line through the origin", "bool", False, when=("method", ("fit",))),
+        Field("out_unit", "Result unit", "choice", "GPa", (("GPa", "GPa"), ("MPa", "MPa")))),
+       tables=True, curves=True, tip="Elastic modulus from the slope of a stress-strain curve"),
 )
 
 # The order of the menu items inside each submenu.
@@ -1389,6 +1479,7 @@ _ORDER = (
     "curve.average", "curve.merge", "curve.math", "curve.column_math", "curve.subtract_line", "curve.trace",
     "curve.interp2", "curve.interp3",
     "reduce.group", "reduce.even", "reduce.dup",
+    "materials.modulus",
     "stats.describe", "stats.row_stats", "stats.freq", "stats.discfreq", "stats.freq2d", "stats.dist",
     "curve.normalize",
     "stats.t1", "stats.t2", "stats.paired", "stats.normality", "stats.corr", "stats.grubbs", "stats.qtest",
@@ -1398,7 +1489,8 @@ _ORDER = (
 _BY_ID = {op.id: op for op in _OPS + DOE_OPS + RELIABILITY_OPS}
 assert sorted(_ORDER) == sorted(_BY_ID), "every operation needs a place in _ORDER"
 OPS = {op_id: _BY_ID[op_id] for op_id in _ORDER}
-SUBMENUS = {"Analyze": ("Recent", "Fitting", "Signal", "Calculus", "Peaks", "Curves", "Data Reduction"),
+SUBMENUS = {"Analyze": ("Recent", "Fitting", "Signal", "Calculus", "Peaks", "Curves", "Data Reduction",
+                        "Materials"),
             "Statistics": ("Recent", "Descriptive", "Tests", "ANOVA", "Multivariate"),
             "DOE": ("Recent", "Create Design", "Modify Design", "Analyze", "Plots", "Optimize"),
             "Reliability": ("Recent",)}

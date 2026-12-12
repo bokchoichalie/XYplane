@@ -298,13 +298,19 @@
 ### 분석 (Analyze, Statistics, DOE, Reliability 메뉴)
 - 범위: 이전 프로그램의 분석 기능을 모두 옮긴다. Matrix 기능은 넣지 않는다. Envelope는 새로 만든다.
 - 메뉴 배치와 분류 이름은 XYplane 기준으로 정한다. 다른 제품의 메뉴 배치를 따르지 않는다.
-- 하위 메뉴: Recent, Fitting, Signal, Calculus, Peaks, Curves, Data Reduction.
+- 하위 메뉴: Recent, Fitting, Signal, Calculus, Peaks, Curves, Data Reduction, Materials.
   - Fitting: Linear Fit, Polynomial Fit, Nonlinear Fit, Multiple Regression, Global Fit, Simulate Curve.
   - Signal: Smooth, FFT, IFFT, FFT Filter, Convolution, Deconvolution, Correlation, Interpolate, Baseline, Envelope.
   - Calculus: Integrate, Differentiate, Polygon Area.
   - Peaks: Find Peaks, Integrate Peaks, FWHM, Multi-peak Fit.
   - Curves: Average Curves, Merge Curves, Curve Math, Column Math, Subtract Line, Trace Interpolation, 2D/3D Interpolation.
   - Data Reduction: By Group, Evenly Spaced, Duplicate X.
+  - Materials: Elastic Modulus. 나중에 Offset Yield, Tensile Strength, Toughness를 같은 메뉴에 둔다.
+    - 입력: X 변형률, Y 응력. 단위는 열 단위(`%`, `mm/mm`; `Pa`, `kPa`, `MPa`, `GPa`)를 읽고, 없으면 Method에서 고른다. 하중–변위 데이터는 단면적(mm²)과 표점 길이(mm)로 응력과 변형률로 바꾼다.
+    - 방법: Fit(구간 안 점들의 최소제곱 직선, 원점 통과 선택), Chord(두 변형률에서 보간한 응력을 잇는 기울기), Tangent(지정점에 가장 가까운 측정점 N개의 직선).
+    - 기본 구간은 두지 않는다. 사용자가 From X, To X(Tangent는 At X)를 넣어야 계산한다. 구간 값은 X 열의 단위다.
+    - 최고 응력까지의 오르는 부분만 쓴다. 그 부분에서 변형률이 늘지 않으면 계산하지 않는다.
+    - 결과: 표(Modulus, 절편, R², 점 수, 기울기 표준오차, 쓴 구간)와 쓴 구간의 직선 곡선. 결과 단위는 GPa(기본) 또는 MPa.
   - 항목 이름과 나눔은 계산 코드를 옮길 때 실제 함수에 맞춰 고친다.
 - Statistics 메뉴: Recent, Descriptive(Descriptive Statistics, Row Statistics, Frequency Count, 2D Frequency, Distribution, Normalize), Tests(Hypothesis Test, Normality Test, Correlation, Outlier Test: Grubbs, Q test), ANOVA(One-way, Two-way), Multivariate(새로 만든다: PCA 점수·적재·바이플롯·스크리 그림, 계층 군집과 덴드로그램, K-means, 판별 분석 LDA, PLS 회귀, 상관 행렬과 산점도 행렬).
 - DOE 메뉴(새로 만든다): Create Design(Full Factorial, Fractional Factorial, Taguchi Array L4–L27, Central Composite, Box–Behnken), Modify Design(중심점 추가, 실행 순서 무작위화), Analyze(Factorial, Taguchi S/N 비: 망대·망소·망목, Response Surface 2차 모델), Plots(주효과, 교호작용, 효과 파레토, 등고선과 곡면), Optimize(최적 조건, desirability). 계획표는 인자와 수준 정보를 가진 Book으로 저장하고 분석 명령이 읽는다.
