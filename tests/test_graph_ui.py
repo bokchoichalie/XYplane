@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QFontMetrics
-from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QToolButton, QWidget
+from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QScrollArea, QToolButton, QWidget
 
 from xyplane.model import Book, Column, Folder, Graph, Project, Sheet
 from xyplane import plot, xypfile
@@ -537,6 +537,8 @@ def test_page_bar_puts_format_copy_left_and_export_settings_beside_copy(window):
     assert x(bar.format) - right(bar.formats) > 100
     assert right(bar.format) + bar.GAP == x(bar.dpi) and right(bar.dpi) + bar.GAP == x(bar.pixels)
     assert right(bar.pixels) + bar.GAP == x(bar.copy)
+    # Export sits from the right edge by the same gap as between Copy and Export.
+    assert bar.width() - right(bar.export) == x(bar.export) - right(bar.copy) == bar.GAP
 
 
 def test_export_from_editor(window, tmp_path):
@@ -942,6 +944,21 @@ def test_properties_section_buttons_do_not_overlap(window, width):
         assert props.chips.rect().contains(a), (width, i)
         for b in rects[i + 1:]:
             assert not a.intersects(b), (width, a, b)
+
+
+def test_scroll_bar_keeps_the_right_edge_of_the_fields(window):
+    ed = open_graph(window, graph_with_series(window, "B"))
+    props = ed.properties
+    props.setFixedWidth(280)
+    props.resize(280, 900)
+    props.show()
+    QApplication.processEvents()
+    assert props._body.contentsMargins().right() == 14
+    props.setFixedHeight(260)
+    QApplication.processEvents()
+    bar = props.findChild(QScrollArea).verticalScrollBar()
+    assert bar.maximum() > 0, props.height()
+    assert props._body.contentsMargins().right() == max(0, 14 - bar.sizeHint().width())
 
 
 def test_selection_has_no_page_and_shows_the_path(window):

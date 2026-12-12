@@ -9,7 +9,8 @@ from PySide6.QtCore import (
     QEvent, QMimeData, QObject, QPoint, QPointF, QRect, QRunnable, QSize, Qt, QThreadPool, QTimer, QUrl, Signal,
 )
 from PySide6.QtGui import (
-    QBrush, QColor, QCursor, QDesktopServices, QDrag, QFont, QGuiApplication, QIcon, QMouseEvent, QPainter, QPen,
+    QBrush, QColor, QCursor, QDesktopServices, QDrag, QFont, QFontMetrics, QGuiApplication, QIcon, QMouseEvent,
+    QPainter, QPen,
     QPixmap, QUndoCommand, QUndoStack,
 )
 from PySide6.QtWidgets import (
@@ -351,6 +352,7 @@ TAB_MIME = "application/x-xyplane-tab"
 MAX_TAB_AREAS = 4
 EDGE_FRACTION = 0.25
 DETACH_PX = 24
+TAB_TOP_GAP = 5
 SPLIT_EDGES = {"left": "left", "right": "right", "up": "top", "down": "bottom"}
 
 
@@ -374,18 +376,90 @@ def drop_zone(edge, size):
 
 
 class _TabBar(QTabBar):
+    """Draws each tab's icon and name like a Project tree row: a 16 px icon centered on the capital letters
+    and a fixed gap to the name. The style would center the name in the room left after the icon, which
+    gives a wider gap and an icon that sits higher than the text."""
+
     context_requested = Signal(int, QPoint)
     drag_requested = Signal(int)
+    PAD = 10
+    ICON = 16
+    ICON_GAP = 6
+    CLOSE = 18
 
     def __init__(self):
         super().__init__()
         self._press = None
+        # While a tab is dragged along the bar the style draws it and slides the others, so it also draws the
+        # labels then.
+        self._moving = False
+
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        if not self._moving:
+            option.text = ""
+            option.icon = QIcon()
+
+    def _label_font(self, selected):
+        font = QFont(self.font())
+        if selected:
+            font.setWeight(QFont.DemiBold)
+        return font
+
+    def tabSizeHint(self, index):
+        hint = super().tabSizeHint(index)
+        # The wider of the two weights for every tab, so a tab does not change width when it is chosen.
+        text = max(QFontMetrics(self._label_font(s)).horizontalAdvance(self.tabText(index)) for s in (False, True))
+        icon = self.ICON + self.ICON_GAP if not self.tabIcon(index).isNull() else 0
+        close = self.PAD + self.CLOSE if self.tabsClosable() else 0
+        return QSize(self.PAD + icon + text + close + self.PAD, hint.height())
+
+    def minimumTabSizeHint(self, index):
+        return self.tabSizeHint(index)
+
+    def label_layout(self, index):
+        """(icon rect or None, text x, baseline, room for the text, font) of a tab's label."""
+        rect = self.tabRect(index)
+        selected = index == self.currentIndex()
+        font = self._label_font(selected)
+        cap = QFontMetrics(font).capHeight()
+        # The selected tab has a 3 px top border; the others a 1 px top and a 1 px bottom line.
+        top, bottom = (3, 0) if selected else (1, 1)
+        middle = (rect.top() + top + rect.bottom() + 1 - bottom) / 2
+        baseline = round(middle + cap / 2)
+        x = rect.left() + self.PAD
+        icon = None
+        if not self.tabIcon(index).isNull():
+            icon = QRect(x, round(baseline - cap / 2 - self.ICON / 2), self.ICON, self.ICON)
+            x += self.ICON + self.ICON_GAP
+        right = rect.right() - self.PAD - (self.CLOSE + self.PAD if self.tabsClosable() else 0)
+        return icon, x, baseline, right - x + 1, font
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self._moving:
+            return
+        p = QPainter(self)
+        for index in range(self.count()):
+            if not self.tabRect(index).intersects(event.rect()):
+                continue
+            icon, x, baseline, room, font = self.label_layout(index)
+            if icon is not None:
+                self.tabIcon(index).paint(p, icon)
+            p.setFont(font)
+            p.setPen(QColor(theme.INK if index == self.currentIndex() else theme.TEXT2))
+            p.drawText(x, baseline, QFontMetrics(font).elidedText(self.tabText(index), Qt.ElideRight, room))
+        p.end()
 
     def mousePressEvent(self, event):
         self._press = event.position().toPoint() if event.button() == Qt.LeftButton else None
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
+        if self._press is not None and event.buttons() & Qt.LeftButton and not self._moving and self.isMovable():
+            if (event.position().toPoint() - self._press).manhattanLength() >= QApplication.startDragDistance():
+                self._moving = True
+                self.update()
         if self._press is not None and event.buttons() & Qt.LeftButton:
             pos = event.position().toPoint()
             index = self.tabAt(self._press)
@@ -402,6 +476,14 @@ class _TabBar(QTabBar):
     def mouseReleaseEvent(self, event):
         self._press = None
         super().mouseReleaseEvent(event)
+        if self._moving:
+            # The slide back into place ends after the release; draw the labels again once it is done.
+            QTimer.singleShot(300, self._end_move)
+
+    def _end_move(self):
+        if self._press is None:
+            self._moving = False
+            self.update()
 
     def contextMenuEvent(self, event):
         index = self.tabAt(event.pos())
@@ -566,32 +648,82 @@ class AssistantPanel(_Panel):
 
 
 class PropertiesPanel(_Panel):
+    """The PROPERTIES slot. It folds like Analysis; in a board workspace the header sits below the Layout panels,
+    so folding hides only what is under it there."""
+
+    collapsed_changed = Signal(bool)
+
     def __init__(self, parent=None):
-        super().__init__("Properties", parent, margins=(14, 14))
+        super().__init__("Properties", parent, margins=(14, 8), foldable=True)
+        self.header.fold.setAccessibleName("Show or hide Properties")
+        self.header.fold.set_tip("Show or hide Properties")
+        self.header.toggled.connect(lambda open: self.set_collapsed(not open))
         self._empty = QLabel("Nothing selected")
         self._empty.setObjectName("EmptyHint")
         self._empty.setAlignment(Qt.AlignCenter)
         self.body.addWidget(self._empty, 1)
+        # Under a folded header with room left (Analysis folded too) this keeps the header at the top.
+        self._fold_room = QWidget()
+        self._fold_room.hide()
+        self.body.addWidget(self._fold_room, 1)
         self._widget = None
+        self._header_in = None
+        self._collapsed = False
 
     @property
     def widget(self):
         return self._widget
 
+    @property
+    def collapsed(self):
+        return self._collapsed
+
+    @property
+    def folds_alone(self):
+        """True when folding shrinks the whole panel; False in a board workspace, where the Layout panels above
+        the header stay."""
+        return self._header_in is None
+
     def set_widget(self, widget):
         if widget is self._widget:
             return
+        alone = self.folds_alone
         if self._widget is not None:
             self._restore_header()
             self._widget.hide()
             self.body.removeWidget(self._widget)
             self._widget.setParent(None)
         self._widget = widget
-        self._empty.setVisible(widget is None)
         if widget is not None:
             self.body.addWidget(widget, 1)
             widget.show()
             self._place_header(widget)
+        self._sync_body()
+        if self._collapsed and alone != self.folds_alone:
+            # Folded, the panel shrinks to its header outside a board and keeps its height in one: the column
+            # sizes change.
+            self.collapsed_changed.emit(True)
+
+    def set_collapsed(self, collapsed):
+        changed = collapsed != self._collapsed
+        self._collapsed = collapsed
+        self.header.set_open(not collapsed)
+        self._sync_body()
+        if changed:
+            self.collapsed_changed.emit(collapsed)
+
+    def _sync_body(self):
+        alone = self.folds_alone
+        folded = self._collapsed and alone
+        self._empty.setVisible(self._widget is None and not folded)
+        self._fold_room.setVisible(folded)
+        if self._widget is not None and alone:
+            self._widget.setVisible(not folded)
+        elif self._widget is not None:
+            self._widget.set_properties_open(not self._collapsed)
+        # No maximum height when folded: with Analysis folded too, a capped column would cap the whole window
+        # row. The splitter gives this panel its header height, or the room left under two folded headers.
+        self.setMinimumHeight(self.header.height() if folded else 0)
 
     def _place_header(self, widget):
         """A board workspace lists its Layout panels first and the Properties of the selected graph last, so the
@@ -603,7 +735,7 @@ class PropertiesPanel(_Panel):
             self._header_in = widget
 
     def _restore_header(self):
-        if getattr(self, "_header_in", None) is not None:
+        if self._header_in is not None:
             self._header_in.layout().removeWidget(self.header)
             self._outer.insertWidget(0, self.header)
             self._header_in = None
@@ -683,6 +815,8 @@ class _DetachedWindow(QMainWindow):
         self.properties = PropertiesPanel()
         self.analysis = AnalysisPanel()
         right = QSplitter(Qt.Vertical)
+        right.setObjectName("RightSplit")
+        right.setHandleWidth(1)
         right.setChildrenCollapsible(False)
         right.addWidget(self.analysis)
         right.addWidget(self.properties)
@@ -691,7 +825,9 @@ class _DetachedWindow(QMainWindow):
         right.setMinimumWidth(240)
         right.setMaximumWidth(400)
         self.analysis.collapsed_changed.connect(
-            lambda collapsed: main._split_panel(right, self.analysis, collapsed, 0.45))
+            lambda _collapsed: main._split_panel(right, 0.45))
+        self.properties.collapsed_changed.connect(
+            lambda _collapsed: main._split_panel(right, 0.45))
         split = QSplitter(Qt.Horizontal)
         split.setChildrenCollapsible(False)
         split.addWidget(editor)
@@ -2310,6 +2446,8 @@ class MainWindow(QMainWindow):
 
         self._tab_split = QSplitter(Qt.Horizontal)
         self._tab_split.setChildrenCollapsible(False)
+        # The same gap as the handles beside the work area, so the tabs do not touch the toolbar line.
+        self._tab_split.setContentsMargins(0, TAB_TOP_GAP, 0, 0)
         self._active_tabs = self._new_tabs()
         self._tab_split.addWidget(self._active_tabs)
         self._empty = QLabel("Open an item from the Project panel.")
@@ -2323,7 +2461,10 @@ class MainWindow(QMainWindow):
         self._properties = PropertiesPanel()
         self._analysis = AnalysisPanel()
         self._analysis.collapsed_changed.connect(self._on_analysis_toggled)
+        self._properties.collapsed_changed.connect(self._on_properties_toggled)
         right = QSplitter(Qt.Vertical)
+        right.setObjectName("RightSplit")
+        right.setHandleWidth(1)
         right.setChildrenCollapsible(False)
         right.addWidget(self._analysis)
         right.addWidget(self._properties)
@@ -2336,6 +2477,8 @@ class MainWindow(QMainWindow):
         self._project_panel.setMinimumWidth(160)
 
         split = QSplitter(Qt.Horizontal)
+        # The side columns draw their own frames, so the handles between them and the work area draw no line.
+        split.setObjectName("MainSplit")
         split.setChildrenCollapsible(False)
         split.addWidget(left)
         split.addWidget(self._center)
@@ -2427,23 +2570,40 @@ class MainWindow(QMainWindow):
         self._fit_panels()
 
     def _on_assistant_toggled(self, collapsed):
-        self._split_panel(self._left_split, self._assistant, collapsed, 0.55)
+        self._split_panel(self._left_split, 0.55)
 
     def _on_analysis_toggled(self, collapsed):
-        self._split_panel(self._right_split, self._analysis, collapsed, 0.45)
+        self._split_panel(self._right_split, 0.45)
+
+    def _on_properties_toggled(self, collapsed):
+        self._split_panel(self._right_split, 0.45)
 
     @staticmethod
-    def _split_panel(splitter, panel, collapsed, first_share):
-        """Resize a two-panel column when `panel` folds or opens. The splitter does not give the space of a
-        panel with a new maximum height to its neighbour by itself, which leaves an empty strip."""
+    def _split_panel(splitter, first_share):
+        """Resize a two-panel column when one of its panels folds or opens. The splitter does not give the space
+        of a panel with a new maximum height to its neighbour by itself, which leaves an empty strip."""
+        # Sizes follow the fold state of both panels. A board's Properties folds inside its own widget
+        # (folds_alone False) and keeps its height.
+        panels = [splitter.widget(i) for i in range(splitter.count())]
+        folded = [getattr(w, "collapsed", False) and getattr(w, "folds_alone", True) for w in panels]
+        if splitter.objectName() == "RightSplit":
+            # The handle draws its line at its bottom, on the PROPERTIES header. With a folded panel nothing can
+            # be resized, so the handle is only that line: no strip between the two header bars.
+            splitter.setHandleWidth(1 if any(folded) else 5)
         total = sum(splitter.sizes()) or 700
-        index = splitter.indexOf(panel)
-        if collapsed:
-            fold = panel.header.height()
-            sizes = [total - fold, total - fold]
-            sizes[index] = fold
-        else:
+        # The panel that grows with the window: the second while both are open, else the one taking the rest.
+        rest = len(panels) - 1
+        if not any(folded):
             sizes = [int(total * first_share), int(total * (1 - first_share))]
+        else:
+            sizes = [w.header.height() if f else 0 for w, f in zip(panels, folded)]
+            # The open panel takes the rest; with both folded the last one does, as empty room under its header.
+            if not all(folded):
+                rest = folded.index(False)
+            sizes[rest] = total - sum(sizes) + sizes[rest]
+        if splitter.objectName() == "RightSplit":
+            for i in range(len(panels)):
+                splitter.setStretchFactor(i, 1 if i == rest else 0)
         splitter.setSizes(sizes)
 
     # Tree and tabs

@@ -24,7 +24,7 @@ CHIP_PAD = 5
 CHIP_HEIGHT = 17
 TYPE_ITEMS = ("Number", "Text")
 DECIMAL_ITEMS = ("Auto",) + tuple(str(n) for n in range(16))
-NAME_WIDTH = 76
+NAME_WIDTH = 84  # as in the graph Properties and Analysis, so the fields stay put when the tab changes
 
 
 class ColumnHeader(QHeaderView):
@@ -299,6 +299,8 @@ class ColumnPanel(QWidget):
                 self.decimals.setCurrentIndex(0 if c.decimals is None else c.decimals + 1)
                 self.formula.setText(c.formula)
                 self.error.setText(ed.errors.get(c.id, ""))
+                # An empty line would still take a row and widen the gap above STATISTICS.
+                self.error.setVisible(bool(self.error.text()))
                 if c.is_numeric:
                     finite = c.values[np.isfinite(c.values)]
                     n = int(finite.size)
@@ -317,6 +319,7 @@ class ColumnPanel(QWidget):
                 self.path.setText(f"{ed.book.name} › {ed.sheet.name}")
                 self.formula.setText("")
                 self.error.setText("")
+                self.error.hide()
                 for w in (self.stat_n, self.stat_mean, self.stat_sd, self.stat_min, self.stat_max):
                     w.setText("—")
         finally:

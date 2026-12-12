@@ -31,8 +31,8 @@ from xyplane.plot.statistical import is_stat_kind
 from xyplane.ui import theme
 from xyplane.ui.color_picker import COLOR_PRESETS, ColorPalette, ColorPicker, preset_colors
 from xyplane.ui.kit import (
-    SEMIBOLD, CheckBox, Dropdown, Lbl, NumberField, Popover, PropertyRow, SectionGrid, SegmentedButton, StackedField,
-    TextField, box_icon_button, push_button,
+    SEMIBOLD, CheckBox, Dropdown, Lbl, NumberField, Popover, PropertyRow, SectionGrid, SectionTitle, SegmentedButton,
+    StackedField, TextField, box_icon_button, push_button,
 )
 from xyplane.ui.kit import PlotTile as KitPlotTile
 from xyplane.ui.picker import CATEGORIES, PLOT_TYPES, PlotTile, PlotType, icon_for, plot_settings, unavailable_reason
@@ -756,10 +756,8 @@ class _Section(QWidget):
         return w
 
     def heading(self, text):
-        w = Lbl(text)
-        font = QFont(w.font())
-        font.setWeight(SEMIBOLD)
-        w.setFont(font)
+        # The same small upper case title as COLUMN and VALUES in the sheet Properties.
+        w = SectionTitle(text)
         self.add(w)
         return w
 
@@ -812,6 +810,11 @@ class PropertiesPanel(QWidget):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setWidget(host)
         outer.addWidget(scroll, 1)
+        # The scroll bar takes its width from the right margin, so the fields keep the right edge of the
+        # Selection box above.
+        bar = scroll.verticalScrollBar()
+        bar.rangeChanged.connect(lambda _lo, hi: self._body.setContentsMargins(
+            14, 4, max(0, 14 - bar.sizeHint().width()) if hi > 0 else 14, 14))
 
         editor.selection_changed.connect(self.refresh)
         editor.changed.connect(self.refresh)

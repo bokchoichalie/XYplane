@@ -38,7 +38,7 @@ ZoomCluster, StatusPill        | status bar zoom group and status pill          
 from dataclasses import dataclass
 
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
@@ -303,15 +303,28 @@ def box_icon_button(icon, tip=""):
     return button
 
 
+class FoldButton(KitButton):
+    """The panel fold chevron: down while open, right while folded. A drawn 10 px chevron, because the small
+    filled triangles of a font look alike in both states."""
+
+    def __init__(self, open=True):
+        super().__init__(look=Look(bg="transparent", hover=HOVER_BG, pad=0), height=24, width=24)
+        self.setCheckable(True)
+        self.setChecked(open)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        self._paint_box(p)
+        cx, cy = self.width() / 2, self.height() / 2
+        points = [(-5, -2.5), (0, 2.5), (5, -2.5)] if self.isChecked() else [(-2.5, -5), (2.5, 0), (-2.5, 5)]
+        p.setPen(QPen(QColor(self._foreground()), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(Qt.NoBrush)
+        p.drawPolyline(QPolygonF([QPointF(cx + x, cy + y) for x, y in points]))
+
+
 def fold_button(open=True):
-    """The panel fold arrow. Its glyph follows `open`."""
-    button = KitButton(
-        "▾" if open else "▸", look=Look(bg="transparent", fg=theme.TEXT2, pad=0), height=24, width=24
-    )
-    button.setCheckable(True)
-    button.setChecked(open)
-    button.toggled.connect(lambda on: button.setText("▾" if on else "▸"))
-    return button
+    return FoldButton(open)
 
 
 def tool_text_button(text, icon="", tip=""):
@@ -887,7 +900,8 @@ _PALETTE = {
     "ink": theme.INK, "text2": theme.TEXT2, "text3": theme.TEXT3, "accent": theme.ACCENT,
     "accent_bg": theme.ACCENT_BG, "panel": theme.PANEL, "work": theme.WORK, "line": theme.LINE,
     "line2": theme.LINE2, "disabled": theme.DISABLED, "orange": theme.ORANGE, "tip_bg": theme.TIP_BG,
-    "tip_border": theme.TIP_BORDER, "user_bg": USER_BUBBLE_BG,
+    "tip_border": theme.TIP_BORDER, "user_bg": USER_BUBBLE_BG, "panel_head": theme.PANEL_HEAD,
+    "edge": theme.PANEL_EDGE,
 }
 
 
@@ -1295,13 +1309,14 @@ class HSeparator(QFrame):
 
 
 _HEADER_QSS = """
-QFrame#KitPanelHeader { background: transparent; border: 0; }
+QFrame#KitPanelHeader { background: %(panel_head)s; border: 0; }
 QFrame#KitPanelHeader[ruled="true"] { border-bottom: 1px solid %(line)s; }
 """
 
 
 class PanelHeader(QFrame):
-    """A 32 px panel header: the title, room for buttons, and an optional fold arrow."""
+    """A 32 px panel header: a tinted bar with the title in ink, room for buttons, and an optional fold arrow.
+    The tint and the ink set it apart from the section titles inside a panel, which share its type."""
 
     toggled = Signal(bool)
 
@@ -1309,7 +1324,7 @@ class PanelHeader(QFrame):
         super().__init__(parent)
         self.setObjectName("KitPanelHeader")
         self.setFixedHeight(32)
-        self.setProperty("ruled", border)
+        self._border = border
         self.setStyleSheet(_qss(_HEADER_QSS))
         if right is None:
             right = 8 if foldable else 14
@@ -1317,13 +1332,26 @@ class PanelHeader(QFrame):
         layout.setContentsMargins(left, 0, right, 0)
         layout.setSpacing(4)
         self.title = SectionTitle(title)
+        self.title.setStyleSheet(
+            f"QLabel#KitSectionTitle {{ color: {theme.INK}; background: transparent; border: 0; }}")
         layout.addWidget(self.title, 1)
         self._layout = layout
         self.fold = None
         if foldable:
             self.fold = fold_button(open)
             self.fold.toggled.connect(self.toggled)
+            self.fold.toggled.connect(self._set_ruled)
             layout.addWidget(self.fold)
+        self._set_ruled(open)
+
+    def _set_ruled(self, open):
+        # A folded header has no body under it, so whatever comes next draws the line: a second rule would
+        # double it.
+        ruled = self._border and open
+        if self.property("ruled") != ruled:
+            self.setProperty("ruled", ruled)
+            self.style().unpolish(self)
+            self.style().polish(self)
 
     def add_action(self, widget):
         """Put a button before the fold arrow, at the right end."""
@@ -1338,7 +1366,7 @@ class PanelHeader(QFrame):
 
 
 _PANEL_QSS = """
-QFrame#KitFoldPanel { border: 0; border-left: 1px solid %(line)s; border-bottom: 1px solid %(line)s; }
+QFrame#KitFoldPanel { border: 0; border-bottom: 1px solid %(edge)s; }
 """
 
 
@@ -1354,7 +1382,7 @@ class FoldPanel(QFrame):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
-        self.header = PanelHeader(title, foldable=True, open=open, border=False, left=14, right=8)
+        self.header = PanelHeader(title, foldable=True, open=open, left=14, right=8)
         self.body = QWidget()
         self.body_layout = QVBoxLayout(self.body)
         self.body_layout.setContentsMargins(14, 2, 14, 12)

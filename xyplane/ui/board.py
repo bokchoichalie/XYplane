@@ -900,21 +900,35 @@ class OverviewPanel(QWidget):
         self.format_row.setStyleSheet(
             f"QFrame#FormatRow {{ border: 0; border-top: 1px solid {theme.LINE}; background: {theme.WORK}; }}")
         row = QHBoxLayout(self.format_row)
-        row.setContentsMargins(8, 8, 8, 8)
+        # The same left inset as the panel fields above, and the short label of the graph page bar so it fits.
+        row.setContentsMargins(14, 8, 14, 8)
         row.setSpacing(6)
-        row.addWidget(ElidedLabel("Copy graph format", color=theme.TEXT2, px=12, fill=True), 1)
+        row.addWidget(ElidedLabel("Copy format", color=theme.TEXT2, px=12, fill=True), 1)
         self.formats = FormatButtons()
         row.addWidget(self.formats)
         outer.addWidget(self.format_row)
 
+        self._properties_open = True
+        # Takes the room of the folded Properties, so the fold panels above stay at the top.
+        self._fill = QWidget()
+        self._fill.hide()
+        outer.addWidget(self._fill, 1)
+
         editor.selection_changed.connect(self.update_graph)
+        self.update_graph()
+
+    def set_properties_open(self, open):
+        """Fold or open what is under the PROPERTIES header: the graph Properties and the format row."""
+        self._properties_open = open
+        self._stack.setVisible(open)
+        self._fill.setVisible(not open)
         self.update_graph()
 
     def update_graph(self, *_):
         """Show the Properties of the selected graph, or a hint when no graph is selected."""
         target = self.editor.graph_target()
         self.formats.editor = target
-        self.format_row.setVisible(target is not None)
+        self.format_row.setVisible(target is not None and self._properties_open)
         if target is None:
             self._stack.setCurrentWidget(self._hint)
             return

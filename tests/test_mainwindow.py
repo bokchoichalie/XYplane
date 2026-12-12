@@ -3,8 +3,8 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import QEvent, Qt
-from PySide6.QtGui import QUndoCommand
+from PySide6.QtCore import QEvent, QPoint, QSize, Qt
+from PySide6.QtGui import QFontMetrics, QUndoCommand
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel
 
@@ -12,7 +12,7 @@ from xyplane import xypfile
 from xyplane.model import Book, Folder, Project
 from xyplane.ui import theme
 from xyplane.ui.commands import Command, CommandButton
-from xyplane.ui.mainwindow import STATUS_BAR_HEIGHT, MainWindow, graphs_using_book, iter_nodes, kind_of
+from xyplane.ui.mainwindow import STATUS_BAR_HEIGHT, TAB_TOP_GAP, MainWindow, graphs_using_book, iter_nodes, kind_of
 from xyplane.ui.splash import SplashScreen, animations_enabled
 
 
@@ -65,6 +65,80 @@ def test_folding_a_panel_gives_its_space_to_the_neighbour(window):
         sizes = split.sizes()
         assert sizes[position] == panel.header.height()
         assert sizes[1 - position] == pytest.approx(split.height() - split.handleWidth() - panel.header.height(), abs=2)
+
+
+def test_properties_folds_and_analysis_takes_its_room(window):
+    QApplication.processEvents()
+    props, analysis, split = window._properties, window._analysis, window._right_split
+    analysis.set_collapsed(False)
+    props.header.fold.click()
+    QApplication.processEvents()
+    assert props.collapsed and split.sizes()[1] == props.header.height()
+    assert split.sizes()[0] == pytest.approx(split.height() - split.handleWidth() - props.header.height(), abs=2)
+    assert split.handleWidth() == 1
+    # Both folded: two header bars at the top, empty room under them, and the window row keeps its height.
+    row_height = window._split.height()
+    analysis.set_collapsed(True)
+    QApplication.processEvents()
+    assert split.sizes()[0] == analysis.header.height()
+    assert props.header.geometry().top() == 0 and props._empty.isHidden()
+    assert window._split.height() == row_height
+    props.set_collapsed(False)
+    QApplication.processEvents()
+    assert not props.collapsed and split.sizes()[1] > props.header.height() * 3
+
+
+def test_editor_tab_icon_and_name_sit_like_a_project_row(window, qapp):
+    theme.apply(qapp)
+    window.register_editor("book", lambda item, win: QLabel(item.name))
+    window.new_item("book")
+    window.new_item("book")
+    window.show()
+    QApplication.processEvents()
+    bar = window._active_tabs.tabBar()
+    for index in range(bar.count()):
+        icon, x, baseline, room, font = bar.label_layout(index)
+        rect = bar.tabRect(index)
+        # A 16 px icon, a fixed gap to the name, and the icon centered on the capital letters.
+        assert icon.size() == QSize(16, 16) and icon.left() == rect.left() + bar.PAD
+        assert x - icon.right() - 1 == bar.ICON_GAP
+        assert abs(icon.center().y() + 0.5 - (baseline - QFontMetrics(font).capHeight() / 2)) <= 1
+        # The tab is wide enough for the whole name in either weight.
+        assert QFontMetrics(font).horizontalAdvance(bar.tabText(index)) <= room
+    assert bar.tabText(0) == "Book 1"
+
+
+def test_editor_tabs_keep_a_gap_below_the_toolbar(window):
+    window.register_editor("book", lambda item, win: QLabel(item.name))
+    window.new_item("book")
+    window.show()
+    QApplication.processEvents()
+    tabs = window._active_tabs
+    assert tabs.mapTo(window._center, QPoint(0, 0)).y() == TAB_TOP_GAP > 0
+
+
+def test_panel_headers_are_tinted_bars_and_meet_one_line(window, qapp):
+    # The column frames come from the app style sheet.
+    theme.apply(qapp)
+    QApplication.processEvents()
+    header = window._properties.header
+    img = header.grab().toImage()
+    assert img.pixelColor(header.width() - 4, 4).name().upper() == theme.PANEL_HEAD
+    assert header.title.palette().color(header.title.foregroundRole()).name().upper() == theme.INK
+    # A folded Analysis has no rule of its own and a 1 px handle: one line between the two header bars.
+    window._analysis.set_collapsed(True)
+    assert window._analysis.header.property("ruled") is False and window._right_split.handleWidth() == 1
+    window._analysis.set_collapsed(False)
+    assert window._analysis.header.property("ruled") is True and window._right_split.handleWidth() > 1
+    # Each side column has a dark frame on its sides; the handles next to the work area draw no line.
+    for column in (window._left_split, window._right_split):
+        img = column.grab().toImage()
+        middle = column.height() // 2
+        for x in (0, column.width() - 1):
+            assert img.pixelColor(x, middle).name().upper() == theme.PANEL_EDGE
+    handle = window._split.handle(2).grab().toImage()
+    assert all(handle.pixelColor(x, handle.height() // 2).name().upper() != theme.PANEL_EDGE
+               for x in range(handle.width()))
 
 
 def test_selected_tree_row_has_accent_bar(window):
@@ -676,9 +750,9 @@ def test_side_panel_headers_are_kit_headers(window):
         assert isinstance(panel.header, kit.PanelHeader) and panel.header.height() == 32
     assert window._analysis.header.fold is window._analysis._toggle
     window._analysis._toggle.click()
-    assert not window._analysis.collapsed and window._analysis._toggle.text() == "▾"
+    assert not window._analysis.collapsed and window._analysis._toggle.isChecked()
     window._analysis._toggle.click()
-    assert window._analysis.collapsed and window._analysis._toggle.text() == "▸"
+    assert window._analysis.collapsed and not window._analysis._toggle.isChecked()
     assert window._project_panel.add_button.menu() is not None
 
 

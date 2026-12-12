@@ -138,6 +138,18 @@ def test_formula_row_calculates_and_shows_errors(editor):
     assert b.id not in editor.errors
 
 
+def test_panel_error_line_shows_only_with_an_error(editor):
+    m = editor.model
+    b = editor.sheet.columns[1]
+    editor.view.setCurrentIndex(m.index(data_row(0), 1))
+    m.setData(m.index(3, 1), "nope(A)")
+    editor.panel.update_from_editor()
+    assert editor.panel.error.text() == "unknown function" and not editor.panel.error.isHidden()
+    m.setData(m.index(3, 1), "")
+    editor.panel.update_from_editor()
+    assert b.id not in editor.errors and editor.panel.error.isHidden()
+
+
 def test_formula_error_in_text_column_and_dependency(editor):
     m = editor.model
     m.setData(m.index(3, 1), "C + 1")

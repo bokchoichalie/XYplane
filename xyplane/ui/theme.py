@@ -18,6 +18,8 @@ ACCENT_BG = "#E3F4F6"
 ORANGE = "#FF6D1A"
 ORANGE_BG = "#FFF1E8"
 PANEL = "#F8FAFD"
+PANEL_HEAD = "#EDF2F8"
+PANEL_EDGE = "#8696AC"  # the frame of the side columns and the line between two side panels
 META_BG = "#EAF5F7"
 WORK = "#FFFFFF"
 LINE = "#DDE6F0"
@@ -161,7 +163,7 @@ QPushButton#SearchButton:hover {
 QToolBar {
     background: %(work)s;
     border: 0;
-    border-bottom: 1px solid %(line)s;
+    border-bottom: 1px solid %(edge)s;
     padding: 0 8px;
     spacing: 2px;
 }
@@ -201,14 +203,29 @@ QSplitter::handle:vertical {
     background: transparent;
     border-top: 1px solid %(line)s;
 }
-QSplitter#SideSplit::handle:vertical {
-    background: %(line)s;
+/* The toolbar and the status bar draw the top and bottom lines in the same color, so they are not doubled. */
+QSplitter#RightSplit, QSplitter#SideSplit {
+    border: 1px solid %(edge)s;
+    border-top: 0;
+    border-bottom: 0;
+}
+QSplitter#MainSplit::handle:horizontal {
+    background: transparent;
     border: 0;
-    height: 4px;
+}
+QSplitter#RightSplit::handle:vertical, QSplitter#SideSplit::handle:vertical {
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid %(edge)s;
 }
 
 QWidget#Panel {
-    background: %(panel)s;
+    background: %(work)s;
+}
+/* Scrolled pages in a side panel show the panel's white instead of the window color. */
+QWidget#Panel QScrollArea, QWidget#Panel QScrollArea > QWidget#qt_scrollarea_viewport,
+QWidget#Panel QScrollArea > QWidget#qt_scrollarea_viewport > QWidget {
+    background: transparent;
 }
 QWidget#PanelHeader {
     background: %(panel)s;
@@ -227,7 +244,7 @@ QToolButton#PanelButton {
 }
 
 QTreeWidget {
-    background: %(panel)s;
+    background: %(work)s;
     border: 0;
     outline: 0;
 }
@@ -298,14 +315,14 @@ QTabWidget#EditorTabs > QTabBar::tab:!selected {
 }
 QTabWidget#EditorTabs > QTabBar::tab:selected {
     border-color: %(accent)s;
-    border-top: 2px solid %(accent)s;
+    border-top: 3px solid %(accent)s;
     border-bottom: 1px solid %(work)s;
     margin-bottom: -1px;
 }
 
 QStatusBar {
     background: %(work)s;
-    border-top: 1px solid %(line)s;
+    border-top: 1px solid %(edge)s;
     color: %(text2)s;
     font-size: 11px;
 }
@@ -415,7 +432,7 @@ QCheckBox::indicator:checked:disabled {
 def stylesheet():
     return _STYLESHEET % {
         "ink": INK, "text2": TEXT2, "text3": TEXT3, "accent": ACCENT, "accent_bg": ACCENT_BG,
-        "panel": PANEL, "work": WORK, "line": LINE, "line2": LINE2, "disabled": DISABLED,
+        "panel": PANEL, "work": WORK, "line": LINE, "line2": LINE2, "disabled": DISABLED, "edge": PANEL_EDGE,
         "tip_bg": TIP_BG, "tip_border": TIP_BORDER, "tip_text": TIP_TEXT,
         "chevron_img": _asset("chevron_down"), "check_img": _asset("check"), "close_img": _asset("close"),
     }

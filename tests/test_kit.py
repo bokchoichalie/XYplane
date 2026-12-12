@@ -286,10 +286,28 @@ def test_fold_panel_hides_body():
     assert panel.body.isVisible()
     panel.header.fold.click()
     assert not panel.body.isVisible() and seen == [False]
-    assert panel.header.fold.text() == "▸"
+    assert not panel.header.fold.isChecked()
     panel.set_open(True)
-    assert panel.body.isVisible() and panel.header.fold.text() == "▾"
+    assert panel.body.isVisible() and panel.header.fold.isChecked()
     panel.close()
+
+
+def test_fold_chevron_points_down_when_open_and_right_when_folded():
+    button = kit.fold_button(True)
+    button.show()
+
+    def ink_rows_and_cols():
+        img = button.grab().toImage()
+        ink = [(x, y) for x in range(img.width()) for y in range(img.height())
+               if img.pixelColor(x, y).alpha() > 128 and img.pixelColor(x, y).lightness() < 120]
+        return len({y for _, y in ink}), len({x for x, _ in ink})
+
+    rows, cols = ink_rows_and_cols()
+    assert cols > rows  # down: wide and flat
+    button.click()
+    rows, cols = ink_rows_and_cols()
+    assert rows > cols  # right: tall and narrow
+    button.close()
 
 
 def test_plot_tile_unavailable_ignores_clicks():

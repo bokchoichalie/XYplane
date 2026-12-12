@@ -1069,7 +1069,8 @@ class _PageBar(QWidget):
         self.setFixedHeight(self.HEIGHT)
         self.setAccessibleName("Page and export")
         self._row = QHBoxLayout(self)
-        self._row.setContentsMargins(self.MARGIN, 0, self.MARGIN, 0)
+        # Export sits one button gap from the right edge, like the gap between Copy and Export.
+        self._row.setContentsMargins(self.MARGIN, 0, self.GAP, 0)
         self._row.setSpacing(self.GAP)
         # The bar must be able to get narrower than its current row so that the resize can fold the next part.
         self._row.setSizeConstraint(QHBoxLayout.SetNoConstraint)
@@ -1126,7 +1127,7 @@ class _PageBar(QWidget):
         total = sum(0 if w is None or w is self.pixels or w is self.formats else self._fixed_width(w) for w in widgets)
         # The format buttons take the width of the stage asked about, not of the stage shown now.
         total += self.formats.width_for(stage == self.MENU)
-        return total + self.GAP * (len(widgets) - 1) + 2 * self.MARGIN
+        return total + self.GAP * len(widgets) + self.MARGIN
 
     @property
     def _dpi_shown(self):
@@ -1420,10 +1421,9 @@ def install(window):
     window.add_to_menu("Plot", "plot.add_data")
     plot_menu.aboutToShow.connect(window.commands.refresh)
 
-    # Plot is the first thing to do with a book, so it sits right after Overview, before the column buttons
-    # the sheet module added earlier.
-    plot_button = window.add_to_toolbar("plot.picker", "book", before="data.add_column")
-    window.add_toolbar_separator("book", before="data.add_column")
+    # Plot is the first thing to do with a book, so it sits next to Overview with no bar between them; the bar
+    # after Overview then parts Plot from the column buttons the sheet module added earlier.
+    plot_button = window.add_to_toolbar("plot.picker", "book", after="view.overview")
     plot_button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
     plot_button.setMinimumSize(0, plot_button.height())
     plot_button.setMaximumSize(QWIDGETSIZE_MAX, plot_button.height())

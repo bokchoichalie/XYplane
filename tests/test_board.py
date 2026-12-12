@@ -439,6 +439,29 @@ def test_board_view_paints_and_panel_follows_settings(window):
     assert panel.offset_row.isHidden() and panel.grid_row.isHidden()
 
 
+def test_folding_properties_in_a_board_keeps_the_layout_panels(window):
+    editor = open_board(window)
+    fill(editor, window, 2)
+    editor.select([window.graphs[0].id])
+    QApplication.processEvents()
+    props = window._properties
+    overview = props.widget
+    assert not props.folds_alone
+    props.header.fold.click()
+    QApplication.processEvents()
+    assert props.collapsed and overview._stack.isHidden() and overview.format_row.isHidden()
+    assert overview.layout_panel.isVisible() and props.maximumHeight() > 1000
+    # A graph tab folds the whole panel; back on the board the fold state carries over.
+    window.open_item(window.graphs[0])
+    QApplication.processEvents()
+    assert props.folds_alone and props.widget.isHidden()
+    window.open_item(window.board)
+    QApplication.processEvents()
+    assert overview._stack.isHidden() and overview.layout_panel.isVisible()
+    props.set_collapsed(False)
+    assert not overview._stack.isHidden() and not overview.format_row.isHidden()
+
+
 def test_board_panel_shows_the_output_size_and_vector_formats(window):
     editor = open_board(window)
     fill(editor, window, 2)

@@ -84,10 +84,10 @@
   - 4단계에서 Qt 화면 테스트로 확인한다: 창 폭 1024, 1280, 1600, 1920 px × 배율 100, 125, 150% × 글꼴 2종에서 글자 잘림과 가로 넘침이 없어야 한다.
   - 메인 창의 폭이 Qt 논리 픽셀로 1100 이하면 양쪽 패널을 아이콘 줄로 접는다. Project 단추는 Assistant가 포함된 왼쪽 패널을, Properties 단추는 Analysis가 포함된 오른쪽 패널을 연다. 연 패널은 겹치지 않고 줄 안에 자리를 잡으며, 가운데 작업 영역이 그만큼 좁아진다. 자리가 모자라면 Project 패널이 먼저 최소 폭(160 px)까지 줄고, 그다음 Properties가 줄어든다.
 - 모든 탭에 보이는 도구 줄 앞부분: New project·Open·Save | New Book(Ctrl+B)·Import(Ctrl+I) | Overview. Import는 파일 대화 상자 하나로 CSV·텍스트·Excel·.opju를 받고, 확장자로 가져오기 방식과 그 대화 상자를 고른다(`importer.run_import`).
-- Book 도구 줄: 새로·열기·저장 | New Book·Import | Overview | Plot | 열 단추(Add column, X, Y, Z, YErr, Set values). Plot이 북에서 가장 먼저 하는 일이라 Overview 바로 뒤에 둔다(`add_to_toolbar(..., before=)`).
+- Book 도구 줄: 새로·열기·저장 | New Book·Import | Overview Plot(사이 구분선 없음) | 열 단추(Add column, X, Y, Z, YErr, Set values). Plot이 북에서 가장 먼저 하는 일이라 Overview 바로 뒤에 둔다(`add_to_toolbar(..., before=)`).
 - 열 머리는 열 글자(A, B, C…, 보통 굵기)와 역할 칩만 보이고, 둘을 묶어 칸 가운데에 놓는다. 열 이름(Name)은 수식과 분석 결과가 쓰는 짧은 이름이라 Properties와 머리 툴팁에서만 보인다.
 - 머리 아래 네 줄은 데이터와 구분되게 청록 쪽으로 기운 옅은 민트(`theme.META_BG`, 연두빛이 돌지 않게)로 칠한다. 현재 열의 주황 칠이 그보다 앞선다.
-- 편집기 탭 영역은 테두리 있는 판(accent 1 px)이다. 현재 탭은 같은 색 테두리를 두르고 아래가 판으로 열려, 탭과 판이 한 장으로 보인다. 다른 탭은 아래에 같은 선을 그어 판의 윗선이 끊기지 않게 하고, 탭 사이 틈은 두지 않는다.
+- 편집기 탭 영역은 테두리 있는 판(accent 1 px)이다. 현재 탭은 같은 색 테두리를 두르고(위 선만 3 px) 아래가 판으로 열려, 탭과 판이 한 장으로 보인다. 다른 탭은 아래에 같은 선을 그어 판의 윗선이 끊기지 않게 하고, 탭 사이 틈은 두지 않는다.
 - 시트의 셀 격자선과 머리 칸 경계선은 `theme.LINE2`(#CBD8E6)로 그린다. 앱의 다른 구분선(`LINE`)보다 한 단계 진해 칸이 잘 보인다.
 - 시트 탭 줄은 탭 아래 6 px을 비워 탭의 청록 밑줄이 판 테두리와 겹쳐 보이지 않게 한다. 시트 추가 단추는 탭과 세로 가운데를 맞춘다.
 - 머리 아래 네 줄은 `Title / Unit / Legend / F(x)=`이다. Title은 축 제목이다(파일 필드 `long_name`). 비어 있으면 Name을 회색으로 보여 주고, 축 제목도 Name을 쓴다. Legend는 범례 글자다(파일 필드 `comments`). 범례는 Legend, 없으면 Title, 없으면 Name을 쓴다(`model.legend_text`). 파일 형식은 바꾸지 않는다.
@@ -95,7 +95,11 @@
 - 각 Y는 왼쪽에서 가장 가까운 X를 쓴다(`model.x_for`). 선택에 X가 있으면 선택한 X 중에서, 없으면 시트에서 찾는다. 왼쪽에 X가 없으면 첫 X를 쓴다. 그래프 만들기와 분석의 기본 X 입력이 이 규칙을 쓴다.
 - 고른 열은 머리와 본문 전체에 옅은 색을 칠한다. 시트 이름은 시트 탭을 두 번 눌러 바꾼다.
 - 화면 부품은 `xyplane/ui/kit.py`에 모은다. 목업의 입력 칸, 분할 단추, 섹션 단추 격자(3열 균등), 패널 머리글, Copy·Export 단추, 역할 칩, 번호 배지를 여기서 가져다 쓴다.
-- 그래프 탭은 탭 줄 바로 밑에 페이지 막대를 항상 둔다. 왼쪽에 서식 복사(Copy format [Style|All], Paste), 오른쪽에 내보내기 형식(PNG, TIF, JPG, PDF, SVG), 해상도(dpi. PDF와 SVG에서는 숨긴다), 출력 픽셀 크기, Copy와 Export 단추를 붙여 둔다. 빈 자리는 두 묶음 사이에 둔다. 페이지 폭과 높이는 Properties(Page)에서만 고친다.
+- 패널 머리글(PROJECT, ANALYSIS, PROPERTIES, LAYOUT, FIGURE OPTIONS)은 `PANEL_HEAD`(#EDF2F8) 바탕 띠에 INK 제목이다. 패널 안 소제목(COLUMN, VALUES, ASPECT RATIO 등)은 같은 글꼴에 TEXT2, 바탕 없음이다. 접힌 머리글은 아래 줄을 긋지 않는다. 다음 요소가 1 px 줄을 맡아 줄이 겹치지 않는다.
+- 패널 경계선은 `PANEL_EDGE`(#8696AC)다. 왼쪽·오른쪽 열은 양옆에 이 테두리를 두르고, 위·아래는 같은 색의 도구 줄 아래 선과 상태 줄 위 선이 맡는다. 패널 사이(ANALYSIS–PROPERTIES, PROJECT–ASSISTANT, LAYOUT–FIGURE OPTIONS–PROPERTIES)도 이 색 1 px 선이다. 머리글 아래 선과 패널 안 구분선은 옅은 LINE이다. 패널 바탕은 흰색(WORK)이다. 오른쪽 세로 분할 손잡이는 접힘 1 px·펼침 5 px이고 줄을 아래쪽에 긋는다. 가운데 줄의 가로 손잡이는 줄을 긋지 않는다.
+- 접기 단추는 그린 꺾쇠다(열림 ∨, 접힘 ＞, 10 px, 1.6 px 선). 글꼴 삼각형은 작아서 두 상태가 비슷해 보인다. ANALYSIS와 PROPERTIES 모두 접힌다. 하나가 접히면 다른 하나가 나머지 높이를 갖고, 둘 다 접히면 머리글 두 줄만 위에 남는다. 보드 작업 공간에서 PROPERTIES를 접으면 그 머리글 아래(그래프 Properties, Copy format 줄)만 숨고 LAYOUT·FIGURE OPTIONS는 남는다.
+- Properties 이름 칸 폭은 북·그래프·Analysis 모두 84 px다. 스크롤 막대가 생기면 오른쪽 여백을 그만큼 줄여 위 칸과 오른쪽 끝을 맞춘다.
+- 그래프 탭은 탭 줄 바로 밑에 페이지 막대를 항상 둔다. 왼쪽에 서식 복사(Copy format [Style|All], Paste), 오른쪽에 내보내기 형식(PNG, TIF, JPG, PDF, SVG), 해상도(dpi. PDF와 SVG에서는 숨긴다), 출력 픽셀 크기, Copy와 Export 단추를 붙여 둔다. 빈 자리는 두 묶음 사이에 둔다. Export와 오른쪽 가장자리 사이는 Copy와 Export 사이와 같은 6 px다. 편집기 탭 줄은 도구 줄 아래 선에서 5 px 띄운다(옆 손잡이 폭과 같다). 편집기 탭의 아이콘과 이름은 Project 트리 줄과 같게 놓는다. 16 px 아이콘을 대문자 높이의 가운데에 맞추고, 아이콘과 이름 사이는 6 px로 고정한다. 탭 폭은 이름의 굵은 글자 폭에 맞춘다. 탭을 끌어 순서를 바꾸는 동안에는 Qt가 그린다. 페이지 폭과 높이는 Properties(Page)에서만 고친다.
   - 막대가 좁아도 입력 칸은 줄이지 않는다. dpi 칸의 폭은 4자에 맞춘다. 자리가 모자라면 먼저 픽셀 크기 글자를 …로 줄인다. 더 좁으면 형식 단추를 드롭다운으로 바꾸고, 그다음 "Copy format" 글자를 숨기고, 마지막으로 Style, All, Paste를 Format 메뉴 단추 하나로 합친다. 넓어지면 차례로 되돌린다.
   - Copy는 누르는 즉시 그래프를 클립보드에 넣는다. 형식과 해상도는 막대의 설정을 따른다. 단추 글자가 잠시 Copied로 바뀐다.
 - 그래프 위에 커서를 올려도 색을 칠하지 않는다. 고른 대상만 선택 표시를 그린다.
