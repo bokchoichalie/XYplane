@@ -40,7 +40,7 @@ def check_layout(scale):
             module.install(window)
         book = window.new_item("book")
         editor = window.open_item(window.new_item("graph"))
-        bar, props = editor.page_bar, editor.properties
+        bar = editor.page_bar
         window.show()
         assert window.devicePixelRatioF() == pytest.approx(scale)
         assert QFontInfo(bar.copy.font()).family() == family
@@ -50,26 +50,34 @@ def check_layout(scale):
             assert window.width() == width
             compact = width == 1024
             assert window._compact_panels == compact
+            assert window._split.count() == 3
             if compact:
                 assert not window._tree.isVisible() and not window._properties.isVisible()
                 assert all(button.isVisible() for _, button, _ in window._panel_buttons)
+                alone = editor.view.width()
                 window.show_project_panel()
+                app.processEvents()
                 assert window._tree.isVisible()
                 window._panel_buttons[1][1].click()
                 app.processEvents()
-                assert window._right_split.y() > bar.mapTo(window.centralWidget(), bar.rect().bottomLeft()).y()
-                assert window._right_split.parentWidget() is window.centralWidget()
+                # Opened panels take room in the row: the graph gets narrower and nothing covers it.
+                assert editor.view.width() < alone
+                assert window._right_split.parentWidget() is window._split
+                assert window._split.sizes()[0] > 0 and window._split.sizes()[2] > 0
             else:
-                assert window._split.count() == 3 and window._properties.isVisible()
-            for widget in (bar.copy, bar.export, props.paste, props.copy_seg, bar.format):
+                assert window._properties.isVisible()
+            # The format drop-down has a fixed width of its own (see _PageBar), so only the buttons are measured.
+            shown = [bar.copy, bar.export] + ([bar.format] if bar.format.isVisible() else [])
+            shown += [bar.formats.menu_button] if bar.stage == bar.MENU else [bar.formats.paste, bar.formats.copy_seg]
+            for widget in shown:
                 assert QRegion(widget.rect()).subtracted(widget.visibleRegion()).isEmpty(), (width, family, widget)
                 assert widget.width() >= widget.minimumSizeHint().width() - 1, (width, family, widget)
-            for widget in (bar.copy, bar.export, props.paste, bar.format):
-                assert widget.width() >= widget.sizeHint().width() - 1, (width, family, widget)
-            for field in (bar.width_mm, bar.height_mm, bar.dpi):
-                assert QRegion(field.rect()).subtracted(field.visibleRegion()).isEmpty()
-                longest = "2400" if field is bar.dpi else "2000.00"
-                assert field.edit.contentsRect().width() >= field.edit.fontMetrics().horizontalAdvance(longest)
+            for widget in shown:
+                if widget is not bar.formats.copy_seg:
+                    assert widget.width() >= widget.sizeHint().width() - 1, (width, family, widget)
+            field = bar.dpi
+            assert QRegion(field.rect()).subtracted(field.visibleRegion()).isEmpty()
+            assert field.edit.contentsRect().width() >= field.edit.fontMetrics().horizontalAdvance("2400")
             assert QRegion(bar.rect()).subtracted(bar.visibleRegion()).isEmpty()
             if compact:
                 for _, button, _ in window._panel_buttons:

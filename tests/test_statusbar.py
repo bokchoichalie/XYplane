@@ -11,6 +11,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from xyplane.model import Board, Book, Column, Folder, Graph, Note, Project, Sheet
+from xyplane.plot import settings as st
 from xyplane.ui import board as board_mod
 from xyplane.ui import graph as graph_mod
 from xyplane.ui import sheet as sheet_mod
@@ -243,7 +244,8 @@ def test_graph_zoom_follows_page_size(window):
     seen = []
     graph.zoom_changed.connect(seen.append)
     before = graph.zoom_factor()
-    graph.page_bar.width_mm.setValue(graph.page_bar.width_mm.value() * 2)
+    width = st.effective(graph.graph.settings)["page"]["width_mm"]
+    graph.set_value(("page", "width_mm"), width * 2, "Change page size")
     QApplication.processEvents()
     assert graph.zoom_factor() != pytest.approx(before)
     assert seen and seen[-1] == pytest.approx(graph.zoom_factor())

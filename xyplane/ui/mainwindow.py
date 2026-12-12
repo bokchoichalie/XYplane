@@ -1085,8 +1085,6 @@ class MainWindow(QMainWindow):
         self._update_toolbar()
         self.refresh_properties(editor)
         self.commands.refresh()
-        if self._compact_panels:
-            QTimer.singleShot(0, self, self._position_panel_overlays)
 
     def all_editors(self, kind=None):
         editors = [area.widget(i) for area in self.tab_areas for i in range(area.count())]
@@ -2354,7 +2352,7 @@ class MainWindow(QMainWindow):
             button = kit.toolbar_button(theme.icon(icon), kit.tip_text(name, "", f"Show or hide the {name} panel"),
                                         checkable=True)
             button.setAccessibleName(name)
-            button.toggled.connect(lambda visible, p=panel: self._toggle_panel_overlay(p, visible))
+            button.toggled.connect(lambda visible, p=panel: self._toggle_panel(p, visible))
             column.addWidget(button)
             column.addStretch()
             self._panel_buttons.append((rail, button, panel))
@@ -2371,27 +2369,35 @@ class MainWindow(QMainWindow):
         compact = self.width() <= 1100
         if compact != self._compact_panels:
             self._set_compact_panels(compact)
-        if compact:
-            QTimer.singleShot(0, self, self._position_panel_overlays)
 
     def _set_compact_panels(self, compact):
+        """A narrow window hides the side panels behind rail buttons. An opened panel takes its place in the row
+        again and the work area gets narrower, so the panel never covers the graph."""
         self._compact_panels = compact
-        left, right = self._left_split, self._right_split
-        if compact:
-            for rail, button, panel in self._panel_buttons:
-                panel.hide()
-                panel.setParent(self.centralWidget())
-                rail.show()
-        else:
-            for rail, button, panel in self._panel_buttons:
-                button.setChecked(False)
-                rail.hide()
-            self._split.insertWidget(0, left)
-            self._split.addWidget(right)
-            for panel in (left, right):
-                panel.show()
-            lw, rw = self._normal_panel_widths
-            self._split.setSizes([lw, max(1, self.width() - lw - rw), rw])
+        for rail, button, panel in self._panel_buttons:
+            button.blockSignals(True)
+            button.setChecked(False)
+            button.blockSignals(False)
+            rail.setVisible(compact)
+            panel.setVisible(not compact)
+        # The rails change the width of the splitter only when the layout runs, so fit again after it.
+        self._fit_panels()
+        QTimer.singleShot(0, self, self._fit_panels)
+
+    def _fit_panels(self):
+        """Give the open side panels their remembered widths and the work area the rest."""
+        lw, rw = self._normal_panel_widths
+        left_open, right_open = self._left_split.isVisibleTo(self), self._right_split.isVisibleTo(self)
+        lw, rw = (lw if left_open else 0), (rw if right_open else 0)
+        total = self._split.width()
+        # When the row is short, the Project panel gives way first: Properties rows need their width more.
+        short = lw + rw + self._center.minimumSizeHint().width() - total
+        if short > 0 and left_open:
+            cut = min(short, lw - self._project_panel.minimumWidth())
+            lw, short = lw - cut, short - cut
+        if short > 0 and right_open:
+            rw -= min(short, rw - self._properties.minimumWidth())
+        self._split.setSizes([lw, max(1, total - lw - rw), rw])
 
     def _remember_panel_widths(self, *_):
         if not self._compact_panels:
@@ -2402,27 +2408,9 @@ class MainWindow(QMainWindow):
         if self._compact_panels:
             self._panel_buttons[0][1].setChecked(True)
 
-    def _toggle_panel_overlay(self, panel, visible):
+    def _toggle_panel(self, panel, visible):
         panel.setVisible(visible)
-        if visible:
-            self._position_panel_overlays()
-            panel.raise_()
-
-    def _position_panel_overlays(self):
-        if not self._compact_panels:
-            return
-        host = self.centralWidget()
-        left = self._split.geometry().left()
-        right = self._split.geometry().right() + 1
-        top = 0
-        for tabs in self.tab_areas:
-            editor = tabs.currentWidget()
-            bar = getattr(editor, "page_bar", None)
-            if bar is not None and bar.isVisible():
-                top = max(top, bar.mapTo(host, bar.rect().bottomLeft()).y() + 1)
-        lw, rw = self._normal_panel_widths
-        self._left_split.setGeometry(left, top, lw, max(0, host.height() - top))
-        self._right_split.setGeometry(right - rw, top, rw, max(0, host.height() - top))
+        self._fit_panels()
 
     def _on_assistant_toggled(self, collapsed):
         self._split_panel(self._left_split, self._assistant, collapsed, 0.55)

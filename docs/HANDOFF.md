@@ -71,6 +71,10 @@
 - `DESIGN.md` 남은 결정 3을 사용자와 정했다. 3D 그래프에 Rotate 3D 도구를 더했다(`plot/render.py` `Box3D`, `plot/kinds/three_d.py`, `ui/graph.py`, `ui/properties.py`, 아이콘 `icons/ui24/Rotate_3D.svg`). 기본 그림은 예전 고정 사선 투영과 같고, 끌면 턴테이블 정사영으로 돌아간다. 검토 후 3D Bars 면 선택과 그리는 순서, Undo 병합, 도구 켜짐 갱신, Overview Undo, 라벨 겹침을 고쳤다. 전체 offscreen 테스트 **1423개** 통과.
 - 3D 축을 가장 왼쪽 바닥 꼭짓점 하나에 모았다(`Box3D._plan`). 뒤쪽 모서리를 지나는 바닥 축의 라벨은 나란한 앞 모서리에 쓴다. 바닥 격자를 기본으로 켜고 Properties의 Floor grid로 끈다(`floor_grid_3d`). 기본 그림은 Y 축 선과 바닥 격자, 꼭짓점 숫자 세 개 자리만 예전과 다르다. 전체 offscreen 테스트 **1433개** 통과.
 - Analyze ▸ Materials ▸ Elastic Modulus를 더했다(`calc/materials.py`, `ui/analysis_ops.py` `materials.modulus`). Fit, Chord, Tangent 세 방법, 열 단위 읽기, 하중–변위 변환. 기본 구간은 없고 사용자가 X 구간을 넣는다. Assistant 연결은 아직이다.
+- 그래프 페이지 막대를 바꿨다. W, H를 빼고(페이지 크기는 Properties Page에서만), 왼쪽에 Copy format [Style|All]·Paste, 오른쪽 Copy 옆에 형식·dpi·픽셀 크기를 붙였다. 좁으면 마지막에 Format 메뉴 단추 하나로 접는다. Properties 맨 아래 서식 줄은 Overview에만 남겼다.
+- 창 폭 1100 이하에서 패널을 겹쳐 열지 않고 줄 안에 연다. 가운데 작업 영역이 줄어든다.
+- 범례를 Pointer로 끌어 옮긴다(편 손/쥔 손 커서, Undo 한 번). Place `free`와 `legend.x_mm`, `y_mm`(축 상자 기준)로 저장한다.
+- 아이콘 단추에 툴팁이 두 개 뜨던 문제를 고쳤다(`TipButton.event`가 Qt 기본 툴팁을 막는다).
 
 ### 이어서 할 일
 

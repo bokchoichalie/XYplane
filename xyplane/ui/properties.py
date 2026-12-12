@@ -1,5 +1,5 @@
 """The Properties panel of a graph tab. It edits one target at a time (Plot frame, an axis, the legend, a series
-or an annotation) and holds the Copy graph format row.
+or an annotation). FormatButtons (Copy graph format and Paste) lives in the page bar of the graph tab.
 
 The panel talks to its editor (xyplane.ui.graph.GraphEditor) through: editor.graph, editor.scene, editor.target,
 editor.targets(), editor.select(target), editor.set_value(path, value, text), editor.edit(text, fn, key),
@@ -74,7 +74,7 @@ BORDER_COLOR_LABELS = {"black": "Black", "series": "Series color", "none": "None
 DROP_TO_LABELS = {"x": "X axis", "y": "Y axis", "both": "Both axes"}
 PLACE_LABELS = {"inside_top_left": "Inside top left", "inside_top_right": "Inside top right",
                 "inside_bottom_right": "Inside bottom right", "outside_left": "Outside left",
-                "outside_right": "Outside right"}
+                "outside_right": "Outside right", "free": "Where dragged"}
 SCALE_LABELS = {"linear": "Linear", "log10": "Log10"}
 TICK_DIR_LABELS = {"in": "In", "out": "Out", "both": "Both"}
 LABEL_FORMAT_LABELS = {
@@ -246,6 +246,75 @@ def paste_graph_format(editor):
     fmt = copy.deepcopy(clipboard.graph_format)
     editor.edit("Paste graph format", lambda s: st.apply_format(s, fmt))
     return True
+
+
+class FormatButtons(QWidget):
+    """Copy graph format (Style or All) and Paste for one graph editor. `editor` may change, as in the Overview,
+    where the buttons follow the selected graph."""
+
+    def __init__(self, editor=None):
+        super().__init__()
+        self.editor = editor
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(6)
+        self.copy_seg = SegmentedButton(["Style", "All"], mode="press", equal=True)
+        self.copy_seg.setAccessibleName("Copy graph format")
+        self.copy_seg.setToolTip("Copy the format of this graph: Style only, or All but data")
+        self.copy_seg.setFixedWidth(self.copy_seg.sizeHint().width())
+        self.copy_seg.activated.connect(lambda i: self.copy_format("style" if i == 0 else "all"))
+        row.addWidget(self.copy_seg)
+        self.paste = push_button("Paste", height=26, pad=4)
+        self.paste.setFixedWidth(60)
+        self.paste.setAccessibleName("Paste graph format")
+        self.paste.clicked.connect(self.paste_format)
+        row.addWidget(self.paste)
+        # A short row shows one "Format" button with the same three actions in a menu instead of the three buttons.
+        self.menu_button = push_button("Format", height=26, pad=10, tip="Copy or paste the graph format")
+        self.menu_button.setAccessibleName("Graph format")
+        self.menu = QMenu(self.menu_button)
+        self.menu.addAction("Copy Style", lambda: self.copy_format("style"))
+        self.menu.addAction("Copy All", lambda: self.copy_format("all"))
+        self.paste_action = self.menu.addAction("Paste", self.paste_format)
+        self.menu_button.clicked.connect(
+            lambda: self.menu.popup(self.menu_button.mapToGlobal(self.menu_button.rect().bottomLeft())))
+        row.addWidget(self.menu_button)
+        self._wide = self.copy_seg.width() + 6 + 60
+        self.set_compact(False)
+        self.update_paste()
+
+    def width_for(self, compact):
+        return self.menu_button.sizeHint().width() if compact else self._wide
+
+    def set_compact(self, compact):
+        self.copy_seg.setVisible(not compact)
+        self.paste.setVisible(not compact)
+        self.menu_button.setVisible(compact)
+        self.setFixedWidth(self.width_for(compact))
+
+    def copy_format(self, scope):
+        copy_graph_format(self.editor, scope)
+        self.editor.main_window.status_message(f"Copied graph format ({scope})")
+        self.update_paste()
+
+    def paste_format(self):
+        if paste_graph_format(self.editor):
+            self.editor.main_window.status_message("Pasted graph format")
+
+    def update_paste(self):
+        has = clipboard.graph_format is not None
+        self.paste.setEnabled(has)
+        self.paste_action.setEnabled(has)
+        if has:
+            scope = "Style only" if clipboard.graph_format["scope"] == "style" else "All but data"
+            self.paste.set_tip(f"{scope} from {clipboard.graph_source}")
+        else:
+            self.paste.set_tip("Copy a graph format first")
+
+    def showEvent(self, event):
+        # Another tab may have copied a format while this one was hidden.
+        super().showEvent(event)
+        self.update_paste()
 
 
 def copy_series_style(editor, index):
@@ -743,50 +812,9 @@ class PropertiesPanel(QWidget):
         scroll.setWidget(host)
         outer.addWidget(scroll, 1)
 
-        bottom = QFrame()
-        bottom.setObjectName("FormatRow")
-        bottom.setStyleSheet(
-            f"QFrame#FormatRow {{ border: 0; border-top: 1px solid {theme.LINE}; background: {theme.WORK}; }}")
-        row = QHBoxLayout(bottom)
-        row.setContentsMargins(8, 8, 8, 8)
-        row.setSpacing(6)
-        # The label gives way first; the buttons keep the width their text needs.
-        row.addWidget(ElidedLabel("Copy graph format", color=theme.TEXT2, px=12, fill=True), 1)
-        self.copy_seg = SegmentedButton(["Style", "All"], mode="press", equal=True)
-        self.copy_seg.setAccessibleName("Copy graph format")
-        self.copy_seg.setMinimumWidth(self.copy_seg.sizeHint().width())
-        self.copy_seg.activated.connect(lambda i: self.copy_format("style" if i == 0 else "all"))
-        row.addWidget(self.copy_seg)
-        self.paste = push_button("Paste", height=26, pad=4)
-        self.paste.setFixedWidth(60)
-        self.paste.setAccessibleName("Paste graph format")
-        self.paste.clicked.connect(self.paste_format)
-        row.addWidget(self.paste)
-        outer.addWidget(bottom)
-
         editor.selection_changed.connect(self.refresh)
         editor.changed.connect(self.refresh)
         self.refresh()
-
-    # Copy graph format
-
-    def copy_format(self, scope):
-        copy_graph_format(self.editor, scope)
-        self.editor.main_window.status_message(f"Copied graph format ({scope})")
-        self.update_paste()
-
-    def paste_format(self):
-        if paste_graph_format(self.editor):
-            self.editor.main_window.status_message("Pasted graph format")
-
-    def update_paste(self):
-        has = clipboard.graph_format is not None
-        self.paste.setEnabled(has)
-        if has:
-            scope = "Style only" if clipboard.graph_format["scope"] == "style" else "All but data"
-            self.paste.set_tip(f"{scope} from {clipboard.graph_source}")
-        else:
-            self.paste.set_tip("Copy a graph format first")
 
     # Selection and sections
 
@@ -816,7 +844,6 @@ class PropertiesPanel(QWidget):
             for sec in self._sections:
                 sec[1].load()
         self.path.setText(self._path_text())
-        self.update_paste()
 
     def _path_text(self):
         """Where the selection lives: layer, then book and sheet for a series."""

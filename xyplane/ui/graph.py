@@ -24,14 +24,14 @@ from xyplane.plot import statistical
 from xyplane.ui import theme
 from xyplane.ui.commands import Command
 from xyplane.ui.kit import (
-    CopyButton, Dropdown, Lbl, NumberField, Popover, SegmentedButton, VSeparator, export_button, push_button,
+    CopyButton, Dropdown, Lbl, NumberField, SegmentedButton, export_button,
 )
 from xyplane.ui.mainwindow import iter_nodes
 from xyplane.ui.picker import (
     BY_ID, CATEGORIES, PLOT_TYPES, PlotPicker, PlotType, icon_for, plot_settings, recent, remember, unavailable_reason,
 )
 from xyplane.ui.properties import (
-    ElidedLabel, PropertiesPanel, annotation_path, clipboard, copy_series_style, paste_series_style,
+    ElidedLabel, FormatButtons, PropertiesPanel, annotation_path, clipboard, copy_series_style, paste_series_style,
 )
 
 QWIDGETSIZE_MAX = 16777215
@@ -352,6 +352,9 @@ class GraphView(QWidget):
             ed.select(target)
             if target[0] == "annot":
                 self._drag = ("annot", target[1], pt, copy.deepcopy(ed.annotation(target[1])))
+            elif target == ("legend",) and scene.legend is not None:
+                self._drag = ("legend", pt, scene.legend.rect.topLeft(), ("legend", next(_DRAG_IDS)))
+                self.setCursor(Qt.ClosedHandCursor)
         elif tool == "pan_scale":
             axes = scene.pan_axes(pt)
             if axes:
@@ -382,8 +385,9 @@ class GraphView(QWidget):
     def mouseMoveEvent(self, event):
         ed, pos = self.editor, event.position()
         if not self._drag:
+            on_legend = ed.tool == "pointer" and ed.scene.hit_test(self.to_page(pos)) == ("legend",)
             self.setCursor(Qt.SizeAllCursor if ed.tool == "pan_scale" else
-                           Qt.OpenHandCursor if ed.tool == "rotate_3d" else
+                           Qt.OpenHandCursor if ed.tool == "rotate_3d" or on_legend else
                            Qt.CrossCursor if ed.tool in (*SHAPE_TOOLS, "zoom", "data_reader", "mask_points")
                            else Qt.ArrowCursor)
             return
@@ -423,6 +427,10 @@ class GraphView(QWidget):
         elif kind == "annot":
             _, ann_id, start, ann0 = self._drag
             ed.move_annotation(ann_id, ann0, pt - start)
+        elif kind == "legend":
+            _, start, top_left, key = self._drag
+            if (pt - start).manhattanLength() > 0:
+                ed.move_legend(top_left, pt - start, key)
 
     def mouseReleaseEvent(self, event):
         drag, self._drag = self._drag, None
@@ -430,7 +438,7 @@ class GraphView(QWidget):
             self.editor.finish_shape(drag[1], drag[2], drag[3])
         elif drag and drag[0] == "zoom_box":
             self.editor.zoom_to_rect(QRectF(drag[1], drag[2]))
-        elif drag and drag[0] == "rotate":
+        elif drag and drag[0] in ("rotate", "legend"):
             self.setCursor(Qt.OpenHandCursor)
         elif drag and drag[0] == "mask_box":
             r = QRectF(drag[1], drag[2]).normalized()
@@ -725,7 +733,6 @@ class GraphEditor(QWidget):
         self.view.update()
 
     def properties_widget(self):
-        self.properties.update_paste()
         return self.properties
 
     # Editing
@@ -918,6 +925,14 @@ class GraphEditor(QWidget):
             return False
         return self.edit("Move annotation", lambda s: s["annotations"][path[1]].update(new), key=("move", ann_id))
 
+    def move_legend(self, start, delta, key):
+        """Put the legend at `start` (its top left in page pt at the beginning of the drag) plus `delta`. All moves
+        of one drag (`key`) are one undo step."""
+        frame, k = self.scene.frame, st.PT_PER_MM
+        new = {"place": "free", "x_mm": round((start.x() + delta.x() - frame.left()) / k, 2),
+               "y_mm": round((start.y() + delta.y() - frame.top()) / k, 2)}
+        return self.edit("Move legend", lambda s: s.setdefault("legend", {}).update(new), key=key)
+
     def finish_shape(self, tool, a, b):
         k = st.PT_PER_MM
         dragged = (b - a).manhattanLength() >= SHAPE_MIN_PT
@@ -957,15 +972,16 @@ class GraphEditor(QWidget):
 
 
 class _PageBar(QWidget):
-    """The page row above the graph: page size, export format, resolution, pixel size, Copy and Export.
-    It is one 36 px row. The input boxes and buttons never shrink or wrap. When the width is short, the
-    row folds the least important part first: the pixel size shrinks with "…", the format buttons become a
-    drop-down, then W, H and dpi move into a "Page…" pop-up. Copy and Export stay in view."""
+    """The row above the graph: Copy graph format and Paste on the left; export format, resolution, pixel size,
+    Copy and Export on the right. The page size is set in Properties (Page). It is one 36 px row. The input
+    boxes and buttons never shrink or wrap. When the width is short, the row folds the least important part
+    first: the pixel size shrinks with "…", the format buttons become a drop-down, the "Copy format" label goes,
+    then Style, All and Paste become one "Format" menu button. Copy and Export stay in view."""
 
     HEIGHT = 36
     GAP = 6
     MARGIN = 10
-    FULL, DROPDOWN, PAGE_BUTTON = range(3)
+    FULL, DROPDOWN, COMPACT, MENU = range(4)
 
     def __init__(self, editor):
         super().__init__()
@@ -981,16 +997,15 @@ class _PageBar(QWidget):
         self._row.setSpacing(self.GAP)
         # The bar must be able to get narrower than its current row so that the resize can fold the next part.
         self._row.setSizeConstraint(QHBoxLayout.SetNoConstraint)
-        self.label_w = Lbl("W")
-        self.width_mm = self._size_field("Page width", "width_mm")
-        self.label_h = Lbl("H")
-        self.height_mm = self._size_field("Page height", "height_mm")
-        self.separator = VSeparator()
+        self.format_label = Lbl("Copy format")
+        self.formats = FormatButtons(editor)
 
         formats = [v for v, _ in EXPORT_FORMATS]
         self.format = SegmentedButton([label for _, label in EXPORT_FORMATS], current=formats.index(editor.export_format))
         self.format.setAccessibleName("Export format")
         self.format.currentChanged.connect(self._format_changed)
+        # Fixed, so a short row cuts the pixel size label and never the format buttons.
+        self.format.setFixedWidth(self.format.sizeHint().width())
         self.format_menu = Dropdown([label for _, label in EXPORT_FORMATS])
         self.format_menu.setCurrentIndex(formats.index(editor.export_format))
         self.format_menu.setAccessibleName("Export format")
@@ -1004,18 +1019,8 @@ class _PageBar(QWidget):
         self.dpi.setAccessibleName("Resolution")
         self.dpi.setInputChars(4)
         self.dpi.valueChanged.connect(self._dpi_changed)
-        self.pixels = ElidedLabel(color=theme.TEXT2, px=11, fill=True)
-
-        self.page_button = push_button("Page…", height=26, pad=12, tip="Page width, page height and resolution")
-        self.page_button.setAccessibleName("Page and resolution")
-        self.page_button.clicked.connect(self._open_page_popover)
-        self.page_popover = Popover(self)
-        self._popover_lines = []
-        for _ in range(3):
-            line = QHBoxLayout()
-            line.setSpacing(self.GAP)
-            self.page_popover.body_layout.addLayout(line)
-            self._popover_lines.append(line)
+        # Not `fill`: the label keeps its text width beside Copy, and only a short row cuts it.
+        self.pixels = ElidedLabel(color=theme.TEXT2, px=11)
 
         self.copy = CopyButton()
         self.copy.set_tip("Copy the graph to the clipboard")
@@ -1025,13 +1030,6 @@ class _PageBar(QWidget):
         self._arrange()
         self.load()
 
-    def _size_field(self, name, key):
-        field = NumberField(unit="mm", minimum=20, maximum=2000, step=1, decimals=2)
-        field.setAccessibleName(name)
-        field.setInputChars(7)
-        field.valueChanged.connect(lambda v: self.editor.set_value(("page", key), float(v), "Change page size"))
-        return field
-
     @staticmethod
     def _fixed_width(widget):
         # A fixed-size box reports its size as the minimum; anything else asks for its hint.
@@ -1040,18 +1038,18 @@ class _PageBar(QWidget):
         return max(widget.sizeHint().width(), widget.minimumSizeHint().width())
 
     def _widgets_for(self, stage):
-        """The widgets that stay in the row at `stage`, left to right. The pop-up holds the rest."""
-        tail = [self.pixels, self.copy, self.export]
-        if stage == self.PAGE_BUTTON:
-            return [self.page_button, self.separator, self.format_menu] + tail
+        """The widgets in the row at `stage`, left to right. None is the stretch between the two groups."""
+        head = [self.format_label, self.formats] if stage <= self.DROPDOWN else [self.formats]
         fmt = self.format if stage == self.FULL else self.format_menu
-        return [self.label_w, self.width_mm, self.label_h, self.height_mm, self.separator, fmt, self.dpi] + tail
+        return head + [None, fmt, self.dpi, self.pixels, self.copy, self.export]
 
     def _needed(self, stage):
         # A hidden dpi box takes no room, so the vector formats fold later.
         widgets = [w for w in self._widgets_for(stage) if w is not self.dpi or self._dpi_shown]
-        # The pixel size label can shrink to nothing, so it adds only its gap.
-        total = sum(0 if w is self.pixels else self._fixed_width(w) for w in widgets)
+        # The pixel size label and the stretch can shrink to nothing, so they add only their gap.
+        total = sum(0 if w is None or w is self.pixels or w is self.formats else self._fixed_width(w) for w in widgets)
+        # The format buttons take the width of the stage asked about, not of the stage shown now.
+        total += self.formats.width_for(stage == self.MENU)
         return total + self.GAP * (len(widgets) - 1) + 2 * self.MARGIN
 
     @property
@@ -1059,12 +1057,10 @@ class _PageBar(QWidget):
         return self.editor.export_format not in ("pdf", "svg")
 
     def minimumSizeHint(self):
-        return QSize(self._needed(self.PAGE_BUTTON), self.HEIGHT)
+        return QSize(self._needed(self.MENU), self.HEIGHT)
 
     def _stage_for(self, width):
-        if width >= self._needed(self.FULL):
-            return self.FULL
-        return self.DROPDOWN if width >= self._needed(self.DROPDOWN) else self.PAGE_BUTTON
+        return next((s for s in (self.FULL, self.DROPDOWN, self.COMPACT) if width >= self._needed(s)), self.MENU)
 
     def update_stage(self):
         stage = self._stage_for(self.width())
@@ -1074,28 +1070,18 @@ class _PageBar(QWidget):
 
     def _arrange(self):
         """Put the widgets of the current stage in the row and the others out of sight."""
-        self.page_popover.hide()
-        # A widget lives in one layout only, so empty both before filling either.
-        for layout in [self._row] + self._popover_lines:
-            while layout.count():
-                layout.takeAt(0)
+        while self._row.count():
+            self._row.takeAt(0)
         keep = self._widgets_for(self.stage)
         for widget in keep:
-            self._row.addWidget(widget, 1 if widget is self.pixels else 0)
-        if self.stage == self.PAGE_BUTTON:
-            pairs = ((self.label_w, self.width_mm), (self.label_h, self.height_mm), (None, self.dpi))
-            for line, (label, field) in zip(self._popover_lines, pairs):
-                if label is not None:
-                    line.addWidget(label)
-                line.addWidget(field)
-            keep = keep + [self.label_w, self.width_mm, self.label_h, self.height_mm, self.dpi]
-        for widget in (self.label_w, self.width_mm, self.label_h, self.height_mm, self.separator, self.format,
-                       self.format_menu, self.dpi, self.page_button):
+            if widget is None:
+                self._row.addStretch(1)
+            else:
+                self._row.addWidget(widget)
+        for widget in (self.format_label, self.format, self.format_menu, self.dpi):
             widget.setVisible(widget in keep and (widget is not self.dpi or self._dpi_shown))
+        self.formats.set_compact(self.stage == self.MENU)
         self.updateGeometry()
-
-    def _open_page_popover(self):
-        self.page_popover.popup_below(self.page_button)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -1119,11 +1105,7 @@ class _PageBar(QWidget):
 
     def load(self):
         ed = self.editor
-        eff = st.effective(ed.graph.settings)["page"]
-        for w, key in ((self.width_mm, "width_mm"), (self.height_mm, "height_mm")):
-            w.blockSignals(True)
-            w.setValue(eff[key])
-            w.blockSignals(False)
+        self.formats.update_paste()
         vector = ed.export_format in ("pdf", "svg")
         index = [v for v, _ in EXPORT_FORMATS].index(ed.export_format)
         for chooser in (self.format, self.format_menu):

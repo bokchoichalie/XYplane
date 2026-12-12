@@ -98,6 +98,7 @@
 | d42 | 보드 | Free의 창은 작업 공간 가장자리나 다른 창 가장자리에서 8 px 안이면 붙는다. 가장자리에 붙지 않으면 8 px 격자에 붙는다(Alt로 끔). 작업 공간(보이는 영역) 밖으로 나가지 않는다. |
 | d43 | 화면 | 떨어진 창도 ANALYSIS 패널과 상태 줄을 가진다. 상태 메시지와 분석 미리보기는 활성 창으로 간다. 선택판 머리줄은 열 칩과 Options 영역을 둔다. 페이지 막대는 약 695 px에서 형식 드롭다운, 약 570 px에서 Page… 팝오버로 접는다. |
 | d45 | 그래프 종류 | Rotate 3D 도구(그래프 도구 막대, Zoom 뒤): 3D Surface와 3D 5종에서만 켜진다. 가로 끌기 turn, 세로 끌기 tilt, 한 번 끌기가 Undo 한 단계, 더블클릭은 기본 보기. settings["view_3d"] = {turn, tilt}(기본 대비 차이, 도). 전체 앙각은 −89°…89°. Properties에 View 줄(Turn, Tilt, Reset view). 기본 그림은 예전 고정 사선 투영과 같다. 돌린 보기에서 겹치는 눈금 숫자는 뺀다. |
+| d48 | 화면 | 그래프 페이지 막대: 왼쪽 Copy format [Style|All]·Paste, 오른쪽 형식·dpi·픽셀 크기·Copy·Export. 페이지 크기는 Properties에서만 고친다. 창 폭 1100 이하에서는 패널을 아이콘 줄로 접고, 열면 줄 안에 자리를 잡아 작업 영역이 줄어든다. |
 | d47 | 분석 | Analyze ▸ Materials ▸ Elastic Modulus: Fit(구간 회귀), Chord(현계수), Tangent(접선계수). 기본 구간은 두지 않고 사용자가 From X, To X를 넣는다. 최고 응력까지의 오르는 부분만 쓴다. 열 단위를 읽고, 하중–변위는 단면적과 표점 길이로 바꾼다. 결과 GPa 또는 MPa. Assistant 연결은 다음에 한다. |
 | d46 | 그래프 종류 | 3D 축: X, Y, Z 축은 화면에서 가장 왼쪽인 바닥 꼭짓점 하나에서 만나고, 돌리면 함께 옮겨 간다. 축 선과 바닥 격자는 데이터 뒤에 그린다. 뒤쪽 모서리를 지나는 바닥 축의 라벨은 나란한 앞 모서리(상자 윤곽)에 쓴다. 바닥 격자는 기본으로 켜고 Properties Floor grid로 끈다(settings["floor_grid_3d"] = False). |
 
@@ -172,4 +173,5 @@
 - 검토 2회. 전체 offscreen 테스트 1229개 통과.
 - 남은 결정 3을 정했다(d44). 3D 그래프에 Rotate 3D 도구(d45). 검토 후 3D Bars 면과 순서, Undo, 도구 켜짐, 라벨 겹침 수정. 전체 offscreen 테스트 1423개 통과.
 - 3D 축을 한 꼭짓점에 모으고 바닥 격자를 더했다(d46). 전체 offscreen 테스트 1433개 통과.
+- 페이지 막대: W, H를 빼고 서식 복사·붙여넣기를 왼쪽에, 내보내기 설정을 Copy 옆에 뒀다. 좁은 창에서 패널을 줄 안에 열어 작업 영역이 줄어든다. 아이콘 툴팁 중복을 없앴다(d48). 범례를 끌어 옮길 수 있다.
 - Analyze ▸ Materials ▸ Elastic Modulus를 더했다(d47). 계산 `xyplane/calc/materials.py`, 테스트 `tests/calc/test_materials.py`, `tests/test_materials_ui.py`.

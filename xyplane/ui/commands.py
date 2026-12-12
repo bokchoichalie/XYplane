@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from typing import Callable, Optional, Union
 
-from PySide6.QtCore import QObject, QPoint, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import QDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QToolButton, QVBoxLayout
 from shiboken6 import isValid
@@ -182,6 +182,14 @@ class TipButton(QToolButton):
     def leaveEvent(self, event):
         self.cancel_tip()
         super().leaveEvent(event)
+
+    def event(self, event):
+        # The button shows its own tip balloon. Qt would also show the tooltip of its action (or setToolTip),
+        # which puts a second tip on the screen.
+        if event.type() == QEvent.ToolTip:
+            event.ignore()
+            return True
+        return super().event(event)
 
     def mousePressEvent(self, event):
         self.cancel_tip()
