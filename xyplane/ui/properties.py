@@ -23,6 +23,7 @@ from xyplane.plot import layout as plot_layout
 from xyplane.plot import scale as axis_scale
 from xyplane.plot import settings as st
 from xyplane.plot.data import ColumnIndex, resolve
+from xyplane.model import legend_text
 from xyplane.plot.render import _draw_markers, _pen
 from xyplane.plot import kinds as plot_kinds
 from xyplane.plot.kinds import three_d
@@ -1145,7 +1146,8 @@ class PropertiesPanel(QWidget):
         set_btn.clicked.connect(apply_ratio)
         rw.valueChanged.connect(apply_ratio)
         rh.valueChanged.connect(apply_ratio)
-        s.row("Ratio", ratio_row, load_ratio)
+        # The heading names this row; without a name column the two boxes keep their digits at the narrowest panel.
+        s.add(ratio_row, load_ratio)
 
         def arrow(dw, dh):
             self._resize_frame(self._get(("frame", "width_mm"), d["width_mm"]) + 2.0 * dw,
@@ -1502,7 +1504,7 @@ class PropertiesPanel(QWidget):
 
     def _auto_name(self, i):
         sc = self.editor.scene.series_by_index(i) if self.editor.scene else None
-        return sc.data.ycol.comments or sc.data.ycol.name if sc else ""
+        return legend_text(sc.data.ycol) if sc else ""
 
     # Series
 

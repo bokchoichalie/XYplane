@@ -10,15 +10,23 @@ NAMED_COLUMNS = "Select the intended columns in the worksheet before asking for 
 # Keep common domain names together so an unconnected analysis cannot become a different edit.
 UNCONNECTED = {
     "Smoothing": r"스무딩|스무스|평활|이동\s*평균|잡음|노이즈|smo+th\w*|savitzky|moving\s+average",
-    "Elastic modulus": r"탄성\s*계수|탄성\s*율|영률|영\s*계수|elastic\s+modulus|young.?s?\s+modulus",
     "Signal or statistical analysis": (r"\b(?:fft|fwhm|psd|anova|pca|weibull|basquin|taguchi|welch)\b|"
                                        r"반치폭|피크|적분|미분|분산\s*분석|표준\s*편차|필터|주파수|다구치|신뢰도"),
-    "Fit options and engineering measurements": (r"절편|기울기|내력|항복|연신율|인장\s*강도|강성|크리프|"
-                                                  r"감소율|선팽창|회귀\s*옵션|intercept|slope|offset|yield"),
+    "Fit options and engineering measurements": (r"절편|기울기|연신율|강성|크리프|"
+                                                  r"감소율|선팽창|회귀\s*옵션|intercept|slope"),
     "Graph or worksheet editing": (r"로그|log\s+scale|눈금|범례|legend|주석|마스크|mask|오차\s*막대|"
                                    r"제목|환산|수식|가져오|import|그리드|grid|이름을\s*바꿔|복제|되돌|\b(?:undo|redo)\b"),
 }
 
+# Stress-strain analyses of the selected Y column or graph series. The modulus and the yield strength take an X
+# range; without one the form opens for the user to set it.
+MATERIALS = {
+    "analysis.elastic_modulus": r"탄성\s*계수|탄성\s*율|영률|영\s*계수|elastic\s+modulus|young.?s?\s+modulus",
+    "analysis.offset_yield": r"항복|내력|\boffset\b|\byield\b",
+    "analysis.tensile_strength": r"인장\s*강도|최대\s*인장\s*응력|\btensile\s+strength\b|\buts\b",
+    "analysis.toughness": r"인성|\btoughness\b",
+}
+RANGED = {"analysis.elastic_modulus", "analysis.offset_yield"}
 SCATTER = r"산점도|\bscatter(?:\s+plot)?\b|점으로\s*(?:찍|그려)"
 LINEAR_FIT = r"선형\s*(?:피팅|맞춤|회귀)|직선\s*(?:도\s*)?(?:하나\s*)?(?:맞|피팅)|\blinear\s+(?:fit|regression)\b"
 AXIS = re.compile(r"(?P<both>두\s*축|양쪽\s*축|both(?:\s+axes|\s+ranges))|"
@@ -115,15 +123,17 @@ def route_request(question, project):
     if re.search(r"하지\s*마|하지\s*말|말고|\b(?:do not|don.t|what is|how do|explain)\b|(?:뭐야|정의|뜻)\s*[?。.]?$", question):
         return [], UNSUPPORTED, []
     scatter, fit = re.search(SCATTER, question), re.search(LINEAR_FIT, question)
-    column_request = scatter or fit or re.search(r"\bcolumns?\b|열(?:을|을\s|로|에서| 이름)|시간\s*따라", question)
+    material = [command for command, pattern in MATERIALS.items() if re.search(pattern, question)]
+    column_request = (scatter or fit or material or
+                      re.search(r"\bcolumns?\b|열(?:을|을\s|로|에서| 이름)|시간\s*따라", question))
     if column_request:
         named, choices = named_columns(question, project)
         if choices:
             numbered = "\n".join(f"{i}. {choice}" for i, choice in enumerate(choices, 1))
             return [], f"Which column or worksheet did you mean? Reply with the option number.\n{numbered}", choices
-        if named and (scatter or fit):
+        if named and (scatter or fit or material):
             return [], NAMED_COLUMNS, []
-        if (scatter or fit) and re.search(r"열(?:을|로|에서| 이름)|\bcolumns?\b", question) and not re.search(
+        if (scatter or fit or material) and re.search(r"열(?:을|로|에서| 이름)|\bcolumns?\b", question) and not re.search(
                 r"선택(?:한|된)?\s*열|고른\s*열|\bselected\s+columns?\b", question):
             return [], NAMED_COLUMNS, []
     for label, terms in UNCONNECTED.items():
@@ -138,6 +148,19 @@ def route_request(question, project):
     if "file.save_as" in actions and "file.save" in actions:
         actions.remove("file.save")
     axes = re.search(r"범위|range|스케일", question) or PAIR.search(question) or re.search(AUTO, question)
+    if material:
+        if len(material) > 1 or actions or scatter or fit or AXIS.search(question) or re.search(AUTO, question):
+            return [], "Send these actions as separate requests.", []
+        command = material[0]
+        limits = list(PAIR.finditer(question))
+        if not limits:
+            return [{"command": command}], "", []
+        if command not in RANGED or len(limits) > 1:
+            return [], "Give one X range, and only for the elastic modulus or the yield strength.", []
+        low, high = map(float, limits[0].groups())
+        if not low < high:
+            return [], "The start of the X range must be below its end.", []
+        return [{"command": command, "minimum": low, "maximum": high}], "", []
     if actions and (scatter or fit or axes):
         return [], "Send these actions as separate requests.", []
     if scatter or fit:

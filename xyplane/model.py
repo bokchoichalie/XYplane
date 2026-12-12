@@ -41,6 +41,50 @@ class Column:
         return self.values.dtype == np.float64
 
 
+def legend_text(col):
+    """The legend entry of a column: its Legend row (the comments field), else its Title, else its name."""
+    return col.comments or col.long_name or col.name
+
+
+def column_letter(index):
+    """The letter of the column at `index` in its sheet: A to Z, then AA."""
+    letters, n = "", index + 1
+    while n:
+        n, rest = divmod(n - 1, 26)
+        letters = chr(65 + rest) + letters
+    return letters
+
+
+def x_for(columns, col, pool=None):
+    """The X column of `col`: the nearest X to its left in `columns` (the sheet order). `pool` limits the choice
+    to some columns, such as a selection. Without an X on the left, the first X of the pool."""
+    xs = [c for c in (columns if pool is None else pool) if c.role == "X" and c.is_numeric]
+    order = {c.id: n for n, c in enumerate(columns)}
+    at = order.get(col.id, 1 << 30)
+    left = [c for c in xs if order.get(c.id, 1 << 30) < at]
+    if left:
+        return max(left, key=lambda c: order[c.id])
+    return min(xs, key=lambda c: order.get(c.id, 1 << 30), default=None)
+
+
+# Roles that take the number of their X when a sheet has more than one X.
+NUMBERED_ROLES = ("X", "Y", "YErr")
+
+
+def role_tags(columns):
+    """The role chip text of each column. With two or more X columns, X columns are numbered in order (X1, X2)
+    and a Y or YErr takes the number of the X on its left (Y1, YErr2), so the pairs read at a glance."""
+    xs = [c for c in columns if c.role == "X"]
+    if len(xs) < 2:
+        return [c.role for c in columns]
+    tags, n = [], 0
+    for c in columns:
+        if c.role == "X":
+            n += 1
+        tags.append(f"{c.role}{n}" if c.role in NUMBERED_ROLES and n else c.role)
+    return tags
+
+
 @dataclass
 class Sheet:
     name: str

@@ -40,7 +40,9 @@ class MCPServer:
             """Run commands in the active XYplane context as one Undo step.
 
             Each object needs a command ID in 'command'. For graph.set_range also pass
-            'axis' (x or y), 'minimum' and 'maximum'. Request approval actions separately
+            'axis' (x or y), 'minimum' and 'maximum'. analysis.elastic_modulus and
+            analysis.offset_yield take an optional X range as 'minimum' and 'maximum'; without
+            it they open the form. Request approval actions separately
             and poll approval_status with the returned ticket.
             """
             return await self.request("run_commands", commands)

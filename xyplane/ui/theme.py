@@ -18,6 +18,7 @@ ACCENT_BG = "#E3F4F6"
 ORANGE = "#FF6D1A"
 ORANGE_BG = "#FFF1E8"
 PANEL = "#F8FAFD"
+META_BG = "#EAF5F7"
 WORK = "#FFFFFF"
 LINE = "#DDE6F0"
 LINE2 = "#CBD8E6"
@@ -29,9 +30,7 @@ TIP_BORDER = "#9ADCCF"
 TIP_TEXT = "#0B2242"
 
 VIEW_BACKGROUND = "#E9EEF5"
-OVERVIEW_OFF_BG = "#DDF6F0"
 OVERVIEW_ON_BG = "#FFE4CF"
-OVERVIEW_OFF_BORDER = "#9ADCCF"
 OVERVIEW_ON_BORDER = "#FFB27A"
 
 PANEL_TITLE_SPACING_PX = 0.44  # .04em of the 11 px title
@@ -284,6 +283,24 @@ QTabBar::tab:selected {
     border: 1px solid %(line)s;
     border-top: 2px solid %(accent)s;
     border-bottom: 0;
+}
+QTabWidget#EditorTabs::pane {
+    border: 1px solid %(accent)s;
+    top: -1px;
+    background: %(work)s;
+}
+QTabWidget#EditorTabs > QTabBar::tab {
+    margin-right: 0;
+}
+QTabWidget#EditorTabs > QTabBar::tab:!selected {
+    height: 31px;
+    border-bottom: 1px solid %(accent)s;
+}
+QTabWidget#EditorTabs > QTabBar::tab:selected {
+    border-color: %(accent)s;
+    border-top: 2px solid %(accent)s;
+    border-bottom: 1px solid %(work)s;
+    margin-bottom: -1px;
 }
 
 QStatusBar {

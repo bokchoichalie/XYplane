@@ -48,6 +48,9 @@
 | 9 | Rotate 3D 도구 | done | 그래프 도구 막대 Rotate 3D. 끌면 turn/tilt, 더블클릭 리셋, Properties View 줄. 기본 그림은 예전과 같다. |
 | 9 | 3D 축 한 꼭짓점과 바닥 격자 | done | X, Y, Z 축이 가장 왼쪽 바닥 꼭짓점에서 만난다. 뒤쪽 축 라벨은 앞 모서리에. 바닥 격자 기본 켬(Properties Floor grid). |
 | 9 | 탄성계수 분석 | done | Analyze ▸ Materials ▸ Elastic Modulus. Fit, Chord, Tangent. 열 단위 읽기, 하중–변위 변환. 기본 구간 없음(d47). |
+| 9 | 그래프에서 분석 구간 끌기 | done | Op.marks 세로선, Pointer로 끌기, 빈 구간은 가로질러 끌기(d49). |
+| 9 | 항복 강도, 인장 강도, 인성 | done | Analyze ▸ Materials(d50). |
+| 9 | 재료 분석 Assistant 연결 | done | 네 명령, 구간이 없으면 폼을 연다(d51). |
 | 9 | Windows 수동 확인 | todo | 125%·150% DPI, 모니터 이동, 탭 드래그와 Esc, 자격 증명 관리자 실제 저장, exe 빌드·실행. |
 
 ## 결정
@@ -98,8 +101,16 @@
 | d42 | 보드 | Free의 창은 작업 공간 가장자리나 다른 창 가장자리에서 8 px 안이면 붙는다. 가장자리에 붙지 않으면 8 px 격자에 붙는다(Alt로 끔). 작업 공간(보이는 영역) 밖으로 나가지 않는다. |
 | d43 | 화면 | 떨어진 창도 ANALYSIS 패널과 상태 줄을 가진다. 상태 메시지와 분석 미리보기는 활성 창으로 간다. 선택판 머리줄은 열 칩과 Options 영역을 둔다. 페이지 막대는 약 695 px에서 형식 드롭다운, 약 570 px에서 Page… 팝오버로 접는다. |
 | d45 | 그래프 종류 | Rotate 3D 도구(그래프 도구 막대, Zoom 뒤): 3D Surface와 3D 5종에서만 켜진다. 가로 끌기 turn, 세로 끌기 tilt, 한 번 끌기가 Undo 한 단계, 더블클릭은 기본 보기. settings["view_3d"] = {turn, tilt}(기본 대비 차이, 도). 전체 앙각은 −89°…89°. Properties에 View 줄(Turn, Tilt, Reset view). 기본 그림은 예전 고정 사선 투영과 같다. 돌린 보기에서 겹치는 눈금 숫자는 뺀다. |
+| d56 | 화면 | 도구 줄: New·Open·Save | New Book(Ctrl+B)·Import(Ctrl+I) | Overview는 모든 탭에 보인다. Book 탭은 그 뒤에 Plot, 열 단추. Import는 확장자로 CSV·Excel·.opju를 고른다. Overview 꺼짐은 색 없음, 켜짐만 주황. 시트 격자선 LINE2, 열 머리 글자 보통 굵기·가운데. |
+| d55 | 화면 | 시트 머리 아래 네 줄(Title~F(x)=)은 옅은 민트로 칠한다. 편집기 탭 영역은 accent 테두리 판이고 현재 탭이 판으로 열려 이어진다. 다른 탭 아래에도 같은 선을 그어 윗선이 끊기지 않는다. 시트 탭 줄 아래 6 px 여백. |
+| d54 | 시트 | 열 머리는 글자(A, B)와 역할 칩만 보인다. Name은 Properties·툴팁에 둔다. 머리 아래 줄은 Title(축 제목, 비면 Name을 회색으로) / Unit / Legend(범례) / F(x)=. 범례는 Legend → Title → Name. 파일 필드 이름은 그대로(long_name, comments). |
+| d53 | 시트 | X가 여러 개면 각 Y는 왼쪽에서 가장 가까운 X를 쓴다(선택에 X가 있으면 그 안에서). 시트 머리 칩은 X1·Y1·X2·Y2처럼 번호를 붙인다. |
+| d52 | 분석 | Evenly Spaced에 Range(All data 기본 / From X to X)를 둔다. 구간은 Every N points에도 쓴다. Spacing "Number of points"는 같은 X 폭 칸 N개. Data Reduction 세 기능의 미리보기는 입력 계열 형식으로 그린다. `Show original`(기본 켬)이면 원본을 옅게 남기고, 끄면 결과가 대신하는 원본 점(구간이 있으면 구간 안만)을 숨긴다. Output Curves는 This sheet / New sheet. 분석 숫자 칸은 치는 동안 미리보기를 바꾼다. |
+| d51 | Assistant | 재료 분석 네 명령(탄성계수, 오프셋 항복 강도, 인장 강도, 인성)을 선형 피팅과 같은 대상에 연결한다. 요청 하나에 한 가지. 탄성계수와 항복 강도는 질문의 X 구간 하나로 바로 계산하고, 없으면 구간을 지어내지 않고 폼을 연다. |
+| d50 | 분석 | Materials: Offset Yield Strength(구간 탄성선을 Offset 기본 0.2 %만큼 옮겨 곡선과 처음 만나는 점), Tensile Strength(최고 응력과 파단점, 표만), Toughness(마지막 점까지 사다리꼴 넓이, MJ/m³, 표만). 단위 처리는 Elastic Modulus와 같다. |
+| d49 | 분석 | 분석의 X 값 필드(Op.marks)를 그래프에 빨간 점선 세로선으로 그리고 두 선 사이를 칠한다. Pointer로 선을 끌고, 값이 비었으면 프레임을 가로질러 끌어 정한다. 움직임 없는 클릭은 원래 선택. 끈 값은 폼에 써서 Undo 한 단계. 내보내기에는 없다. 빈 값이 데이터 전체인 필드(By Group, Evenly Spaced)는 선을 데이터 처음과 끝에 두고 움직인 필드만 쓴다. |
 | d48 | 화면 | 그래프 페이지 막대: 왼쪽 Copy format [Style|All]·Paste, 오른쪽 형식·dpi·픽셀 크기·Copy·Export. 페이지 크기는 Properties에서만 고친다. 창 폭 1100 이하에서는 패널을 아이콘 줄로 접고, 열면 줄 안에 자리를 잡아 작업 영역이 줄어든다. |
-| d47 | 분석 | Analyze ▸ Materials ▸ Elastic Modulus: Fit(구간 회귀), Chord(현계수), Tangent(접선계수). 기본 구간은 두지 않고 사용자가 From X, To X를 넣는다. 최고 응력까지의 오르는 부분만 쓴다. 열 단위를 읽고, 하중–변위는 단면적과 표점 길이로 바꾼다. 결과 GPa 또는 MPa. Assistant 연결은 다음에 한다. |
+| d47 | 분석 | Analyze ▸ Materials ▸ Elastic Modulus: Fit(구간 회귀), Chord(현계수), Tangent(접선계수). 기본 구간은 두지 않고 사용자가 From X, To X를 넣는다. 최고 응력까지의 오르는 부분만 쓴다. 열 단위를 읽고, 하중–변위는 단면적과 표점 길이로 바꾼다. 결과 GPa 또는 MPa. 구간은 그래프에서도 정한다(d49). |
 | d46 | 그래프 종류 | 3D 축: X, Y, Z 축은 화면에서 가장 왼쪽인 바닥 꼭짓점 하나에서 만나고, 돌리면 함께 옮겨 간다. 축 선과 바닥 격자는 데이터 뒤에 그린다. 뒤쪽 모서리를 지나는 바닥 축의 라벨은 나란한 앞 모서리(상자 윤곽)에 쓴다. 바닥 격자는 기본으로 켜고 Properties Floor grid로 끈다(settings["floor_grid_3d"] = False). |
 
 ### 남은 결정
@@ -175,3 +186,10 @@
 - 3D 축을 한 꼭짓점에 모으고 바닥 격자를 더했다(d46). 전체 offscreen 테스트 1433개 통과.
 - 페이지 막대: W, H를 빼고 서식 복사·붙여넣기를 왼쪽에, 내보내기 설정을 Copy 옆에 뒀다. 좁은 창에서 패널을 줄 안에 열어 작업 영역이 줄어든다. 아이콘 툴팁 중복을 없앴다(d48). 범례를 끌어 옮길 수 있다.
 - Analyze ▸ Materials ▸ Elastic Modulus를 더했다(d47). 계산 `xyplane/calc/materials.py`, 테스트 `tests/calc/test_materials.py`, `tests/test_materials_ui.py`.
+
+### 2026-12-13
+- Frame Ratio 줄이 패널 240 px에서 잘리던 문제를 고쳤다.
+- 분석의 X 구간을 그래프에서 끌어 정한다(d49). Materials에 Offset Yield Strength, Tensile Strength, Toughness를 더했다(d50). Assistant에 재료 분석 네 명령을 연결했다(d51).
+- Evenly Spaced에 Range(All data / From X to X)를 더하고, Data Reduction 미리보기에 점을 찍었다(d52).
+- 여러 X: Y는 왼쪽 X와 짝짓고, 시트 칩에 X1·Y1 번호를 붙였다(d53).
+- 열 머리를 글자로 바꾸고 Long name→Title, Comments→Legend로 이름을 바꿨다(d54).

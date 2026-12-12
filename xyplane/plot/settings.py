@@ -24,6 +24,8 @@ An axis of layer n > 0 is named like its layer-0 axis plus the number n + 1 ("y2
 import copy
 import uuid
 
+from xyplane.model import x_for
+
 PT_PER_MM = 72.0 / 25.4
 # The stat_plot kinds that draw a 3D box (see xyplane.plot.render.Box3D).
 KINDS_3D = ("surface", "scatter-3d", "bars-3d", "trajectory-3d", "vector-3d", "waterfall-3d")
@@ -326,13 +328,12 @@ DELETE = _Delete()
 
 
 def make_series(book, sheet, columns, kind):
-    """Series dicts for a Plot command. X is the first X-role column of the selection (else of the sheet),
-    every other numeric Y-role column is a Y, and a YErr column goes to the nearest Y before it."""
+    """Series dicts for a Plot command. Each numeric Y-role column is a Y, drawn against the nearest X to its
+    left (among the selected X columns when the selection has any, else in the sheet; see model.x_for), and a
+    YErr column goes to the nearest Y before it."""
     sheet_order = {c.id: n for n, c in enumerate(sheet.columns)}
     cols = sorted(columns, key=lambda c: sheet_order.get(c.id, 1 << 30))
-    xcol = next((c for c in cols if c.role == "X" and c.is_numeric), None)
-    if xcol is None:
-        xcol = next((c for c in sheet.columns if c.role == "X" and c.is_numeric), None)
+    chosen_xs = [c for c in cols if c.role == "X" and c.is_numeric] or None
     ys = [c for c in cols if c.role == "Y" and c.is_numeric]
     if not ys:
         raise ValueError("Select at least one numeric Y column.")
@@ -353,6 +354,7 @@ def make_series(book, sheet, columns, kind):
         raise ValueError("Grouped Columns needs two Y columns.")
     out = []
     for y in ys:
+        xcol = x_for(sheet.columns, y, chosen_xs)
         s = {"book": book.name, "sheet": sheet.name, "x": xcol.name if xcol else "", "y": y.name,
              "y_id": y.id, "kind": kind, "style": {}, "layer": 0}
         if xcol is not None:

@@ -27,9 +27,16 @@ from xyplane.ui.mainwindow import iter_nodes
 from xyplane.ui.sheet import SheetEditor
 
 
+# Command id: (analysis op, menu text, whether it takes an X range).
+MATERIAL_COMMANDS = {
+    "analysis.elastic_modulus": ("materials.modulus", "Elastic modulus", True),
+    "analysis.offset_yield": ("materials.yield", "Offset yield strength", True),
+    "analysis.tensile_strength": ("materials.tensile", "Tensile strength", False),
+    "analysis.toughness": ("materials.toughness", "Toughness", False),
+}
 EDITS = {"graph.set_range", "graph.rescale", "graph.rescale_x", "graph.rescale_y", "board.paste_format",
          "file.new_folder", "file.new_graph", "file.new_book", "file.new_board", "file.new_note",
-         "plot.scatter", "analysis.apply_linear_fit", "plot.scatter_with_linear_fit"}
+         "plot.scatter", "analysis.apply_linear_fit", "plot.scatter_with_linear_fit", *MATERIAL_COMMANDS}
 APPROVAL = {"tree.delete", "file.save", "file.save_as", "file.new", "file.open", "file.exit",
             "file.export_csv", "file.export_excel", "board.export_figure", "graph.export"}
 PROVIDER_LABELS = {"Anthropic": "Anthropic (Claude)", "Google": "Google (Gemini)",
@@ -773,6 +780,13 @@ class Assistant(QWidget):
                         raise ValueError
                     if any(type(call[key]) not in (int, float) for key in ("minimum", "maximum")):
                         raise ValueError
+                elif cid in MATERIAL_COMMANDS and MATERIAL_COMMANDS[cid][2] and set(call) != {"command"}:
+                    if set(call) != {"command", "minimum", "maximum"}:
+                        raise ValueError
+                    if any(type(call[key]) not in (int, float) for key in ("minimum", "maximum")):
+                        raise ValueError
+                    if not call["minimum"] < call["maximum"]:
+                        raise ValueError
                 elif set(call) != {"command"}:
                     raise ValueError
         except (KeyError, TypeError, ValueError):
@@ -885,6 +899,33 @@ def install(window):
                 return False
             analysis.execute(window, "fit.linear", graph_source(window.project, plotted))
 
+    def material(command_id):
+        op_id, text, ranged = MATERIAL_COMMANDS[command_id]
+
+        def run(minimum=None, maximum=None):
+            source = _linear_fit_source(window)
+            if source is None:
+                return False
+            if ranged and minimum is None:
+                # The range belongs to the user: the form opens and waits for it, as the menu item does.
+                if analysis.run_command(window, analysis.OPS[op_id]) is None:
+                    return False
+                chat.add_message("Set From X and To X in the Analysis panel, or drag across the graph.", kind="note")
+                return True
+            params = {"x1": float(minimum), "x2": float(maximum)} if ranged else None
+            try:
+                analysis.execute(window, op_id, source, inputs={"y": source.y}, params=params)
+            except ValueError as e:
+                # The reason (a missing unit, a range without points) tells the user what to fix.
+                chat.add_message(str(e), kind="note")
+                return False
+            return True
+
+        return Command(command_id, text, tip=analysis.OPS[op_id].tip, run=run,
+                       enabled=lambda: _linear_fit_source(window) is not None)
+
+    for command_id in MATERIAL_COMMANDS:
+        window.commands.register(material(command_id))
     window.commands.register(Command("graph.set_range", "Set axis range", run=graph_range,
                                      enabled=lambda: _graph_editor(window) is not None))
     window.commands.register(Command("graph.export", "Export graph", run=lambda: _graph_editor(window).export_dialog(),

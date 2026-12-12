@@ -106,6 +106,12 @@ def test_reduce():
     assert abs(gx[-1] - 10.0) < 1e-9 and abs(gx[0] - 0.1) < 1e-12
     with pytest.raises(A.AnalysisError):
         A.reduce_even(xr, yr, "ratio")
+    # Every N points inside an X range: X 2.0 to 3.9 is 20 points, so N = 5 gives 4, starting at 2.0.
+    gx, gy = A.reduce_even(xe, ye, "ratio", rfactor=5, start=2.0, end=3.95, method="yfirstxfirst")
+    close(gx, [2.0, 2.5, 3.0, 3.5])
+    close(gy, np.sin([2.0, 2.5, 3.0, 3.5]))
+    with pytest.raises(A.AnalysisError, match="in the X range"):
+        A.reduce_even(xe, ye, "ratio", start=2.0, end=2.05)
     rx, ry, cx, cn = A.reduce_dup_x([3, 1, 1, 2, 2, 2, 4, 4, 5, 1.0000000001], [7, 1, 2, 3, 4, 8, 5, 9, 6, 4], "sd")
     close(np.r_[rx, ry], [1, 2, 3, 4, 5, 1.527525, 2.645751, 7, 2.828427, 6], 5e-7)
     close(np.r_[cx, cn], [1, 2, 4, 3, 3, 2])

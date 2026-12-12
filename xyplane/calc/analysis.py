@@ -842,6 +842,15 @@ def reduce_even(x, y, subgroup="ratio", dx=0.25, bins=10, rfactor=4, rfre=8.0, s
     rng = np.random.default_rng(seed)
     pick = {"yfirstxfirst": lambda v: v[0], "ymeanxbinc": lambda v: v.mean(), "yranxbinc": lambda v: v[rng.integers(v.size)]}[method]
     if subgroup == "ratio":
+        # A range keeps only its points; the spacing check and the grouping start at its first point.
+        inside = np.ones(xs.size, bool)
+        if start not in (None, ""):
+            inside &= xs >= float(start)
+        if end not in (None, ""):
+            inside &= xs <= float(end)
+        xs, ys = xs[inside], ys[inside]
+        if xs.size < 2:
+            raise AnalysisError("At least 2 numeric points are required in the X range")
         d = np.diff(xs)
         tol = float(variation) / 100
         if np.any(d < d.mean() * (1 - tol)) or np.any(d > d.mean() * (1 + tol)):

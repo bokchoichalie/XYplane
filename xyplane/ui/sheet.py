@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from xyplane.formula import FormulaError, evaluate, recalculate
-from xyplane.model import ROLES, Column, Sheet
+from xyplane.model import ROLES, Column, Sheet, column_letter, role_tags
 from xyplane.ui import theme
 from xyplane.ui.commands import Command
 from xyplane.ui.kit import TextField, icon_button
@@ -31,6 +31,8 @@ from xyplane.ui.sheet_header import ColumnHeader, ColumnPanel, SheetTabs
 from xyplane.units import UNITS, conversion
 
 HEADER_ROWS = 4
+# Header data role of the chip text, which numbers the roles when a sheet has more than one X.
+ROLE_TAG = Qt.UserRole + 1
 MIN_DATA_ROWS = 32
 UNIT_ROW = 1
 ZOOM_RANGE = (0.25, 4.0)
@@ -38,12 +40,12 @@ ROW_HEIGHT, HEADER_HEIGHT, COLUMN_WIDTH = 24, 28, 96
 # Above this many selected cells the statistics wait for the selection to settle, so dragging stays smooth.
 LAZY_STATS_CELLS = 200_000
 LAZY_STATS_MS = 150
-META_LABELS = ("Long name", "Unit", "Comments", "F(x)=")
+META_LABELS = ("Title", "Unit", "Legend", "F(x)=")
 
 _STYLE = f"""
 QTableView {{
     border: 0;
-    gridline-color: {theme.LINE};
+    gridline-color: {theme.LINE2};
     background: {theme.WORK};
     selection-background-color: {theme.ACCENT_BG};
     selection-color: {theme.INK};
@@ -52,15 +54,15 @@ QHeaderView::section:vertical {{
     background: {theme.PANEL};
     color: {theme.TEXT2};
     border: 0;
-    border-right: 1px solid {theme.LINE};
-    border-bottom: 1px solid {theme.LINE};
+    border-right: 1px solid {theme.LINE2};
+    border-bottom: 1px solid {theme.LINE2};
     padding: 0 8px;
 }}
 QTableCornerButton::section {{
     background: {theme.PANEL};
     border: 0;
-    border-right: 1px solid {theme.LINE};
-    border-bottom: 1px solid {theme.LINE};
+    border-right: 1px solid {theme.LINE2};
+    border-bottom: 1px solid {theme.LINE2};
 }}
 QWidget#SourceBar {{
     background: {theme.PANEL};
@@ -221,7 +223,8 @@ def refresh_book_editors(window, book, skip=None):
 # Table
 
 class SheetModel(QAbstractTableModel):
-    """Four header rows (Long name, Unit, Comments, F(x)=) over the data rows of the current sheet."""
+    """Four header rows (Title, Unit, Legend, F(x)=) over the data rows of the current sheet. Title is the axis
+    title (the long_name field); Legend is the legend text (the comments field)."""
 
     def __init__(self, editor):
         super().__init__(editor)
@@ -241,14 +244,22 @@ class SheetModel(QAbstractTableModel):
             return None
         row, col = index.row(), index.column()
         c = self.editor.sheet.columns[col]
+        if role == Qt.DisplayRole and row == 0 and not c.long_name:
+            # The header shows only the letter, so an empty Title shows the name, in gray, as graphs would use it.
+            return c.name
         if role in (Qt.DisplayRole, Qt.EditRole):
             return self.editor.cell_text(row, col, edit=role == Qt.EditRole)
         if role == Qt.BackgroundRole:
-            # The current column is tinted from top to bottom, so the eye follows it down the sheet.
-            return QColor(theme.ORANGE_BG) if col == self.editor.current_column() else None
+            # The current column is tinted from top to bottom, so the eye follows it down the sheet. The rows that
+            # describe a column (Title to F(x)=) have their own tint, apart from the data.
+            if col == self.editor.current_column():
+                return QColor(theme.ORANGE_BG)
+            return QColor(theme.META_BG) if row < HEADER_ROWS else None
         if role == Qt.ForegroundRole:
             if row == 3 and c.id in self.editor.errors:
                 return QColor(theme.ERROR)
+            if row == 0 and not c.long_name:
+                return QColor(theme.TEXT3)
             if row >= HEADER_ROWS and c.formula.strip():
                 return QColor(theme.TEXT2)
             return None
@@ -265,10 +276,15 @@ class SheetModel(QAbstractTableModel):
             if section >= len(columns):
                 return None
             c = columns[section]
+            # The header shows the letter; the name, used by formulas and results, is in Properties.
             if role == Qt.DisplayRole:
-                return c.name
+                return column_letter(section)
+            if role == Qt.ToolTipRole:
+                return f"Name: {c.name}"
             if role == Qt.UserRole:
                 return c.role
+            if role == ROLE_TAG:
+                return role_tags(columns)[section]
             return None
         if role == Qt.DisplayRole:
             return META_LABELS[section] if section < HEADER_ROWS else str(section - HEADER_ROWS + 1)
@@ -659,12 +675,13 @@ class SheetEditor(QWidget):
         bar = QWidget()
         bar.setObjectName("SheetBar")
         bar.setAttribute(Qt.WA_StyledBackground, True)
-        bar.setFixedHeight(28)
+        # The tabs hang from the grid; the room under them keeps the teal line of a tab off the frame of the page.
+        bar.setFixedHeight(33)
         row = QHBoxLayout(bar)
-        row.setContentsMargins(8, 1, 8, 0)
-        row.setSpacing(2)
+        row.setContentsMargins(8, 1, 8, 6)
+        row.setSpacing(4)
         row.addWidget(self.tabs)
-        row.addWidget(add, 0, Qt.AlignTop)
+        row.addWidget(add, 0, Qt.AlignVCenter)
         row.addStretch(1)
 
         # The line above the header rows of a result sheet: where the result came from.

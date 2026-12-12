@@ -191,6 +191,23 @@ def test_menus_and_commands(window):
     assert window.acceptDrops()
 
 
+def test_toolbar_import_picks_the_import_by_extension(window, monkeypatch):
+    # New Book and Import sit together after Save, before Overview, and show for every tab.
+    order = [cid for cid, _ in window._toolbar_specs if cid]
+    assert order[:6] == ["file.new", "file.open", "file.save", "file.new_book", "file.import", "view.overview"]
+    kinds = dict(window._toolbar_specs)
+    assert kinds["file.new_book"] is None and kinds["file.import"] is None and kinds["view.overview"] is None
+    assert window.commands.action("file.import").shortcut().toString() == "Ctrl+I"
+    assert window.commands.action("file.new_book").shortcut().toString() == "Ctrl+B"
+    calls = []
+    for name in ("run_import_csv", "run_import_excel", "run_import_project"):
+        monkeypatch.setattr(importer, name, lambda w, path, name=name: calls.append((name, Path(path).name)))
+    for path in ("a.csv", "b.TXT", "c.xlsx", "d.opju"):
+        importer.run_import(window, path)
+    assert calls == [("run_import_csv", "a.csv"), ("run_import_csv", "b.TXT"), ("run_import_excel", "c.xlsx"),
+                     ("run_import_project", "d.opju")]
+
+
 def test_csv_dialog_preview_and_options(qapp, tmp_path):
     path = tmp_path / "p.csv"
     path.write_text("skip me\na;b\n1;2\n", encoding="utf-8")

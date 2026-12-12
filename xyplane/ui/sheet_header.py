@@ -36,13 +36,23 @@ class ColumnHeader(QHeaderView):
         self.setHighlightSections(True)
         self.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
 
-    def _paint_chip(self, painter, role, x, rect):
-        """Draw the role chip with the colors of kit.RoleChip. A widget cannot be rendered inside a header section."""
-        border, fill = ROLE_COLORS.get(role, ROLE_COLORS["Label"])
+    @staticmethod
+    def _chip_font(painter):
         font = QFont(painter.font())
         font.setBold(False)
         font.setPixelSize(CHIP_TEXT_PX)
-        width = QFontMetrics(font).horizontalAdvance(role) + 2 * CHIP_PAD + 2
+        return font
+
+    def _chip_width(self, painter, text):
+        return QFontMetrics(self._chip_font(painter)).horizontalAdvance(text) + 2 * CHIP_PAD + 2
+
+    def _paint_chip(self, painter, role, x, rect, text=None):
+        """Draw the role chip with the colors of kit.RoleChip. A widget cannot be rendered inside a header section.
+        `text` is the chip text when it differs from the role (X1, Y2)."""
+        border, fill = ROLE_COLORS.get(role, ROLE_COLORS["Label"])
+        text = text or role
+        font = self._chip_font(painter)
+        width = self._chip_width(painter, text)
         if x + width > rect.right() - 2:
             return
         box = QRectF(x + 0.5, rect.top() + (rect.height() - 2 - CHIP_HEIGHT) / 2 + 0.5, width - 1, CHIP_HEIGHT - 1)
@@ -52,7 +62,7 @@ class ColumnHeader(QHeaderView):
         painter.drawRoundedRect(box, 3, 3)
         painter.setFont(font)
         painter.setPen(QColor(theme.INK))
-        painter.drawText(box, int(Qt.AlignCenter), role)
+        painter.drawText(box, int(Qt.AlignCenter), text)
 
     def paintSection(self, painter: QPainter, rect, logical):
         if not rect.isValid():
@@ -65,20 +75,24 @@ class ColumnHeader(QHeaderView):
             logical, QModelIndex())
         painter.save()
         painter.fillRect(rect, QColor(theme.ACCENT_BG if selected else theme.PANEL))
-        painter.setPen(QColor(theme.LINE))
+        painter.setPen(QColor(theme.LINE2))
         painter.drawLine(rect.right(), rect.top(), rect.right(), rect.bottom())
         painter.drawLine(rect.left(), rect.bottom(), rect.right(), rect.bottom())
         if selected:
             painter.fillRect(rect.left(), rect.bottom() - 1, rect.width(), 2, QColor(theme.ACCENT))
         font = QFont(painter.font())
-        font.setBold(True)
+        font.setBold(False)
         painter.setFont(font)
         painter.setPen(QColor(theme.INK))
         name = model.headerData(logical, Qt.Horizontal, Qt.DisplayRole)
+        tag = model.headerData(logical, Qt.Horizontal, Qt.UserRole + 1)
         name_width = QFontMetrics(font).horizontalAdvance(name)
-        painter.drawText(QRect(rect.left() + 8, rect.top(), name_width + 2, rect.height() - 2),
+        # The letter and the chip sit together in the middle, over the centre of the column.
+        total = name_width + CHIP_GAP + self._chip_width(painter, tag or role)
+        x = rect.left() + max(8, (rect.width() - total) // 2)
+        painter.drawText(QRect(x, rect.top(), name_width + 2, rect.height() - 2),
                          int(Qt.AlignLeft | Qt.AlignVCenter), name)
-        self._paint_chip(painter, role, rect.left() + 8 + name_width + CHIP_GAP, rect)
+        self._paint_chip(painter, role, x + name_width + CHIP_GAP, rect, tag)
         painter.restore()
 
 
@@ -195,7 +209,9 @@ class ColumnPanel(QWidget):
         self.role = SegmentedButton(ROLES, role=True, equal=True, current=-1)
         self.role.setAccessibleName("Role")
         column, column_layout = _section("Column")
-        for label, field in (("Name", self.name), ("Long name", self.long_name), ("Unit", self.unit),
+        self.name.setToolTip("Short name that formulas and analysis results use; unique in the sheet")
+        self.long_name.setToolTip("Axis title of graphs of this column")
+        for label, field in (("Name", self.name), ("Title", self.long_name), ("Unit", self.unit),
                              ("Role", self.role)):
             column_layout.addWidget(PropertyRow(label, field, name_width=NAME_WIDTH))
         layout.addWidget(column)

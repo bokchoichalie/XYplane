@@ -7,6 +7,7 @@ os.environ.setdefault("QT_QPA_FONTDIR", "C:/Windows/Fonts")
 import numpy as np
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt
+from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QToolButton, QWidget
 
 from xyplane.model import Book, Column, Folder, Graph, Project, Sheet
@@ -17,7 +18,7 @@ from xyplane.ui import picker as picker_mod
 from xyplane.ui import properties as props_mod
 from xyplane.ui.graph import GraphEditor, create_graph, install, install_kind_buttons, plot_selected
 from xyplane.ui.commands import CommandButton
-from xyplane.ui.kit import SegmentedButton
+from xyplane.ui.kit import NumberField, SegmentedButton
 from xyplane.ui.mainwindow import MainWindow
 
 
@@ -419,7 +420,7 @@ def test_a_click_on_the_legend_without_moving_changes_nothing(window):
     assert ed.target == ("legend",) and window.undo_stack.count() == 0
 
 
-def test_a_dragged_legend_moves_with_the_frame():
+def test_a_dragged_legend_moves_with_the_frame(qapp):
     import importlib
     render = importlib.import_module("xyplane.plot.render")
     settings = {"legend": {"place": "free", "x_mm": 10.0, "y_mm": 5.0}}
@@ -997,6 +998,22 @@ def test_frame_section_has_ratio_box_with_arrows(window):
     assert box.arrows["Taller"].geometry().top() > box.box().bottom()
     sides = [c.text() for c in sec.findChildren(props_mod.CheckBox)]
     assert sides == ["Left", "Top", "Right", "Bottom"]
+
+
+def test_ratio_boxes_show_all_digits_at_the_narrowest_panel(window, qapp):
+    ed = open_graph(window, graph_with_series(window, "B"))
+    ed.select(("frame",))
+    sizes = window._split.sizes()
+    sizes[1] += sizes[2] - 240
+    sizes[2] = 240
+    window._split.setSizes(sizes)
+    qapp.processEvents()
+    assert window._split.sizes()[2] == 240
+    boxes = [f for f in ed.properties.findChildren(NumberField) if f.accessibleName().startswith("Ratio")]
+    assert len(boxes) == 2
+    for box in boxes:
+        text = box.edit.text()
+        assert box.edit.width() >= QFontMetrics(box.edit.font()).horizontalAdvance(text) + 16, text
 
 
 def test_book_toolbar_order_is_plot_columns_kinds(window):

@@ -34,7 +34,7 @@ OPJU_FILTER = "Project archive (*.opju)"
 SEPARATOR_CHOICES = [("Auto", None), ("Comma", "comma"), ("Tab", "tab"), ("Semicolon", "semicolon"),
                      ("Space", "space"), ("Pipe", "pipe"), ("Any whitespace", "whitespace")]
 HEADER_CHOICES = [("Auto", None), ("None", 0), ("1 row: name", 1), ("2 rows: name, unit", 2),
-                  ("3 rows: name, unit, long name", 3)]
+                  ("3 rows: name, unit, title", 3)]
 ENCODING_CHOICES = [("Auto", None), ("UTF-8", "utf-8"), ("Korean (CP949)", "cp949"),
                     ("Western (Latin-1)", "latin-1"), ("UTF-16", "utf-16")]
 PREVIEW_BYTES = 64 * 1024
@@ -366,6 +366,23 @@ def run_import_project(window, path=None):
     return import_project(window, path) if path else None
 
 
+ANY_FILTER = ("Data files (" + " ".join(f"*{s}" for s in (*CSV_SUFFIXES, *EXCEL_SUFFIXES, OPJU_SUFFIX)) + ");;"
+              + ";;".join((CSV_FILTER.split(";;")[0], EXCEL_FILTER, OPJU_FILTER)))
+
+
+def run_import(window, path=None):
+    """The toolbar Import: one file dialog for every kind; the extension picks the import and its dialog."""
+    path = path or _pick_file(window, "Import", ANY_FILTER)
+    if not path:
+        return None
+    suffix = Path(path).suffix.lower()
+    if suffix in EXCEL_SUFFIXES:
+        return run_import_excel(window, path)
+    if suffix == OPJU_SUFFIX:
+        return run_import_project(window, path)
+    return run_import_csv(window, path)
+
+
 # Drop
 
 def handle_drop(window, paths):
@@ -423,6 +440,8 @@ def install(window):
         return _book_editor(window) is not None
 
     r = window.commands.register
+    r(Command("file.import", "Import…", "Import", "Ctrl+I", "Import a CSV, text, Excel or .opju file",
+              lambda: run_import(window)))
     r(Command("file.import_csv", "CSV/Text…", "Import", "", "Import a CSV or text file as a book",
               lambda: run_import_csv(window)))
     r(Command("file.import_excel", "Excel…", "Import", "", "Import the sheets of an Excel file as a book",
@@ -444,6 +463,9 @@ def install(window):
         file_menu.removeAction(sub.menuAction())
         file_menu.insertMenu(before, sub)
     file_menu.insertSeparator(before)
+
+    # Getting data in is the most common first step, so Import is on the toolbar for every tab, after New Book.
+    window.add_to_toolbar("file.import", after="file.new_book")
 
     window.setAcceptDrops(True)
     window.installEventFilter(DropFilter(window))

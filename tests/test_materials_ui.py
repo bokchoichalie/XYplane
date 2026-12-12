@@ -1,5 +1,6 @@
 """Analyze > Materials > Elastic Modulus: units, the three methods, load-displacement input, and the refusals."""
 
+import importlib
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -7,6 +8,9 @@ os.environ.setdefault("QT_QPA_FONTDIR", "C:/Windows/Fonts")
 
 import numpy as np
 import pytest
+from PySide6.QtCore import QEvent, QPointF, Qt
+from PySide6.QtGui import QMouseEvent
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from xyplane import xypfile
@@ -50,9 +54,9 @@ def col(window, name):
     return next(c for c in window.sheet.columns if c.name == name)
 
 
-def run(window, x="Strain", y="Stress", **params):
+def run(window, x="Strain", y="Stress", op="materials.modulus", **params):
     src = analysis.sheet_source(window.book, window.sheet, [col(window, x), col(window, y)])
-    return analysis.execute(window, "materials.modulus", src, {"x": col(window, x), "y": col(window, y)}, params)
+    return analysis.execute(window, op, src, {"x": col(window, x), "y": col(window, y)}, params)
 
 
 def item(out, name):
@@ -134,3 +138,190 @@ def test_undo_removes_the_result_and_the_project_keeps_the_record(window, tmp_pa
     assert graph_again.settings["analyses"][0]["params"]["x2"] == 0.15
     window.undo_stack.undo()
     assert out.sheet not in window.book.sheets and not g.settings.get("analyses")
+
+
+def test_offset_yield_in_the_units_of_the_data(window):
+    out = run(window, op="materials.yield", x1=0.05, x2=0.15)
+    # The 0.2 % offset line is 2000 (e - 0.2) MPa with e in %. It meets the curve between 0.30 and 0.50 %,
+    # where the curve is 420 + 150 (e - 0.30).
+    e = (0.2 * 2000 + 420 - 150 * 0.30) / (2000 - 150)
+    assert item(out, "Strain at Yield (X units)") == pytest.approx(e)
+    assert item(out, "Yield Strength (MPa)") == pytest.approx(2000 * (e - 0.2))
+    assert item(out, "Modulus (GPa)") == pytest.approx(200.0)
+    line = col(window, "Stress_Offset").values
+    lx = col(window, "Stress_OffsetX").values
+    assert lx[0] == pytest.approx(0.2) and line[0] == pytest.approx(0.0, abs=1e-9)
+    assert lx[-1] == pytest.approx(e)
+    with pytest.raises(AnalysisError, match="elastic range"):
+        run(window, op="materials.yield")
+
+
+def test_tensile_strength_and_toughness(window):
+    out = run(window, op="materials.tensile", out_unit="GPa")
+    assert item(out, "Tensile Strength (GPa)") == pytest.approx(0.45)
+    assert item(out, "Strain at Tensile Strength (X units)") == pytest.approx(0.50)
+    assert item(out, "Strain at Break (X units)") == pytest.approx(0.50)
+    out = run(window, op="materials.toughness")
+    # MPa times a strain ratio (% / 100) is MJ/m³.
+    assert item(out, "Toughness (MJ/m³)") == pytest.approx(np.trapezoid(STRESS, STRAIN / 100))
+    out = run(window, "Disp", "Load", op="materials.toughness", data="load", area=20.0, gauge=50.0)
+    assert item(out, "Toughness (MJ/m³)") == pytest.approx(np.trapezoid(STRESS, STRAIN / 100))
+
+
+def test_offset_yield_range_drags_on_the_graph(window):
+    g = graph.create_graph(window, window.book, window.sheet, [col(window, "Strain"), col(window, "Stress")], "line")
+    ed = window.open_item(g)
+    ed.view.resize(800, 600)
+    QApplication.processEvents()
+    analysis.run_command(window, analysis.OPS["materials.yield"])
+    assert marks(ed)["marks"] == [None, None]
+    drag(ed.view, at_x(ed, 0.04), at_x(ed, 0.14))
+    panel = window.analysis_panel
+    assert float(panel.fields["x2"][1].text()) == pytest.approx(0.14, abs=0.002)
+    assert any("x" in o for o in ed.overlays)
+
+
+# The range on the graph
+
+def modulus_on_graph(window):
+    g = graph.create_graph(window, window.book, window.sheet, [col(window, "Strain"), col(window, "Stress")], "line")
+    ed = window.open_item(g)
+    ed.view.resize(800, 600)
+    QApplication.processEvents()
+    rec = analysis.run_command(window, analysis.OPS["materials.modulus"])
+    return ed, rec
+
+
+def marks(ed):
+    return next(o for o in ed.overlays if "marks" in o)
+
+
+def at_x(ed, x):
+    """The widget point over X value `x`, halfway down the frame."""
+    from xyplane.plot.render import overlay_axes
+    x_axis, _, frame = overlay_axes(ed.scene, marks(ed))
+    return ed.view.to_widget(QPointF(float(x_axis.pos(np.array([x]))[0]), frame.center().y())).toPoint()
+
+
+def hover(view, pt, buttons=Qt.NoButton):
+    """A mouse move sent to the view itself: after other tests QTest.mouseMove can lose it."""
+    QApplication.sendEvent(view, QMouseEvent(QEvent.MouseMove, QPointF(pt), view.mapToGlobal(QPointF(pt)),
+                                             Qt.NoButton, buttons, Qt.NoModifier))
+
+
+def drag(view, a, b):
+    QTest.mousePress(view, Qt.LeftButton, Qt.NoModifier, a)
+    for t in (0.5, 1.0):
+        hover(view, a + (b - a) * t, Qt.LeftButton)
+    QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, b)
+
+
+def test_drag_across_the_graph_sets_the_range_and_a_line_moves_it(window):
+    ed, rec = modulus_on_graph(window)
+    panel = window.analysis_panel
+    assert marks(ed)["marks"] == [None, None] and marks(ed)["input_series"] == 0
+    assert not any("x" in o for o in ed.overlays)
+    drag(ed.view, at_x(ed, 0.05), at_x(ed, 0.15))
+    x1, x2 = (float(panel.fields[k][1].text()) for k in ("x1", "x2"))
+    assert x1 == pytest.approx(0.05, abs=0.002) and x2 == pytest.approx(0.15, abs=0.002)
+    assert marks(ed)["marks"] == [x1, x2]
+    # The form calculates at once, so the modulus line shows as a preview.
+    assert any("x" in o for o in ed.overlays)
+    before = window.undo_stack.count()
+    hover(ed.view, at_x(ed, x2))
+    assert ed.view.cursor().shape() == Qt.SizeHorCursor
+    drag(ed.view, at_x(ed, x2), at_x(ed, 0.20))
+    assert float(panel.fields["x2"][1].text()) == pytest.approx(0.20, abs=0.002)
+    assert float(panel.fields["x1"][1].text()) == x1
+    # Every edit of the form merges into one undo step, as typing does.
+    assert window.undo_stack.count() == before
+    window.undo_stack.undo()
+    assert panel.record()["params"]["x1"] is None
+
+
+def test_a_click_sets_the_tangent_point_and_a_plain_click_still_selects(window):
+    ed, rec = modulus_on_graph(window)
+    panel = window.analysis_panel
+    QTest.mouseClick(ed.view, Qt.LeftButton, Qt.NoModifier, at_x(ed, 0.10))
+    assert panel.fields["x1"][1].text() == "" and ed.target is not None
+    panel.fields["method"][1].setCurrentIndex(panel.fields["method"][1].findData("tangent"))
+    assert marks(ed)["marks"] == [None]
+    QTest.mouseClick(ed.view, Qt.LeftButton, Qt.NoModifier, at_x(ed, 0.10))
+    assert float(panel.fields["at"][1].text()) == pytest.approx(0.10, abs=0.002)
+
+
+@pytest.mark.parametrize("op_id", ["reduce.even", "reduce.group"])
+def test_a_blank_data_range_sits_at_the_data_ends_and_a_drag_fills_only_that_field(window, op_id):
+    g = graph.create_graph(window, window.book, window.sheet, [col(window, "Strain"), col(window, "Stress")], "line")
+    ed = window.open_item(g)
+    ed.view.resize(800, 600)
+    QApplication.processEvents()
+    analysis.run_command(window, analysis.OPS[op_id])
+    panel = window.analysis_panel
+    if op_id == "reduce.even":
+        assert not any("marks" in o for o in ed.overlays)
+        panel.fields["range"][1].setCurrentIndex(panel.fields["range"][1].findData("part"))
+    assert marks(ed)["marks"] == [0.0, 0.5]
+    # A blank range is the whole data, so no drag across the graph is waiting: a click still selects.
+    assert ed.view._mark_grab(QPointF(at_x(ed, 0.25))) is None
+    drag(ed.view, at_x(ed, 0.5), at_x(ed, 0.3))
+    assert panel.fields["start"][1].text() == ""
+    assert float(panel.fields["end"][1].text()) == pytest.approx(0.3, abs=0.002)
+    assert marks(ed)["marks"][0] == 0.0
+
+
+def test_evenly_spaced_over_all_data_previews_the_chosen_number_of_points(window):
+    x = np.linspace(0, 10, 100)
+    window.sheet.columns += [Column("T", x, role="X"), Column("S", np.sin(x))]
+    g = graph.create_graph(window, window.book, window.sheet, [col(window, "T"), col(window, "S")], "scatter")
+    ed = window.open_item(g)
+    analysis.run_command(window, analysis.OPS["reduce.even"])
+    panel = window.analysis_panel
+    panel.fields["subgroup"][1].setCurrentIndex(panel.fields["subgroup"][1].findData("bins"))
+
+    def preview():
+        return next(o for o in ed.overlays if "y" in o)
+    for n in (20, 7):
+        panel.fields["bins"][1].setValue(n)
+        assert len(preview()["x"]) == n and preview()["like_input"] is True
+    assert not panel.fields["start"][1].isVisibleTo(panel) and not any("marks" in o for o in ed.overlays)
+    # Each digit typed updates the preview; the text is not reformatted while typing.
+    box = panel.fields["bins"][1].edit
+    box.clear()
+    QTest.keyClicks(box, "2")
+    assert len(preview()["x"]) == 2 and box.text() == "2"
+    QTest.keyClicks(box, "5")
+    assert len(preview()["x"]) == 25
+    # The reduced points are drawn in the style of the scatter series, not as a red curve.
+    image = ed.view.grab().toImage()
+    red = sum(1 for x in range(0, image.width(), 2) for y in range(0, image.height(), 2)
+              if (c := image.pixelColor(x, y)).red() > 200 and c.green() < 90 and c.blue() < 90)
+    assert red == 0
+    # The result replaces the original: All data hides the whole series, a range only the points inside it.
+    render = importlib.import_module("xyplane.plot.render")
+    scene = ed.scene
+    # Show original (on at first) keeps the series, faded; off, the result replaces it.
+    assert preview()["show_original"] is True and render._replacing(scene, ed.overlays) == {}
+    undo_count = window.undo_stack.count()
+    panel.original_box.setChecked(False)
+    assert window.undo_stack.count() == undo_count and "original" not in panel.record()["params"]
+    assert "range_x" not in preview() and render._replacing(scene, ed.overlays) == {0: None}
+    assert render._without(scene.series_by_index(0), None) is None
+    panel.fields["range"][1].setCurrentIndex(panel.fields["range"][1].findData("part"))
+    marks(ed)["on_move"]([2.0, 8.0])
+    assert preview()["range_x"] == [2.0, 8.0]
+    ss = scene.series_by_index(0)
+    kept = render._without(ss, render._replacing(scene, ed.overlays)[0])
+    shown = np.isfinite(kept.px)
+    assert shown.sum() == np.sum((x < 2.0) | (x > 8.0))
+
+
+def test_marks_move_only_with_the_pointer_tool(window):
+    ed, rec = modulus_on_graph(window)
+    ed.set_tool("zoom")
+    assert ed.view._mark_grab(QPointF(at_x(ed, 0.10))) is None
+    ed.set_tool("pointer")
+    assert ed.view._mark_grab(QPointF(at_x(ed, 0.10)))[0] == "mark_new"
+    # The legend keeps its own drag while the range is empty.
+    legend = ed.view.to_widget(ed.scene.legend.rect.center())
+    assert ed.view._mark_grab(legend) is None

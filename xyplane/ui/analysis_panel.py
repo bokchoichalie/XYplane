@@ -14,6 +14,7 @@ import copy
 import logging
 import time
 
+import numpy as np
 from PySide6.QtCore import QRectF, QSize, QTimer, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from shiboken6 import isValid
@@ -48,7 +49,7 @@ PREVIEW_DELAY_MS = 150
 
 ROW_NUMBER = "(row number)"
 NO_COLUMN = "(none)"
-PLACES = (("columns", "New columns in this sheet"), ("sheet", "New sheet"))
+PLACES = (("columns", "This sheet"), ("sheet", "New sheet"))
 NAME_WIDTH = 84
 ROW_HEIGHT = 28
 ROW_GAP = 8
@@ -130,10 +131,12 @@ def _checked(widget):
 def make_widget(field):
     """The widget that edits one Field, set to its default."""
     k = field.kind
+    # Number boxes are live: the preview follows each digit typed.
     if k == "int":
-        w = NumberField(minimum=int(field.lo), maximum=int(min(field.hi, 2_000_000_000)), step=1, decimals=0)
+        w = NumberField(minimum=int(field.lo), maximum=int(min(field.hi, 2_000_000_000)), step=1, decimals=0,
+                        live=True)
     elif k == "float":
-        w = NumberField(minimum=field.lo, maximum=field.hi, step=_step(field), decimals=field.decimals)
+        w = NumberField(minimum=field.lo, maximum=field.hi, step=_step(field), decimals=field.decimals, live=True)
     elif k == "optfloat":
         w = TextField(placeholder="Auto")
     elif k == "choice":
@@ -217,6 +220,8 @@ class AnalysisPanel(QWidget):
         self._last_series_sig = None
         self._last_sig = None
         self._preview_cost = 0.0
+        self.show_original = True
+        self.original_box = None
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(PREVIEW_DELAY_MS)
@@ -465,6 +470,10 @@ class AnalysisPanel(QWidget):
         else:
             self._timer.start()
 
+    def _set_show_original(self, on):
+        self.show_original = bool(on)
+        self.update_overlays()
+
     def update_overlays(self):
         """Put the preview curve and the emphasis of the chosen analysis on the graph tab of the owner, and take
         the overlays off a tab the panel left."""
@@ -478,8 +487,80 @@ class AnalysisPanel(QWidget):
         rec = self.record()
         op = OPS.get(rec.get("op")) if rec else None
         if op is not None and rec.get("show", True):
-            overlays = self._chosen_overlays(rec) + self._preview_overlays(rec, op)
+            preview, marks = self._preview_overlays(rec, op), self._mark_overlays(rec, op)
+            span = [v for v in (marks[0]["marks"] if marks else []) if v is not None]
+            for ov in preview:
+                if len(span) == 2:
+                    ov["range_x"] = span
+                if ov.get("like_input"):
+                    ov["show_original"] = self.show_original
+            overlays = self._chosen_overlays(rec) + preview + marks
         editor.set_overlays(overlays)
+
+    def _mark_overlays(self, rec, op):
+        """The X marks of the form as lines on the graph. Dragging one writes its field as typing would."""
+        params = op.resolve(rec.get("params"))
+        keys = [k for k in op.marks if self._field_shown(op, params, k)]
+        if not keys:
+            return []
+        values = [params.get(k) for k in keys]
+        if op.marks_blank == "ends" and None in values:
+            ends = self._x_ends(op, rec)
+            if ends is None:
+                return []
+            # A blank field means the whole data: its line sits at that end of the input X.
+            values = [ends[op.marks.index(k) % 2] if v is None else v for k, v in zip(keys, values)]
+        shown = tuple(values)
+        overlay = {"marks": values, "color": PREVIEW_COLOR, "width": 1.0,
+                   "on_move": lambda moved, rid=rec["id"], keys=tuple(keys): self._set_marks(rid, keys, moved, shown)}
+        source = self._input_series(rec)
+        if source is not None:
+            overlay["input_series"] = source
+        return [overlay]
+
+    @staticmethod
+    def _field_shown(op, params, key):
+        f = next(f for f in op.fields if f.key == key)
+        return f.when is None or params.get(f.when[0]) in f.when[1]
+
+    def _input_series(self, rec):
+        """The index of the graph series drawn from the Y input of the record, or None."""
+        y_id = (rec.get("inputs") or {}).get("y")
+        series = (getattr(self.owner, "settings", None) or {}).get("series", [])
+        return next((i for i, s in enumerate(series) if isinstance(s, dict) and y_id and s.get("y_id") == y_id), None)
+
+    def _x_ends(self, op, rec):
+        """(first, last) finite X of the input of the record (row numbers without an X column), or None."""
+        try:
+            chosen = resolve_inputs(op, rec.get("inputs", {}), ColumnIndex(self._window.project))
+        except ValueError:
+            return None
+        x_col, y_col = chosen.get("x"), chosen.get("y")
+        if x_col is not None:
+            x = np.asarray(x_col.values, dtype=float)
+        elif y_col is not None:
+            x = np.arange(1, len(y_col.values) + 1, dtype=float)
+        else:
+            return None
+        x = x[np.isfinite(x)]
+        return (float(x.min()), float(x.max())) if x.size else None
+
+    def _set_marks(self, record_id, keys, values, shown=None):
+        """Write the dragged marks into the form. Only marks that moved from `shown` are written, so a line drawn
+        at the end of the data for a blank field leaves that field blank."""
+        rec = self.record()
+        if rec is None or rec.get("id") != record_id:
+            return
+        self._loading = True
+        try:
+            for i, (key, value) in enumerate(zip(keys, values)):
+                if shown is not None and value == shown[i]:
+                    continue
+                if key in self.fields:
+                    set_widget_value(*self.fields[key], value)
+        finally:
+            self._loading = False
+        self._on_edit()
 
     def _chosen_overlays(self, rec):
         written = set(((rec.get("outputs") or {}).get("cols") or {}).values())
@@ -526,6 +607,9 @@ class AnalysisPanel(QWidget):
             else:
                 x = range(1, len(y) + 1)
             overlay = {"x": x, "y": y, "color": PREVIEW_COLOR, "width": PREVIEW_WIDTH_PT}
+            if op.preview_points:
+                # A reduced curve is shown as the graph would draw it; without a source series, as red dots.
+                overlay["points"] = overlay["like_input"] = True
             if source is not None:
                 overlay["input_series"] = source
             out.append(overlay)
@@ -601,7 +685,7 @@ class AnalysisPanel(QWidget):
         self._clear_form()
         self.fields, self.inputs = {}, {}
         self._pages, self._param_rows = [], {}
-        self.chips = self.state_label = None
+        self.chips = self.state_label = self.original_box = None
         self.place = self.sheet_name = self.apply_button = self.revert_button = self.error = self.show_box = None
         rec = self.record()
         if rec is None:
@@ -651,6 +735,14 @@ class AnalysisPanel(QWidget):
                 self._param_rows[f.key] = row = self._row(f.label, w)
                 rows.addWidget(row)
                 getattr(w, _change_signal(f, w)[0]).connect(self._on_edit)
+            if op.preview_points:
+                # How the preview looks, not part of the analysis: it stays out of the record and its undo.
+                box = CheckBox("Show original")
+                box.setChecked(self.show_original)
+                box.setToolTip("Keep the original data, faded, under the preview")
+                box.toggled.connect(self._set_show_original)
+                self.original_box = box
+                rows.addWidget(self._row("Preview", box))
             pages.append(("Method", page))
 
         page, rows = self._page()

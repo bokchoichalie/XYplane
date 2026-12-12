@@ -23,7 +23,7 @@ from PySide6.QtGui import QUndoCommand
 from shiboken6 import isValid
 
 from xyplane.calc import doe
-from xyplane.model import Book, Column, Folder, Graph, Sheet
+from xyplane.model import Book, Column, Folder, Graph, Sheet, x_for
 from xyplane.plot.data import ColumnIndex, resolve
 from xyplane.ui.graph import MERGE_WINDOW_S, hub_for, push_settings
 from xyplane.ui.sheet import SheetEditor, refresh_book_editors, restore_book, snapshot_book
@@ -62,7 +62,10 @@ class Input:
 @dataclass
 class Op:
     """`design` True: run() also gets inp["design"], the DOE design of the book that holds the input columns.
-    `make` set: the operation has no input columns; make(params) returns a Made and Apply adds it as a new book."""
+    `make` set: the operation has no input columns; make(params) returns a Made and Apply adds it as a new book.
+    `marks`: keys of fields that hold X values of the input. The panel shows the visible ones as lines on the graph
+    that the Pointer tool drags. `marks_blank` says what a blank mark field means: "pick" (no value yet; a drag
+    across the graph sets it) or "ends" (the whole data; the line sits at the first or last X of the input)."""
 
     id: str
     title: str
@@ -76,6 +79,10 @@ class Op:
     tip: str = ""
     design: bool = False
     make: Callable = None
+    marks: tuple = ()
+    marks_blank: str = "pick"
+    # The preview also marks each point, for results whose point count is what the user is choosing.
+    preview_points: bool = False
 
     def defaults(self):
         return {f.key: (list(f.default) if f.kind == "multi" else f.default) for f in self.fields}
@@ -236,8 +243,11 @@ def default_inputs(op, source):
             if source.graph is not None:
                 col = source.x
             else:
-                col = next((c for c in numeric if c.role == "X"), None) or next(
-                    (c for c in in_sheet if c.role == "X"), None)
+                # The X of the first data column picked, as a graph of it would use.
+                first = next((c for c in candidates if c.role != "X"), None)
+                chosen = [c for c in numeric if c.role == "X"] or None
+                col = (x_for(sheet.columns, first, chosen) if first is not None else None) or next(
+                    (c for c in numeric if c.role == "X"), None) or next((c for c in in_sheet if c.role == "X"), None)
             out[spec.key] = col
         elif spec.kind == "opt":
             out[spec.key] = None

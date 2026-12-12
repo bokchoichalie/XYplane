@@ -6,6 +6,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PySide6.QtCore import QItemSelectionModel, QPoint, Qt
+from PySide6.QtGui import QColor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu
 
@@ -19,9 +20,9 @@ def qapp():
     return QApplication.instance() or QApplication([])
 
 
-def test_sheet_model_header_is_the_name_and_the_role_is_kept_for_the_chip(qapp):
+def test_sheet_model_header_is_the_letter_and_the_role_is_kept_for_the_chip(qapp):
     cols = [
-        Column("A", role="X"), Column("B", role="Y"),
+        Column("Time", role="X"), Column("B", role="Y"),
         Column("C", role="YErr"), Column("D", role="Label"), Column("E", role="Z"),
     ]
     w = MainWindow(Project(Folder("Project", [Book("Book1", [Sheet("Sheet1", cols)])])))
@@ -32,6 +33,18 @@ def test_sheet_model_header_is_the_name_and_the_role_is_kept_for_the_chip(qapp):
         roles = [ed.model.headerData(i, Qt.Horizontal, Qt.UserRole) for i in range(5)]
         assert headers == ["A", "B", "C", "D", "E"]
         assert roles == ["X", "Y", "YErr", "Label", "Z"]
+        assert ed.model.headerData(0, Qt.Horizontal, Qt.ToolTipRole) == "Name: Time"
+        assert [ed.model.headerData(i, Qt.Vertical, Qt.DisplayRole) for i in range(3)] == ["Title", "Unit", "Legend"]
+        # An empty Title shows the name in gray; editing it starts empty.
+        title = ed.model.index(0, 0)
+        assert ed.model.data(title, Qt.DisplayRole) == "Time" and ed.model.data(title, Qt.EditRole) == ""
+        assert ed.model.data(title, Qt.ForegroundRole) is not None
+        # The Title to F(x)= rows have their own tint; data rows have none (outside the current column).
+        from xyplane.ui import theme
+        assert ed.model.data(ed.model.index(3, 1), Qt.BackgroundRole) == QColor(theme.META_BG)
+        assert ed.model.data(ed.model.index(4, 1), Qt.BackgroundRole) is None
+        cols[0].long_name = "Elapsed time"
+        assert ed.model.data(title, Qt.DisplayRole) == "Elapsed time" and ed.model.data(title, Qt.ForegroundRole) is None
     finally:
         w.setWindowModified(False)
         w.close()

@@ -95,6 +95,32 @@ def test_new_kinds_are_known_and_old_ones_stay():
     assert st.canon_kind("nonsense") == "line+symbol"
 
 
+def test_each_y_uses_the_nearest_x_on_its_left_and_the_chips_number_the_pairs():
+    from xyplane.model import role_tags
+    cols = [Column("T0", [5.0, 6.0]), Column("X1", [0.0, 1.0], role="X"), Column("A", [1.0, 2.0]),
+            Column("AErr", [0.1, 0.1], role="YErr"), Column("X2", [2.0, 3.0], role="X"), Column("B", [3.0, 4.0]),
+            Column("C", [5.0, 6.0]), Column("L", ["a", "b"], role="Label")]
+    sheet = Sheet("S", cols)
+    book = Book("Bk", [sheet])
+    by = {c.name: c for c in cols}
+    pairs = {s["y"]: s["x"] for s in st.make_series(book, sheet, cols, "scatter")}
+    # T0 has no X on its left, so it takes the first X.
+    assert pairs == {"T0": "X1", "A": "X1", "B": "X2", "C": "X2"}
+    # Selected X columns win over the sheet: with only X1 chosen, B is drawn against X1.
+    assert st.make_series(book, sheet, [by["X1"], by["B"]], "scatter")[0]["x"] == "X1"
+    # Without a selected X, B still finds X2 in the sheet.
+    assert st.make_series(book, sheet, [by["B"]], "scatter")[0]["x"] == "X2"
+    assert role_tags(cols) == ["Y", "X1", "Y1", "YErr1", "X2", "Y2", "Y2", "Label"]
+    assert role_tags([by["X1"], by["A"]]) == ["X", "Y"]
+
+
+def test_the_legend_takes_the_legend_row_then_the_title_then_the_name():
+    from xyplane.model import legend_text
+    assert legend_text(Column("B", [1.0], long_name="Force", comments="Run 1")) == "Run 1"
+    assert legend_text(Column("B", [1.0], long_name="Force")) == "Force"
+    assert legend_text(Column("B", [1.0])) == "B"
+
+
 def test_make_series_gives_each_kind_the_columns_it_needs():
     book, sheet = make_book()
     cols = [col(sheet, n) for n in ("A", "B", "BErr", "C", "CErr", "D", "L")]

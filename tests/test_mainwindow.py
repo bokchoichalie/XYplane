@@ -698,7 +698,8 @@ def test_overview_button_is_a_toggle_after_the_file_buttons(window):
     assert not window.set_overview(True) and not window.overview_active
     buttons = [window._toolbar.widgetForAction(a) for a in window._toolbar.actions()]
     commands = [b.command.id for b in buttons if isinstance(b, CommandButton)]
-    assert commands[:4] == ["file.new", "file.open", "file.save", "view.overview"]
+    # New Book (and Import, when the import module is installed) come between Save and Overview.
+    assert commands[:5] == ["file.new", "file.open", "file.save", "file.new_book", "view.overview"]
 
 
 def test_overview_uses_the_registered_workspace(window):

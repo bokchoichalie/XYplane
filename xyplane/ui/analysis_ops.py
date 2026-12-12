@@ -644,7 +644,8 @@ def _unit_factor(choice, col, group):
     return unit.factor
 
 
-def _run_modulus(inp, p):
+def _stress_strain(inp, p):
+    """(x, y, xf, yf): the input values and the factors that make them a strain ratio and a stress in Pa."""
     x, y = xy_values(inp)
     xcol, ycol = inp.get("x"), inp["y"]
     if xcol is None:
@@ -659,12 +660,25 @@ def _run_modulus(inp, p):
             raise AnalysisError("Enter the gauge length.")
         # Displacement over the gauge length is the strain; load over the area is the stress (mm and mm² to SI).
         xf, yf = xf / (p["gauge"] * 1e-3), yf / (p["area"] * 1e-6)
+    return x, y, xf, yf
+
+
+def _materials(call):
+    try:
+        return call()
+    except ValueError as e:
+        raise AnalysisError(str(e)) from None
+
+
+def _run_modulus(inp, p):
+    x, y, xf, yf = _stress_strain(inp, p)
+    ycol = inp["y"]
     method = p["method"]
     if method == "tangent":
         if p["at"] is None:
-            raise AnalysisError("Enter the X of the tangent point.")
+            raise AnalysisError("Enter the X of the tangent point, or click it on the graph.")
     elif p["x1"] is None or p["x2"] is None:
-        raise AnalysisError("Enter the X range: From X and To X.")
+        raise AnalysisError("Enter the X range: From X and To X, or drag across the graph.")
     strain, stress = x * xf, y * yf
     try:
         if method == "fit":
@@ -689,6 +703,49 @@ def _run_modulus(inp, p):
     return Result(_kv(items, "Item", "Value"),
                   [Curve(f"{name}_Modulus", line_y, line_x, f"{name}_ModulusX", f"{label} modulus line of {name}",
                          text)], text)
+
+
+def _run_yield(inp, p):
+    x, y, xf, yf = _stress_strain(inp, p)
+    if p["x1"] is None or p["x2"] is None:
+        raise AnalysisError("Enter the elastic range: From X and To X, or drag across the graph.")
+    offset = p["offset"] / 100
+    r = _materials(lambda: materials.offset_yield(x * xf, y * yf, p["x1"] * xf, p["x2"] * xf, offset))
+    out = p["out_unit"]
+    scale = units.UNITS[out].factor
+    name = inp["y"].name
+    at = r["strain"] / xf
+    text = f"Yield strength = {r['stress'] / scale:.4g} {out} ({p['offset']:g} % offset, at X {at:.4g}) of {name}"
+    items = [(f"Yield Strength ({out})", r["stress"] / scale), ("Strain at Yield (X units)", at),
+             ("Modulus (GPa)", r["modulus"] / 1e9), ("R-Square", _or_none(r["r2"])), ("Offset (%)", p["offset"])]
+    # The offset line runs from where it crosses zero stress up to the yield point.
+    start = (offset - r["intercept"] / r["modulus"]) / xf
+    line_x = np.linspace(start, at, 50)
+    line_y = (r["modulus"] * (line_x * xf - offset) + r["intercept"]) / yf
+    return Result(_kv(items, "Item", "Value"),
+                  [Curve(f"{name}_Offset", line_y, line_x, f"{name}_OffsetX", f"Offset line of {name}", text)], text)
+
+
+def _run_tensile(inp, p):
+    x, y, xf, yf = _stress_strain(inp, p)
+    r = _materials(lambda: materials.tensile_strength(x * xf, y * yf))
+    out = p["out_unit"]
+    scale = units.UNITS[out].factor
+    name = inp["y"].name
+    text = f"Tensile strength = {r['stress'] / scale:.4g} {out} at X {r['strain'] / xf:.4g} of {name}"
+    items = [(f"Tensile Strength ({out})", r["stress"] / scale), ("Strain at Tensile Strength (X units)", r["strain"] / xf),
+             (f"Stress at Break ({out})", r["break_stress"] / scale), ("Strain at Break (X units)", r["break_strain"] / xf)]
+    return Result(_kv(items, "Item", "Value"), note=text)
+
+
+def _run_toughness(inp, p):
+    x, y, xf, yf = _stress_strain(inp, p)
+    r = _materials(lambda: materials.toughness(x * xf, y * yf))
+    name = inp["y"].name
+    # 1 MJ/m³ is 1e6 J/m³, the same number as MPa over a strain ratio.
+    text = f"Toughness = {r['toughness'] / 1e6:.4g} MJ/m³ up to X {r['break_strain'] / xf:.4g} of {name}"
+    items = [("Toughness (MJ/m³)", r["toughness"] / 1e6), ("Strain at Break (X units)", r["break_strain"] / xf)]
+    return Result(_kv(items, "Item", "Value"), note=text)
 
 
 # More curves
@@ -796,8 +853,10 @@ def _run_reduce_group(inp, p):
 
 def _run_reduce_even(inp, p):
     x, y = xy_values(inp)
-    ox, oy = calc_analysis.reduce_even(x, y, p["subgroup"], p["dx"], p["bins"], p["rfactor"], p["rfre"], p["start"],
-                                       p["end"], p["method"], p["variation"], p["seed"])
+    part = p["range"] == "part"
+    ox, oy = calc_analysis.reduce_even(x, y, p["subgroup"], p["dx"], p["bins"], p["rfactor"], p["rfre"],
+                                       p["start"] if part else None, p["end"] if part else None, p["method"],
+                                       p["variation"], p["seed"])
     name = inp["y"].name
     text = f"{dict(REDUCE_EVEN)[p['subgroup']]} reduction of {name}"
     return Result(curves=[Curve(f"{name}_Even", oy, ox, f"{name}_EvenX", text, text)], note=text)
@@ -1083,6 +1142,27 @@ def _opt(key, label, tip="", when=None):
     return Field(key, label, "optfloat", None, tip=tip, when=when)
 
 
+_ON_GRAPH = "In the units of the X column. On the graph, drag the line, or drag across the graph to set it"
+_BLANK_FIRST = "Blank: first X. On the graph, drag the line"
+_BLANK_LAST = "Blank: last X. On the graph, drag the line"
+_SS_INPUTS = (Input("x", "Strain (X)", "x"), Input("y", "Stress (Y)", "num"))
+_SS_FIELDS = (
+    Field("data", "Data", "choice", "stress", (("stress", "Stress-strain"), ("load", "Load-displacement"))),
+    Field("strain_unit", "Strain unit", "choice", "auto", (("auto", "From column"), ("%", "%"), ("mm/mm", "mm/mm")),
+          when=("data", ("stress",))),
+    Field("stress_unit", "Stress unit", "choice", "auto",
+          (("auto", "From column"), ("Pa", "Pa"), ("kPa", "kPa"), ("MPa", "MPa"), ("GPa", "GPa")),
+          when=("data", ("stress",))),
+    Field("disp_unit", "Displacement unit", "choice", "auto",
+          (("auto", "From column"), ("µm", "µm"), ("mm", "mm"), ("m", "m")), when=("data", ("load",))),
+    Field("load_unit", "Load unit", "choice", "auto", (("auto", "From column"), ("N", "N"), ("kN", "kN")),
+          when=("data", ("load",))),
+    _opt("area", "Cross-section area (mm²)", "", ("data", ("load",))),
+    _opt("gauge", "Gauge length (mm)", "", ("data", ("load",))),
+)
+_STRENGTH_UNITS = (("MPa", "MPa"), ("GPa", "GPa"))
+
+
 def _npts(default=1000):
     return Field("npts", "Curve points", "int", default, lo=2, hi=100000)
 
@@ -1114,7 +1194,7 @@ INTERP2_CHOICES = (("nr", "Nearest neighbor"), ("rs", "Renka-Cline Shepard"), ("
                    ("wa", "Weighted average"), ("rc", "Cloug-Tocher"), ("tps", "Thin plate spline"),
                    ("rk", "Kriging"), ("sp", "Smoothing spline"))
 REDUCE_GROUP = (("points", "Every N points"), ("groups", "Number of groups"), ("inc", "X increment"))
-REDUCE_EVEN = (("ratio", "Every N points"), ("inter", "X interval"), ("bins", "Number of bins"),
+REDUCE_EVEN = (("ratio", "Every N points"), ("inter", "X interval"), ("bins", "Number of points"),
                ("freq", "Frequency"))
 FREQ2D_STATS = (("count", "Count"), ("freq", "Percent"))
 _REDUCE_X = _labels(calc_analysis.REDUCEXY_X, {"ave": "Mean", "xatminy": "X at minimum Y", "xatmaxy": "X at maximum Y",
@@ -1225,28 +1305,31 @@ _OPS = (
         _opt("xincr", "X increment", "Blank: automatic", ("subgroup", ("inc",))),
         Field("divide", "Divide", "choice", "src", (("src", "The data range"), ("range", "From X to X")),
               when=("subgroup", ("groups", "inc"))),
-        _opt("start", "From X", "Blank: first X"), _opt("end", "To X", "Blank: last X"),
+        _opt("start", "From X", _BLANK_FIRST), _opt("end", "To X", _BLANK_LAST),
         Field("xstats", "X of a group", "choice", "ave", _REDUCE_X),
         Field("ystats", "Y of a group", "choice", "ave", _REDUCE_Y)),
-       curves=True, tip="Replace groups of points by one point each"),
+       curves=True, marks=("start", "end"), marks_blank="ends", preview_points=True, tip="Replace groups of points by one point each"),
     Op("reduce.even", "Evenly Spaced", ("Analyze", "Data Reduction"), "ReduceEven", _run_reduce_even, _XY,
        (Field("subgroup", "Spacing", "choice", "inter", REDUCE_EVEN),
         Field("rfactor", "Points per group", "int", 4, lo=1, hi=1000000, when=("subgroup", ("ratio",))),
         Field("variation", "X spacing tolerance (%)", "float", 5.0, lo=0, hi=100, when=("subgroup", ("ratio",))),
         Field("dx", "X interval", "float", 0.25, lo=1e-12, when=("subgroup", ("inter",))),
-        Field("bins", "Number of bins", "int", 10, lo=1, hi=1000000, when=("subgroup", ("bins",))),
+        Field("bins", "Points", "int", 10, lo=1, hi=1000000, when=("subgroup", ("bins",)),
+              tip="The range is cut into this many bins of equal X width; each gives one point"),
         Field("rfre", "Frequency", "float", 8.0, lo=1e-12, when=("subgroup", ("freq",))),
-        _opt("start", "From X", "Blank: first X", ("subgroup", ("inter", "bins", "freq"))),
-        _opt("end", "To X", "Blank: last X", ("subgroup", ("inter", "bins", "freq"))),
+        Field("range", "Range", "choice", "all", (("all", "All data"), ("part", "From X to X"))),
+        _opt("start", "From X", _BLANK_FIRST, ("range", ("part",))),
+        _opt("end", "To X", _BLANK_LAST, ("range", ("part",))),
         Field("method", "Y of a group", "choice", "ymeanxbinc", (("yfirstxfirst", "First point"),
                                                                   ("ymeanxbinc", "Mean of the group"),
                                                                   ("yranxbinc", "Random point"))),
         Field("seed", "Random seed", "int", 1, lo=0, hi=2_000_000_000, when=("method", ("yranxbinc",)))),
-       curves=True, tip="Resample a curve at evenly spaced X"),
+       curves=True, marks=("start", "end"), marks_blank="ends", preview_points=True,
+       tip="Resample a curve at evenly spaced X"),
     Op("reduce.dup", "Duplicate X", ("Analyze", "Data Reduction"), "ReduceDup", _run_reduce_dup, _XY,
        (Field("method", "Y of duplicates", "choice", "mean", _labels(calc_analysis.REDUCEDUP_Y, {"sd": "SD", "se": "SE", "rms": "RMS"})),
         Field("tol", "X tolerance", "float", 1e-8, lo=0, decimals=10)),
-       tables=True, curves=True, tip="Combine the points that share an X value"),
+       tables=True, curves=True, preview_points=True, tip="Combine the points that share an X value"),
     Op("stats.freq2d", "2D Frequency", ("Statistics", "Descriptive"), "Freq2D", _run_freq2d,
        (Input("a", "X", "num"), Input("b", "Y", "num")),
        (Field("mode", "Bins", "choice", "auto", (("auto", "Automatic"), ("manual", "Manual"))),
@@ -1442,31 +1525,32 @@ _OPS = (
        (Input("y", "Data", "num"), Input("fa", "Factor A", "any"), Input("fb", "Factor B", "any")),
        (_ALPHA, Field("interaction", "Include interaction", "bool", True)),
        tables=True, tip="Effect of two factors on one data column"),
-    Op("materials.modulus", "Elastic Modulus", ("Analyze", "Materials"), "Modulus", _run_modulus,
-       (Input("x", "Strain (X)", "x"), Input("y", "Stress (Y)", "num")),
-       (Field("data", "Data", "choice", "stress", (("stress", "Stress-strain"), ("load", "Load-displacement"))),
-        Field("strain_unit", "Strain unit", "choice", "auto", (("auto", "From column"), ("%", "%"), ("mm/mm", "mm/mm")),
-              when=("data", ("stress",))),
-        Field("stress_unit", "Stress unit", "choice", "auto",
-              (("auto", "From column"), ("Pa", "Pa"), ("kPa", "kPa"), ("MPa", "MPa"), ("GPa", "GPa")),
-              when=("data", ("stress",))),
-        Field("disp_unit", "Displacement unit", "choice", "auto",
-              (("auto", "From column"), ("µm", "µm"), ("mm", "mm"), ("m", "m")), when=("data", ("load",))),
-        Field("load_unit", "Load unit", "choice", "auto", (("auto", "From column"), ("N", "N"), ("kN", "kN")),
-              when=("data", ("load",))),
-        _opt("area", "Cross-section area (mm²)", "", ("data", ("load",))),
-        _opt("gauge", "Gauge length (mm)", "", ("data", ("load",))),
+    Op("materials.modulus", "Elastic Modulus", ("Analyze", "Materials"), "Modulus", _run_modulus, _SS_INPUTS,
+       _SS_FIELDS + (
         Field("method", "Method", "choice", "fit", materials.METHODS,
               tip="Fit: line through the points in the range. Chord: line between two points. Tangent: slope at "
                   "one point"),
-        _opt("x1", "From X", "In the units of the X column", ("method", ("fit", "chord"))),
-        _opt("x2", "To X", "In the units of the X column", ("method", ("fit", "chord"))),
-        _opt("at", "At X", "In the units of the X column", ("method", ("tangent",))),
+        _opt("x1", "From X", _ON_GRAPH, ("method", ("fit", "chord"))),
+        _opt("x2", "To X", _ON_GRAPH, ("method", ("fit", "chord"))),
+        _opt("at", "At X", _ON_GRAPH, ("method", ("tangent",))),
         Field("points", "Points", "int", 5, lo=2, hi=1001, when=("method", ("tangent",)),
               tip="Measured points nearest to At X"),
         Field("origin", "Line through the origin", "bool", False, when=("method", ("fit",))),
         Field("out_unit", "Result unit", "choice", "GPa", (("GPa", "GPa"), ("MPa", "MPa")))),
-       tables=True, curves=True, tip="Elastic modulus from the slope of a stress-strain curve"),
+       tables=True, curves=True, marks=("x1", "x2", "at"), tip="Elastic modulus from the slope of a stress-strain curve"),
+    Op("materials.yield", "Offset Yield Strength", ("Analyze", "Materials"), "Yield", _run_yield, _SS_INPUTS,
+       _SS_FIELDS + (
+        _opt("x1", "From X", _ON_GRAPH + ". The elastic line is fitted over this range"),
+        _opt("x2", "To X", _ON_GRAPH),
+        Field("offset", "Offset (%)", "float", 0.2, lo=0.001, hi=10.0, decimals=3, tip="Strain offset in percent"),
+        Field("out_unit", "Result unit", "choice", "MPa", _STRENGTH_UNITS)),
+       tables=True, curves=True, marks=("x1", "x2"),
+       tip="Stress where the elastic line, moved by the offset strain, meets the curve"),
+    Op("materials.tensile", "Tensile Strength", ("Analyze", "Materials"), "Tensile", _run_tensile, _SS_INPUTS,
+       _SS_FIELDS + (Field("out_unit", "Result unit", "choice", "MPa", _STRENGTH_UNITS),),
+       tables=True, tip="Highest stress of the curve, and the strain and stress at its last point"),
+    Op("materials.toughness", "Toughness", ("Analyze", "Materials"), "Toughness", _run_toughness, _SS_INPUTS,
+       _SS_FIELDS, tables=True, tip="Area under the whole stress-strain curve, in MJ/m³"),
 )
 
 # The order of the menu items inside each submenu.
@@ -1479,7 +1563,7 @@ _ORDER = (
     "curve.average", "curve.merge", "curve.math", "curve.column_math", "curve.subtract_line", "curve.trace",
     "curve.interp2", "curve.interp3",
     "reduce.group", "reduce.even", "reduce.dup",
-    "materials.modulus",
+    "materials.modulus", "materials.yield", "materials.tensile", "materials.toughness",
     "stats.describe", "stats.row_stats", "stats.freq", "stats.discfreq", "stats.freq2d", "stats.dist",
     "curve.normalize",
     "stats.t1", "stats.t2", "stats.paired", "stats.normality", "stats.corr", "stats.grubbs", "stats.qtest",

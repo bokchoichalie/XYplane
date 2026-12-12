@@ -220,9 +220,13 @@ def test_section_grid_single_choice():
 def test_overview_toggle_colors_change():
     toggle = kit.overview_toggle()
     toggle.show()
+    # Off it looks like the other text buttons of the toolbar: no fill color, a plain border.
+    plain = kit.tool_text_button("Plot")
+    plain.show()
     off = toggle.grab().toImage().pixelColor(5, 16).name().upper()
-    assert off == theme.OVERVIEW_OFF_BG
-    assert toggle._border() == theme.OVERVIEW_OFF_BORDER
+    assert off == plain.grab().toImage().pixelColor(5, 16).name().upper()
+    assert toggle._border() == plain._border() == theme.LINE2
+    plain.close()
     toggle.click()
     assert toggle.isChecked()
     on = toggle.grab().toImage().pixelColor(5, 16).name().upper()

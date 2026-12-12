@@ -15,6 +15,7 @@ from PySide6.QtGui import (
 from xyplane.plot import layout as lay
 from xyplane.plot import scale as sc
 from xyplane.calc.reliability import prob_transform
+from xyplane.model import legend_text
 from xyplane.plot.data import ColumnIndex, SeriesData, resolve_series
 from xyplane.plot.settings import (
     COLUMN_KINDS, FILL_KINDS, LINE_KINDS, NO_ERROR_KINDS, OFFSET_LAYOUTS, PT_PER_MM, SYMBOL_KINDS, Y_AXIS_LAYOUTS,
@@ -33,6 +34,10 @@ LEGEND_MIN_WIDTH = 109.0
 TITLE_GAP = 10.0
 OUTSIDE_GAP = 3 * PT_PER_MM
 ACCENT = "#0992AA"
+OVERLAY_POINT_PT = 6.0
+# Kinds whose look is a set of points and lines alone, so a result curve can be drawn in their style.
+LIKE_INPUT_KINDS = ("scatter", "line", "line+symbol")
+LIKE_INPUT_VEIL = 0.75
 DASH_PATTERNS = {"dash": [6, 3], "dot": [1, 2], "dashdot": [6, 2, 1, 2], "dashdotdot": [6, 2, 1, 2, 1, 2],
                  "shortdash": [3, 2], "shortdot": [1, 1], "shortdashdot": [3, 2, 1, 2], "longdash": [10, 4]}
 
@@ -917,7 +922,7 @@ def _series_scene(i, s, kind, st, d, axes, frame, yscale, xscale, span=None, slo
         # Point styles are named by sheet row; a curve of a Line Series holds some of the rows.
         local = {int(row): pos for pos, row in enumerate(d.rows)}
         point_styles = {local[k]: v for k, v in point_styles.items() if k in local}
-    name = d.group if d.group is not None else s.get("name") or (d.ycol.comments or d.ycol.name)
+    name = d.group if d.group is not None else s.get("name") or legend_text(d.ycol)
     ss = SeriesScene(i, kind, st, name, d, swapped, px, py, masked=masked, point_styles=point_styles, rows=d.rows)
     if d.err is not None:
         if swapped:
@@ -1555,12 +1560,109 @@ def _draw_annotation(p, a_scene):
         p.drawRect(r) if kind == "rect" else p.drawEllipse(r)
 
 
+def overlay_axes(scene, ov):
+    """(x axis, y axis, layer frame) of an overlay in data units. It belongs to the layer of its input series
+    (`input_series`) or to the layer it names (`layer`); without either, to the first layer."""
+    layer = ov.get("layer")
+    if layer is None and ov.get("input_series") is not None:
+        source = scene.series_by_index(ov["input_series"])
+        layer = source.layer if source is not None else 0
+    layer = layer if isinstance(layer, int) else 0
+    x_axis = scene.axes.get(axis_name("x", layer)) or scene.axes.get("x")
+    y_axis = scene.axes.get(axis_name("y", layer)) or scene.axes.get("y")
+    clip = next((l.frame for l in scene.layer_list if l.index == layer), scene.frame)
+    return x_axis, y_axis, clip
+
+
+def mark_positions(scene, ov):
+    """The page x of each X mark of a marks overlay (None for a mark without a value), and the layer frame.
+    None when the layer has no linear-style X axis to place them on."""
+    x_axis, _, clip = overlay_axes(scene, ov)
+    if x_axis is None or not hasattr(x_axis, "value") or not getattr(x_axis, "horizontal", True):
+        return None
+    out = []
+    for v in ov["marks"]:
+        px = None
+        if v is not None and np.isfinite(v):
+            px = float(x_axis.pos(np.asarray([v], dtype=float))[0])
+            px = px if np.isfinite(px) else None
+        out.append(px)
+    return out, clip
+
+
+def _draw_marks(p, scene, ov):
+    placed = mark_positions(scene, ov)
+    if placed is None:
+        return
+    xs, clip = placed
+    color = ov.get("color", "#E53935")
+    p.save()
+    p.setClipRect(clip)
+    shown = [x for x in xs if x is not None]
+    if len(shown) == 2:
+        fill = _qcolor(color, 0.08)
+        p.fillRect(QRectF(min(shown), clip.top(), abs(shown[1] - shown[0]), clip.height()), fill)
+    p.setPen(_pen(color, ov.get("width", 1.0), "dash"))
+    for x in shown:
+        p.drawLine(QPointF(x, clip.top()), QPointF(x, clip.bottom()))
+    p.restore()
+
+
+def _replacing(scene, overlays):
+    """{series index: (lo, hi) page X span, or None for all of it} of the input series a "like_input" result
+    stands in for. The series is not drawn there, so the result shows alone instead of over the original."""
+    out = {}
+    for ov in overlays:
+        i = ov.get("input_series")
+        source = scene.series_by_index(i) if ov.get("like_input") and i is not None else None
+        if source is None or source.kind not in LIKE_INPUT_KINDS or ov.get("show_original"):
+            continue
+        out[i] = _like_span(scene, ov)
+    return out
+
+
+def _like_span(scene, ov):
+    """The page X span (lo, hi) of the range a result covers, or None when it covers all the data."""
+    if ov.get("range_x") is None:
+        return None
+    return tuple(sorted(float(v) for v in overlay_axes(scene, ov)[0].pos(np.asarray(ov["range_x"], float))))
+
+
+def _without(ss, span):
+    """The series with its points inside the page X span (all of them for None) left out."""
+    if span is None:
+        return None
+    inside = (ss.px >= span[0]) & (ss.px <= span[1])
+    if not inside.any():
+        return ss
+    px, py = ss.px.copy(), ss.py.copy()
+    px[inside] = py[inside] = np.nan
+    return replace(ss, px=px, py=py)
+
+
+def _draw_like(p, source, px, py, clip, veil=None):
+    """A result drawn in the style of its input series, so the reduced data reads as the graph would show it.
+    `veil`, a page rect, fades the original under it for comparison."""
+    p.save()
+    p.setClipRect(clip)
+    if veil is not None:
+        p.fillRect(veil, _qcolor("#FFFFFF", LIKE_INPUT_VEIL))
+    _draw_series(p, replace(source, px=px, py=py, err_a=None, err_b=None, masked=(), point_styles={}, marks=None,
+                            bases=None, rows=None, cover=""))
+    p.restore()
+
+
 def _draw_overlays(p, scene, overlays):
     """Temporary curves on top of the series. Each is {"x", "y", "color", "width"} in data units, or
-    {"series": index, "width"} to draw an existing series again, thicker and without a halo."""
+    {"series": index, "width"} to draw an existing series again, thicker and without a halo, or
+    {"marks": [x or None, ...]} for vertical lines at X values, shaded between two. A curve with "points" also
+    gets a dot at each point; with "like_input" it takes the style of its input series instead (see _draw_like)."""
     p.setBrush(Qt.NoBrush)
     for ov in overlays:
         clip = scene.frame
+        if "marks" in ov:
+            _draw_marks(p, scene, ov)
+            continue
         if "series" in ov:
             ss = scene.series_by_index(ov["series"])
             if ss is None or ss.kind not in ("line", "line+symbol", "area"):
@@ -1568,20 +1670,21 @@ def _draw_overlays(p, scene, overlays):
             px, py, color = ss.px, ss.py, ss.style["color"]
             dash = ss.style["dash"]
         else:
-            # A curve in data units belongs to the axes of the layer of its input series (`input_series`) or of
-            # the layer it names (`layer`); without either, to the first layer.
-            layer = ov.get("layer")
-            if layer is None and ov.get("input_series") is not None:
-                source = scene.series_by_index(ov["input_series"])
-                layer = source.layer if source is not None else 0
-            layer = layer if isinstance(layer, int) else 0
-            x_axis = scene.axes.get(axis_name("x", layer)) or scene.axes["x"]
-            y_axis = scene.axes.get(axis_name("y", layer)) or scene.axes["y"]
-            clip = next((l.frame for l in scene.layer_list if l.index == layer), scene.frame)
+            x_axis, y_axis, clip = overlay_axes(scene, ov)
             x, y = np.asarray(ov["x"], dtype=float), np.asarray(ov["y"], dtype=float)
             n = min(len(x), len(y))
             px = np.clip(x_axis.pos(x[:n]), -1e6, 1e6)
             py = np.clip(y_axis.pos(y[:n]), -1e6, 1e6)
+            source = scene.series_by_index(ov["input_series"]) if ov.get("like_input") and \
+                ov.get("input_series") is not None else None
+            if source is not None and source.kind in LIKE_INPUT_KINDS:
+                veil = None
+                if ov.get("show_original"):
+                    span = _like_span(scene, ov)
+                    veil = clip if span is None else \
+                        QRectF(span[0], clip.top(), span[1] - span[0], clip.height()).intersected(clip)
+                _draw_like(p, source, px, py, clip, veil)
+                continue
             color, dash = ov.get("color", "#E53935"), "solid"
         p.save()
         p.setClipRect(clip)
@@ -1589,6 +1692,13 @@ def _draw_overlays(p, scene, overlays):
         for run in _runs(px, py):
             if len(run) > 1:
                 p.drawPolyline(_polyline(px, py, run))
+        if ov.get("points"):
+            p.setPen(Qt.NoPen)
+            p.setBrush(_qcolor(color))
+            r = OVERLAY_POINT_PT / 2
+            for i in np.flatnonzero(np.isfinite(px) & np.isfinite(py)):
+                p.drawEllipse(QPointF(px[i], py[i]), r, r)
+            p.setBrush(Qt.NoBrush)
         p.restore()
 
 
@@ -2045,7 +2155,10 @@ def draw_scene(scene, p, rect, overlays=()):
         p.save()
         p.setClipRect(layer.frame)
         _draw_grid(p, scene, layer.grid)
+        replaced = _replacing(scene, overlays)
         members = [ss for ss in scene.series if ss.layer == layer.index]
+        members = [m for m in (_without(ss, replaced[ss.index]) if ss.index in replaced else ss for ss in members)
+                   if m is not None]
         # A Waterfall paints the farthest curve first, so each nearer curve hides what lies behind it.
         for ss in (reversed(members) if behind_first else members):
             _draw_series(p, ss)

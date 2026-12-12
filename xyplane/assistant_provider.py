@@ -26,6 +26,13 @@ LOCAL_TOOLS = {
     "plot.scatter_with_linear_fit": ("create_scatter_with_linear_fit", "When asked to both plot the selection and "
                                                                       "fit a straight line, create the scatter "
                                                                       "plot and apply linear fit in one call."),
+    "analysis.elastic_modulus": ("elastic_modulus", "Elastic modulus of the selected stress-strain Y column or graph "
+                                                    "series. Without an X range the form opens for the user."),
+    "analysis.offset_yield": ("offset_yield_strength", "0.2 % offset yield strength of the selected stress-strain "
+                                                       "data. Without an X range for the elastic line the form opens."),
+    "analysis.tensile_strength": ("tensile_strength", "Highest stress of the selected stress-strain data, with the "
+                                                      "strain there and at break."),
+    "analysis.toughness": ("toughness", "Area under the whole selected stress-strain curve."),
     "board.paste_format": ("paste_board_format", "Apply the copied formatting to the board selection."),
     "file.new_folder": ("create_folder", "Create a folder in the project."),
     "file.new_book": ("create_workbook", "Create a blank workbook for entering data in a table."),
@@ -47,6 +54,9 @@ AXIS_RANGE_PROPERTIES = {"axis": {"type": "string", "enum": ["x", "y"]},
                          "minimum": {"type": "number"}, "maximum": {"type": "number"}}
 BOTH_AXES_PROPERTIES = {f"{axis}_{limit}": AXIS_RANGE_PROPERTIES[limit]
                         for axis in ("x", "y") for limit in ("minimum", "maximum")}
+# These take an optional X range (in the units of the X column) as minimum and maximum.
+RANGED = ("analysis.elastic_modulus", "analysis.offset_yield")
+X_RANGE_PROPERTIES = {"minimum": {"type": "number"}, "maximum": {"type": "number"}}
 
 
 def check_url(provider, url):
@@ -92,6 +102,11 @@ def _local_request(model, url, prompt, commands):
         properties = AXIS_RANGE_PROPERTIES if command == "graph.set_range" else {}
         tools.append(_local_tool(name, description, properties))
         commands_by_name[name] = (command, properties.keys())
+        if command in RANGED:
+            ranged = name + "_in_x_range"
+            tools.append(_local_tool(ranged, description.split(".")[0] + " over the X range from minimum to maximum, "
+                                     "in the units of the X column.", X_RANGE_PROPERTIES))
+            commands_by_name[ranged] = (command, X_RANGE_PROPERTIES.keys())
     if "graph.set_range" in commands:
         name = "set_both_axis_ranges"
         tools.append(_local_tool(name, "Set explicit numeric limits on both axes of the current graph in one call.",
@@ -133,9 +148,15 @@ def request(provider, model, url, key, prompt, commands):
                       "axis": {"type": "string", "enum": ["x", "y"]},
                       "minimum": {"type": "number"}, "maximum": {"type": "number"}},
                       "required": ["command"]}}
-    for command in ("plot.scatter", "analysis.apply_linear_fit", "plot.scatter_with_linear_fit"):
+    for command in ("plot.scatter", "analysis.apply_linear_fit", "plot.scatter_with_linear_fit",
+                    "analysis.elastic_modulus", "analysis.offset_yield", "analysis.tensile_strength",
+                    "analysis.toughness"):
         if command in commands:
             definition["description"] += f" {command}: {LOCAL_TOOLS[command][1]}"
+    if any(command in RANGED for command in commands):
+        definition["description"] += (" For analysis.elastic_modulus and analysis.offset_yield, minimum and maximum "
+                                      "are the X range in the units of the X column, given only when the user "
+                                      "states one.")
     if provider == "Anthropic":
         import anthropic
         tool = {"name": definition["name"], "description": definition["description"],

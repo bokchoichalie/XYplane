@@ -321,12 +321,10 @@ def tool_text_button(text, icon="", tip=""):
 
 
 def overview_toggle(text="Overview", icon="Board", tip=""):
-    """Mint while off, orange while on. The colors do not change on hover or press."""
-    look = Look(
-        bg=theme.OVERVIEW_OFF_BG, hover=theme.OVERVIEW_OFF_BG, pressed="", on_bg=theme.OVERVIEW_ON_BG,
-        border=theme.OVERVIEW_OFF_BORDER, on_border=theme.OVERVIEW_ON_BORDER,
-        weight=SEMIBOLD, icon=24,
-    )
+    """Plain while off, as the other text buttons of the toolbar (Plot); orange while on, so the view it opened
+    is plain to see."""
+    look = Look(border=theme.LINE2, on_bg=theme.OVERVIEW_ON_BG, on_border=theme.OVERVIEW_ON_BORDER,
+                weight=SEMIBOLD, icon=24)
     button = KitButton(text, icon, look=look, height=32)
     button.setCheckable(True)
     button.set_tip(tip)
@@ -963,7 +961,7 @@ class NumberField(QFrame):
     valueChanged = Signal(float)
 
     def __init__(self, value=0.0, *, unit="", minimum=-1e12, maximum=1e12, step=1.0, decimals=2,
-                 wheel_needs_focus=True, parent=None):
+                 wheel_needs_focus=True, live=False, parent=None):
         super().__init__(parent)
         self.setObjectName("KitNumberField")
         self.setFixedHeight(26)
@@ -975,6 +973,8 @@ class NumberField(QFrame):
         self.edit.setFixedHeight(24)
         self.edit.setText(self._format(self._value))
         self.edit.editingFinished.connect(self._commit)
+        if live:
+            self.edit.textEdited.connect(self._typed)
         self._unit = QLabel(unit)
         self._unit.setObjectName("KitNumberUnit")
         self._unit.setVisible(bool(unit))
@@ -1057,6 +1057,20 @@ class NumberField(QFrame):
             self.edit.setText(self._format(self._value))
             return
         self.setValue(value)
+
+    def _typed(self, text):
+        """A live box takes each number as it is typed. The text is left alone: a number on its way to a valid
+        one (a 1 before 120) must not be clamped or reformatted under the caret. Enter or leaving formats it."""
+        try:
+            value = float(text.replace(",", "").strip())
+        except ValueError:
+            return
+        if not self._min <= value <= self._max:
+            return
+        value = round(value, self._decimals)
+        if value != self._value:
+            self._value = value
+            self.valueChanged.emit(value)
 
 
 _DROPDOWN_QSS = """

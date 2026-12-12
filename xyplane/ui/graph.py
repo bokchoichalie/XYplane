@@ -15,8 +15,8 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QInputDialog, QLineEdit, QMenu, QVBoxLayout, QWidget
 
 from xyplane import plot, prefs
-from xyplane.model import Graph
-from xyplane.plot.render import highlight_series, tilt_limits, view_3d_numbers
+from xyplane.model import Graph, legend_text
+from xyplane.plot.render import highlight_series, mark_positions, overlay_axes, tilt_limits, view_3d_numbers
 from xyplane.plot.export import pixel_size
 from xyplane.plot import scale as axis_scale
 from xyplane.plot import settings as st
@@ -43,6 +43,7 @@ VIEW_MARGIN = 16
 PX_PER_PT = 96 / 72
 ZOOM_RANGE = (0.25, 4.0)
 ROTATE_DEG_PER_PX = 0.5
+MARK_GRAB_PX = 5
 # Every drag of the Rotate 3D tool gets its own number, across all graph views, so two drags never merge.
 _DRAG_IDS = itertools.count(1)
 VIEW_BACKGROUND = theme.VIEW_BACKGROUND
@@ -345,6 +346,11 @@ class GraphView(QWidget):
             ed.set_tool("pointer")
             return
         if tool == "pointer":
+            grab = self._mark_grab(pos)
+            if grab is not None:
+                self._drag = grab
+                self.setCursor(Qt.SizeHorCursor if grab[0] == "mark" else Qt.CrossCursor)
+                return
             target = scene.hit_test(pt)
             if target is None:
                 ed.deselect()
@@ -385,6 +391,10 @@ class GraphView(QWidget):
     def mouseMoveEvent(self, event):
         ed, pos = self.editor, event.position()
         if not self._drag:
+            grab = self._mark_grab(pos)
+            if grab is not None:
+                self.setCursor(Qt.SizeHorCursor if grab[0] == "mark" else Qt.CrossCursor)
+                return
             on_legend = ed.tool == "pointer" and ed.scene.hit_test(self.to_page(pos)) == ("legend",)
             self.setCursor(Qt.SizeAllCursor if ed.tool == "pan_scale" else
                            Qt.OpenHandCursor if ed.tool == "rotate_3d" or on_legend else
@@ -431,9 +441,75 @@ class GraphView(QWidget):
             _, start, top_left, key = self._drag
             if (pt - start).manhattanLength() > 0:
                 ed.move_legend(top_left, pt - start, key)
+        elif kind == "mark":
+            _, ov, i, values = self._drag
+            values[i] = self._mark_value(ov, pt)
+            ov["on_move"](list(values))
+        elif kind == "mark_new":
+            _, ov, start, values = self._drag
+            if (self.to_widget(pt) - self.to_widget(start)).manhattanLength() >= 3:
+                ov["on_move"](self._new_marks(ov, values, start, pt))
+
+    # Marks: vertical lines at X values that an analysis form shows on the graph (see render._draw_marks).
+
+    def _mark_grab(self, pos):
+        """("mark", overlay, index, values) when `pos` is on a mark line, ("mark_new", overlay, start, values) when
+        a mark has no value yet and `pos` is inside its layer, else None. Only the Pointer tool moves marks."""
+        ed = self.editor
+        if ed.tool != "pointer":
+            return None
+        ov = next((o for o in ed.overlays if "marks" in o and o.get("on_move")), None)
+        placed = mark_positions(ed.scene, ov) if ov is not None else None
+        if placed is None:
+            return None
+        xs, clip = placed
+        pt = self.to_page(pos)
+        tol = MARK_GRAB_PX / self.page_transform()[0]
+        if clip.top() - tol <= pt.y() <= clip.bottom() + tol:
+            near = [(abs(pt.x() - x), i) for i, x in enumerate(xs) if x is not None]
+            if near and min(near)[0] <= tol:
+                return "mark", ov, min(near)[1], list(ov["marks"])
+        if None in ov["marks"] and clip.contains(pt):
+            # The legend and notes keep their own drag.
+            hit = ed.scene.hit_test(pt)
+            if hit is not None and hit[0] in ("legend", "annot"):
+                return None
+            return "mark_new", ov, pt, list(ov["marks"])
+        return None
+
+    def _mark_value(self, ov, pt):
+        """The X value under page point `pt`, kept inside the layer and rounded to a ten-thousandth of the axis."""
+        x_axis, _, clip = overlay_axes(self.editor.scene, ov)
+        v = x_axis.value(min(max(pt.x(), clip.left()), clip.right()))
+        span = abs(x_axis.hi - x_axis.lo)
+        if span > 0 and math.isfinite(span) and x_axis.scale == "linear":
+            v = round(v, max(0, 4 - math.floor(math.log10(span))))
+        elif v != 0 and math.isfinite(v):
+            v = round(v, max(0, 3 - math.floor(math.log10(abs(v)))))
+        return v + 0.0
+
+    def _new_marks(self, ov, values, start, pt):
+        """Two empty marks span the drag; otherwise the first empty mark goes where the pointer is."""
+        values = list(values)
+        if len(values) >= 2 and values[0] is None and values[1] is None:
+            values[0], values[1] = sorted((self._mark_value(ov, start), self._mark_value(ov, pt)))
+        else:
+            values[values.index(None)] = self._mark_value(ov, pt)
+        return values
 
     def mouseReleaseEvent(self, event):
         drag, self._drag = self._drag, None
+        if drag and drag[0] == "mark":
+            self.setCursor(Qt.SizeHorCursor)
+        elif drag and drag[0] == "mark_new":
+            _, ov, start, values = drag
+            moved = (self.to_widget(self.to_page(event.position())) - self.to_widget(start)).manhattanLength() >= 3
+            if not moved and len(values) >= 2 and values[0] is None and values[1] is None:
+                # A click without a drag selects, as the Pointer tool always does.
+                target = self.editor.scene.hit_test(start)
+                self.editor.select(target) if target is not None else self.editor.deselect()
+            elif not moved:
+                ov["on_move"](self._new_marks(ov, values, start, start))
         if drag and drag[0] == "shape":
             self.editor.finish_shape(drag[1], drag[2], drag[3])
         elif drag and drag[0] == "zoom_box":
@@ -697,7 +773,7 @@ class GraphEditor(QWidget):
             ss = scene.series_by_index(i)
             # A Line Series draws one curve for each label, so its first curve's name is not the series name.
             column = ss.data.ycol if ss is not None and ss.data is not None else None
-            name = s.get("name") or (column.comments or column.name if column is not None
+            name = s.get("name") or (legend_text(column) if column is not None
                                      else ss.name if ss else s.get("y", ""))
             out.append((f"Series {i + 1}: {name}", ("series", i)))
         for a in self.graph.settings.get("annotations", []):
@@ -1344,8 +1420,10 @@ def install(window):
     window.add_to_menu("Plot", "plot.add_data")
     plot_menu.aboutToShow.connect(window.commands.refresh)
 
-    window.add_toolbar_separator("book")
-    plot_button = window.add_to_toolbar("plot.picker", "book")
+    # Plot is the first thing to do with a book, so it sits right after Overview, before the column buttons
+    # the sheet module added earlier.
+    plot_button = window.add_to_toolbar("plot.picker", "book", before="data.add_column")
+    window.add_toolbar_separator("book", before="data.add_column")
     plot_button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
     plot_button.setMinimumSize(0, plot_button.height())
     plot_button.setMaximumSize(QWIDGETSIZE_MAX, plot_button.height())
@@ -1353,7 +1431,6 @@ def install(window):
     # The toolbar button reads "Plot" while the menu entry keeps its "…". Qt copies the action text back
     # whenever the action changes, so the text is set again then.
     window.commands.action("plot.picker").changed.connect(lambda: plot_button.setText("Plot"))
-    window.add_toolbar_separator("book")
 
     for cid in ("graph.pointer", "graph.pan_scale", "graph.zoom_box", "graph.rotate_3d", "graph.data_reader",
                 "graph.mask_points", "graph.unmask_points", "graph.rescale", "graph.rescale_x", "graph.rescale_y"):

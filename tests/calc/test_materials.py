@@ -84,3 +84,51 @@ def test_missing_values_are_skipped_and_falling_strain_is_refused():
     assert materials.modulus_fit(strain, stress, 0.0, 0.002)["n"] == 3
     with pytest.raises(ValueError, match="must increase"):
         materials.modulus_fit([0.0, 0.002, 0.001, 0.003], [0.0, 100.0, 200.0, 300.0], 0.0, 0.003)
+
+
+# Elastic to 0.2 % at 400 MPa (200 GPa), then hardening at 10 GPa.
+BILINEAR_STRAIN = np.linspace(0, 0.01, 1001)
+BILINEAR_STRESS = np.where(BILINEAR_STRAIN <= 0.002, 200e9 * BILINEAR_STRAIN, 400e6 + 10e9 * (BILINEAR_STRAIN - 0.002))
+
+
+def test_offset_yield_meets_the_moved_line():
+    r = materials.offset_yield(BILINEAR_STRAIN, BILINEAR_STRESS, 0.0005, 0.0015)
+    # 200e9 (e - 0.002) = 400e6 + 10e9 (e - 0.002) gives e - 0.002 = 400e6 / 190e9.
+    e = 0.002 + 400e6 / 190e9
+    assert r["strain"] == pytest.approx(e, rel=1e-6)
+    assert r["stress"] == pytest.approx(400e6 + 10e9 * (e - 0.002), rel=1e-6)
+    assert r["modulus"] == pytest.approx(200e9) and r["offset"] == 0.002
+
+
+def test_offset_yield_follows_the_offset_and_the_intercept():
+    shifted = BILINEAR_STRESS + 20e6
+    r = materials.offset_yield(BILINEAR_STRAIN, shifted, 0.0005, 0.0015, offset=0.001)
+    e = 0.002 + (400e6 - 200e9 * 0.001) / 190e9
+    assert r["intercept"] == pytest.approx(20e6, rel=1e-6)
+    assert r["strain"] == pytest.approx(e, rel=1e-6)
+
+
+def test_offset_yield_is_refused_when_the_line_never_meets_the_curve():
+    strain = np.linspace(0, 0.003, 31)
+    with pytest.raises(ValueError, match="does not meet"):
+        materials.offset_yield(strain, 200e9 * strain, 0.0005, 0.0015)
+    with pytest.raises(ValueError, match="above zero"):
+        materials.offset_yield(BILINEAR_STRAIN, BILINEAR_STRESS, 0.0005, 0.0015, offset=0.0)
+
+
+def test_tensile_strength_and_break():
+    strain = np.array([0.0, 0.01, 0.05, 0.10, np.nan, 0.15])
+    stress = np.array([0.0, 300e6, 450e6, 400e6, 500e6, 350e6])
+    r = materials.tensile_strength(strain, stress)
+    assert (r["stress"], r["strain"]) == (450e6, 0.05)
+    assert (r["break_strain"], r["break_stress"]) == (0.15, 350e6)
+
+
+def test_toughness_is_the_area_under_the_whole_curve():
+    strain = np.array([0.0, 0.002, 0.10, 0.20])
+    stress = np.array([0.0, 400e6, 400e6, 300e6])
+    r = materials.toughness(strain, stress)
+    area = 0.5 * 0.002 * 400e6 + 0.098 * 400e6 + 0.1 * 350e6
+    assert r["toughness"] == pytest.approx(area) and r["break_strain"] == 0.20
+    with pytest.raises(ValueError, match="must not fall"):
+        materials.toughness([0.0, 0.2, 0.1], [0.0, 1.0, 2.0])

@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from xyplane import plot
-from xyplane.model import Graph
+from xyplane.model import Graph, column_letter
 from xyplane.plot import layout as plot_layout
 from xyplane.plot import settings as st
 from xyplane.plot import kinds, statistical
@@ -206,14 +206,6 @@ class ChosenColumns(list):
     def __init__(self, columns=(), options=None):
         super().__init__(columns)
         self.options = dict(DEFAULT_OPTIONS, **(options or {}))
-
-
-def column_letter(index):
-    letters, n = "", index + 1
-    while n:
-        n, rest = divmod(n - 1, 26)
-        letters = chr(65 + rest) + letters
-    return letters
 
 
 def _apply_options(series, columns, kind, options):

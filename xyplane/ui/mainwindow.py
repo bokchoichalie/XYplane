@@ -37,9 +37,7 @@ STATUS_BAR_HEIGHT = 24
 QWIDGETSIZE_MAX = 16777215
 BADGE_PX = 16
 BADGE_GAP_PX = 4
-OVERVIEW_OFF_BG = theme.OVERVIEW_OFF_BG
 OVERVIEW_ON_BG = theme.OVERVIEW_ON_BG
-OVERVIEW_OFF_BORDER = theme.OVERVIEW_OFF_BORDER
 OVERVIEW_ON_BORDER = theme.OVERVIEW_ON_BORDER
 
 # kind -> (class, tree icon, label used in names and menus)
@@ -475,7 +473,9 @@ class _EditorTabs(QTabWidget):
     def __init__(self):
         super().__init__()
         self.setTabBar(_TabBar())
-        self.setDocumentMode(True)
+        # A framed pane: the current tab opens into the frame of its page, so it reads as one sheet of paper.
+        self.setObjectName("EditorTabs")
+        self.setDocumentMode(False)
         self.setMovable(True)
         self.setTabsClosable(True)
         # The design draws the tab strip without a base line; the pane has its own top rule.
@@ -1009,28 +1009,39 @@ class MainWindow(QMainWindow):
     def add_to_menu(self, menu_name, command_id):
         self._menus[menu_name].addAction(self.commands.action(command_id))
 
-    def add_to_toolbar(self, command_id, kind=None, *, before=None):
+    def add_to_toolbar(self, command_id, kind=None, *, before=None, after=None):
         """Add a button. kind None: always shown. kind 'book', 'graph', 'board' or 'note': shown only while the
-        current editor has that editor_kind."""
+        current editor has that editor_kind. `before` or `after` names the button it goes next to; without it, or
+        when that button is missing, it goes at the end."""
+        ids = [other_id for other_id, _ in self._toolbar_specs]
+        index = None
+        if before is not None and before in ids:
+            index = ids.index(before)
+        elif after is not None and after in ids:
+            index = ids.index(after) + 1
         button = _KitCommandButton(self.commands, command_id)
         self._toolbar_buttons.setdefault(command_id, button)
-        for index, (other_id, _) in enumerate(self._toolbar_specs):
-            if before is not None and other_id == before:
-                anchor = self._toolbar.actions()[index]
-                self._track_toolbar_action(self._toolbar.insertWidget(anchor, button), kind)
-                self._toolbar_specs.insert(index, (command_id, kind))
-                break
-        else:
+        actions = self._toolbar.actions()
+        if index is None or index >= len(actions):
             self._track_toolbar_action(self._toolbar.addWidget(button), kind)
             self._toolbar_specs.append((command_id, kind))
+        else:
+            self._track_toolbar_action(self._toolbar.insertWidget(actions[index], button), kind)
+            self._toolbar_specs.insert(index, (command_id, kind))
         self._tidy_separators()
         return button
 
-    def add_toolbar_separator(self, kind=None):
-        action = self._toolbar.addWidget(kit.VSeparator())
+    def add_toolbar_separator(self, kind=None, *, before=None):
+        index = next((i for i, (other_id, _) in enumerate(self._toolbar_specs)
+                      if before is not None and other_id == before), None)
+        if index is None:
+            action = self._toolbar.addWidget(kit.VSeparator())
+            self._toolbar_specs.append((None, kind))
+        else:
+            action = self._toolbar.insertWidget(self._toolbar.actions()[index], kit.VSeparator())
+            self._toolbar_specs.insert(index, (None, kind))
         self._separators.append((action, kind))
         self._track_toolbar_action(action, kind)
-        self._toolbar_specs.append((None, kind))
         self._tidy_separators()
 
     def _tidy_separators(self):
@@ -1930,7 +1941,7 @@ class MainWindow(QMainWindow):
                   "Save the project under a new name", self.save_project_as))
         r(Command("file.new_folder", "New Folder", "Folder", "", "Add a folder to the project",
                   lambda: self.new_item("folder")))
-        r(Command("file.new_book", "New Book", "New_Book", "", "Add a data book to the project",
+        r(Command("file.new_book", "New Book", "New_Book", "Ctrl+B", "Add a data book to the project",
                   lambda: self.new_item("book")))
         r(Command("file.new_graph", "New Graph", "Graph", "", "Add an empty graph to the project",
                   lambda: self.new_item("graph")))
@@ -2257,12 +2268,15 @@ class MainWindow(QMainWindow):
         for command_id in ("file.new", "file.open", "file.save"):
             self.add_to_toolbar(command_id)
         self.add_toolbar_separator()
+        # Shown for every tab: a new book and Import (added next to it by the import module) are how data comes in.
+        self.add_to_toolbar("file.new_book")
+        self.add_toolbar_separator()
         action = self.commands.action("view.overview")
         action.setCheckable(True)
         button = self.add_to_toolbar("view.overview")
         button.setObjectName("OverviewToggle")
         button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        # Mint while off, orange while on, as the kit toggle. The label and the icon come from the command.
+        # Plain while off, orange while on, as the kit toggle. The label and the icon come from the command.
         button.set_look(_toolbar_looks()["overview"])
         self.add_toolbar_separator()
 

@@ -246,6 +246,82 @@ def test_local_scatter_and_linear_fit_use_one_undo_and_persist(chat, monkeypatch
     assert saved_graph.settings["series"][1]["y_id"] == curve["y_id"]
 
 
+@pytest.mark.parametrize("question,calls", [
+    ("변형률 0.05~0.15에서 탄성계수를 구해줘",
+     [{"command": "analysis.elastic_modulus", "minimum": 0.05, "maximum": 0.15}]),
+    ("탄성계수 구해줘", [{"command": "analysis.elastic_modulus"}]),
+    ("Find the 0.2% offset yield strength using 0.05 to 0.15",
+     [{"command": "analysis.offset_yield", "minimum": 0.05, "maximum": 0.15}]),
+    ("인장강도 알려줘", [{"command": "analysis.tensile_strength"}]),
+    ("Compute the toughness", [{"command": "analysis.toughness"}]),
+])
+def test_materials_requests_route_to_their_commands(question, calls):
+    project = {"books": [], "graphs": [], "graph": None}
+    assert assistant.route_request(question, project) == (calls, "", [])
+
+
+def _select_stress_strain(chat):
+    book = Book("Tensile", [Sheet("Sheet1", [
+        Column("Strain", [0.0, 0.05, 0.10, 0.15, 0.20, 0.30, 0.50], role="X", unit="%"),
+        Column("Stress", [0.0, 100.0, 200.0, 300.0, 380.0, 420.0, 450.0], unit="MPa")])])
+    chat.window.push_add_nodes([book], "Add test")
+    editor = chat.window.open_item(book)
+    model = editor.view.model()
+    editor.view.selectionModel().select(QItemSelection(model.index(4, 0), model.index(4, 1)),
+                                        QItemSelectionModel.ClearAndSelect)
+    return book
+
+
+def _result(book, name):
+    sheet = book.sheets[-1]
+    items = list(next(c for c in sheet.columns if c.name == "Item").values)
+    return float(next(c for c in sheet.columns if c.name == "Value").values[items.index(name)])
+
+
+def test_local_elastic_modulus_with_a_range_applies_in_one_undo(chat, monkeypatch):
+    window = chat.window
+    book = _select_stress_strain(chat)
+    chat.configure("Local", "model", "http://127.0.0.1/v1", "", False)
+
+    def post(provider, url, headers, body):
+        names = {tool["function"]["name"] for tool in body["tools"]}
+        assert names == {"elastic_modulus", "elastic_modulus_in_x_range"}
+        calls = [{"function": {"name": "elastic_modulus_in_x_range",
+                               "arguments": json.dumps({"minimum": 0.05, "maximum": 0.15})}}]
+        return {"choices": [{"message": {"tool_calls": calls}}]}
+
+    monkeypatch.setattr(api, "_post", post)
+    before = window.undo_stack.index()
+    chat.input.setPlainText("변형률 0.05~0.15에서 탄성계수를 구해줘")
+    chat.submit()
+    for _ in range(100):
+        QTest.qWait(10)
+        if chat.job is None:
+            break
+    assert book.sheets[-1].name == "Modulus1" and _result(book, "Modulus (GPa)") == pytest.approx(200.0)
+    assert window.undo_stack.index() == before + 1
+    window.undo_stack.undo()
+    assert len(book.sheets) == 1
+
+
+def test_materials_without_a_range_open_the_form_and_whole_curve_results_apply(chat):
+    window = chat.window
+    book = _select_stress_strain(chat)
+    chat.origin = chat.context()
+    assert chat.propose([{"command": "analysis.elastic_modulus"}])["status"] == "completed"
+    assert len(book.sheets) == 1 and window.analysis_panel.record()["op"] == "materials.modulus"
+    assert "drag across the graph" in chat.log.toPlainText()
+    chat.origin = chat.context()
+    assert chat.propose([{"command": "analysis.offset_yield", "minimum": 0.15, "maximum": 0.05}])["status"] == \
+        "invalid_commands"
+    chat.origin = chat.context()
+    assert chat.propose([{"command": "analysis.offset_yield", "minimum": 0.4, "maximum": 0.5}])["status"] == "failed"
+    assert "fewer than 2" in chat.log.toPlainText() and len(book.sheets) == 1
+    chat.origin = chat.context()
+    assert chat.propose([{"command": "analysis.tensile_strength"}])["status"] == "completed"
+    assert _result(book, "Tensile Strength (MPa)") == pytest.approx(450.0)
+
+
 def test_sheet_fit_applies_and_changed_selection_invalidates_scatter(chat):
     window = chat.window
     book, editor = _select_fit_columns(chat)
@@ -266,7 +342,9 @@ def test_sheet_fit_applies_and_changed_selection_invalidates_scatter(chat):
 @pytest.mark.parametrize("question,notice", [
     ("스무딩해줘", "Smoothing"), ("Apply smoothing to this curve", "Smoothing"),
     ("7점 이동평균으로 평활화해줘", "Smoothing"),
-    ("변형률 0.05~0.15%에서 탄성계수를 구해줘", "Elastic modulus"),
+    ("이 곡선의 기울기만 알려줘", "Fit options"),
+    ("인장강도를 0.1~0.3에서 구해줘", "Give one X range"),
+    ("탄성계수와 인성을 구해줘", "separate requests"),
     ("압력을 0~100으로 바꿔줘", "Which axis"),
     ("센서 출력을 그래프로 만들어줘", "can’t execute"),
     ("선택한 그래프 삭제하지 말아줘", "can’t execute"),
