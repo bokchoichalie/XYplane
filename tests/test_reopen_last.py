@@ -168,6 +168,12 @@ def test_recovered_project_wins_over_the_last_project(qapp, tmp_path, monkeypatc
     assert _book_names(window) == ["Recovered"] and asked == [True]
 
 
+def test_new_project_window_keeps_the_starter_project(qapp, tmp_path, monkeypatch):
+    window, last, asked, _ = _startup(qapp, tmp_path, monkeypatch, recovered=True)
+    assert app_mod.open_startup_project(window, ["XYplane.exe", "--new"], last) is False
+    assert _book_names(window) == ["Book 1"] and asked == [] and window.project_path is None
+
+
 def test_last_project_opens_when_nothing_is_recovered(qapp, tmp_path, monkeypatch):
     window, last, asked, last_file = _startup(qapp, tmp_path, monkeypatch, recovered=False)
     assert app_mod.open_startup_project(window, ["XYplane.exe"], last) is True

@@ -19,7 +19,7 @@ from xyplane.ui import properties as props_mod
 from xyplane.ui.graph import GraphEditor, create_graph, install, install_kind_buttons, plot_selected
 from xyplane.ui.commands import CommandButton
 from xyplane.ui.kit import NumberField, SegmentedButton
-from xyplane.ui.mainwindow import MainWindow
+from xyplane.ui.mainwindow import MainWindow, iter_nodes
 
 
 @pytest.fixture(scope="session")
@@ -54,14 +54,15 @@ def window(qapp):
         Column("E", x, role="Z"),
     ])
     book = Book("Book1", [sheet])
-    w = MainWindow(Project(Folder("Project", [book])))
+    folder = Folder("Folder 1", [book])
+    w = MainWindow(Project(Folder("Project", [folder])))
     w.register_editor("book", lambda item, win: FakeSheetEditor(item))
     install(w)
     install_kind_buttons(w)
     props_mod.clipboard.clear()
     picker_mod.recent.clear()
     w.show()
-    w.book, w.sheet = book, sheet
+    w.book, w.sheet, w.folder = book, sheet, folder
     yield w
     w.setWindowModified(False)
     w.close()
@@ -75,7 +76,7 @@ def shown(window, button):
 def graph_with_series(window, *ys, kind="line+symbol"):
     graph = Graph("G1", {"series": [
         {"book": "Book1", "sheet": "Sheet1", "x": "A", "y": y, "kind": kind, "style": {}} for y in ys]})
-    window.project.root.children.append(graph)
+    window.folder.children.append(graph)
     return graph
 
 
@@ -103,7 +104,7 @@ def test_install_adds_editor_commands_and_menu(window):
 def test_create_graph_sets_series_and_opens_tab(window):
     sheet = window.sheet
     graph = create_graph(window, window.book, sheet, [sheet.columns[0], sheet.columns[1], sheet.columns[2], sheet.columns[3]], "scatter")
-    assert isinstance(graph, Graph) and graph in window.project.root.children
+    assert isinstance(graph, Graph) and graph in window.folder.children
     ser = graph.settings["series"]
     assert [(s["x"], s["y"], s["kind"]) for s in ser] == [("A", "B", "scatter"), ("A", "C", "scatter")]
     assert ser[1]["y_err"] == "D" and "y_err" not in ser[0]
@@ -147,9 +148,9 @@ def test_plot_command_uses_selected_columns_of_current_editor(window):
     window.commands.run("plot.line")
     assert window.current_editor() is sheet_ed  # nothing selected: nothing created
     sheet_ed.selection = (window.book, window.sheet, [window.sheet.columns[0], window.sheet.columns[2]])
-    before = len(window.project.root.children)
+    before = len(window.folder.children)
     window.commands.run("plot.line_symbol")
-    assert len(window.project.root.children) == before + 1
+    assert len(window.folder.children) == before + 1
     ed = window.current_editor()
     assert isinstance(ed, GraphEditor)
     assert [(s["x"], s["y"], s["kind"]) for s in ed.graph.settings["series"]] == [("A", "C", "line+symbol")]
@@ -240,7 +241,7 @@ def test_properties_converts_all_series_in_place_with_one_undo(window, tmp_path,
     path = tmp_path / "converted.xyp"
     assert window.save_project(path)
     saved = xypfile.load(path)
-    saved_graph = next(node for node in saved.root.children if node.id == graph.id)
+    saved_graph = next(node for node in iter_nodes(saved.root) if node.id == graph.id)
     assert saved_graph.settings == graph.settings
 
 
@@ -559,7 +560,7 @@ def test_imported_graph_opens_and_paints(window):
         {"book": "Book1", "sheet": "Sheet1", "x": "A", "y": "C", "kind": "line", "plot_type_id": 200, "layer": 0,
          "y_err": "D", "style": {"dash": "dash", "linewidth": 1.5}}],
         "layers": [{"x_range": [0.0, 10.0], "y_range": [0.0, 100.0], "x_scale": "linear", "y_scale": "linear"}]})
-    window.project.root.children.append(g)
+    window.folder.children.append(g)
     ed = open_graph(window, g)
     ed.view.resize(600, 450)
     image = ed.view.grab().toImage()
@@ -753,12 +754,12 @@ def test_minimizing_the_window_keeps_properties(window):
 def test_new_graph_from_columns_undoes(window):
     sheet = window.sheet
     graph = create_graph(window, window.book, sheet, [sheet.columns[0], sheet.columns[1]])
-    assert graph in window.project.root.children
+    assert graph in window.folder.children
     window.undo_stack.undo()
-    assert graph not in window.project.root.children
+    assert graph not in window.folder.children
     assert window.open_items() == []
     window.undo_stack.redo()
-    assert graph in window.project.root.children
+    assert graph in window.folder.children
 
 
 def test_create_graph_is_one_undo_step(window):
@@ -769,9 +770,9 @@ def test_create_graph_is_one_undo_step(window):
     assert window.undo_stack.undoText().startswith("Plot ")
     assert graph.settings["series"][0]["y"] == "B"
     window.undo_stack.undo()
-    assert graph not in window.project.root.children
+    assert graph not in window.folder.children
     window.undo_stack.redo()
-    assert graph in window.project.root.children and graph.settings["series"][0]["y"] == "B"
+    assert graph in window.folder.children and graph.settings["series"][0]["y"] == "B"
 
 
 def _form_text(section, label):
@@ -893,7 +894,7 @@ def test_add_data_to_graph_undoes(window):
 def test_add_data_command_needs_columns_and_uses_chosen_graph(window, monkeypatch):
     graph = graph_with_series(window, "B")
     other = Graph("Other", {"series": []})
-    window.project.root.children.append(other)
+    window.folder.children.append(other)
     sheet_ed = window.open_item(window.book)
     assert not window.commands.get("plot.add_data").is_enabled()
     sheet_ed.selection = (window.book, window.sheet, [window.sheet.columns[0], window.sheet.columns[2]])
@@ -907,12 +908,12 @@ def test_add_data_command_needs_columns_and_uses_chosen_graph(window, monkeypatc
 
 
 def test_add_data_dialog_tells_same_name_graphs_apart(window, monkeypatch):
-    graph_with_series(window, "B")
+    plain = graph_with_series(window, "B")
     folder = Folder("Runs")
     first = Graph("Dup", {"series": []})
     second = Graph("Dup", {"series": []})
     folder.children.append(second)
-    window.project.root.children.extend([first, folder])
+    window.folder.children.extend([first, folder])
     window.refresh_tree()
     sheet_ed = window.open_item(window.book)
     sheet_ed.selection = (window.book, window.sheet, [window.sheet.columns[0], window.sheet.columns[2]])
@@ -924,14 +925,16 @@ def test_add_data_dialog_tells_same_name_graphs_apart(window, monkeypatch):
         return next(i for i in items if "Runs" in i), True
     monkeypatch.setattr(QInputDialog, "getItem", pick)
     window.commands.run("plot.add_data")
-    assert len(set(seen)) == len(seen) and "Dup (Runs)" in seen
+    assert len(set(seen)) == len(seen) and "Dup (Folder 1/Runs)" in seen and "Dup (Folder 1)" in seen
+    # Only names that repeat carry their folder.
+    assert plain.name in seen
     assert [s["y"] for s in second.settings["series"]] == ["C"]
     assert first.settings["series"] == []
 
 
 def test_new_graph_name_survives_a_non_ascii_digit_name(window):
-    window.project.root.children.append(Graph("Graph \u00b2", {"series": []}))
-    window.project.root.children.append(Graph("Graph 4", {"series": []}))
+    window.folder.children.append(Graph("Graph \u00b2", {"series": []}))
+    window.folder.children.append(Graph("Graph 4", {"series": []}))
     sh = window.sheet
     graph = create_graph(window, window.book, sh, [sh.columns[0], sh.columns[1]])
     assert graph.name == "Graph 5"
@@ -952,10 +955,10 @@ def test_plot_menu_has_recent_and_category_submenus(window):
     assert [a.text() for a in recent_menu.actions()] == ["Scatter"]
     sheet_ed = window.open_item(window.book)
     sheet_ed.selection = (window.book, sh, [sh.columns[0], sh.columns[2]])
-    before = len(window.project.root.children)
+    before = len(window.folder.children)
     recent_menu.aboutToShow.emit()
     recent_menu.actions()[0].trigger()
-    assert len(window.project.root.children) == before + 1
+    assert len(window.folder.children) == before + 1
     window.open_item(window.book)
     stats = subs["Statistics & Quality"]
     stats.aboutToShow.emit()
@@ -964,7 +967,7 @@ def test_plot_menu_has_recent_and_category_submenus(window):
     assert actions["PCA Scores"].isEnabled()
     actions["PCA Scores"].trigger()
     assert window.current_editor().graph.settings["stat_plot"]["kind"] == "pca-scores"
-    assert len(window.project.root.children) == before + 2
+    assert len(window.folder.children) == before + 2
     assert getattr(window, "plot_picker", None) is None
 
 
@@ -1661,7 +1664,7 @@ def test_series_list_hides_and_shows_a_series_in_one_undo_step(window, tmp_path)
     path = tmp_path / "hidden.xyp"
     assert window.save_project(path)
     loaded = xypfile.load(path)
-    again = next(n for n in loaded.root.children if n.id == graph.id)
+    again = next(n for n in iter_nodes(loaded.root) if n.id == graph.id)
     assert again.settings["series"][0]["hidden"] is True
     window.undo_stack.undo()
     assert "hidden" not in graph.settings["series"][0]
@@ -1684,7 +1687,7 @@ def test_series_settings_survive_save_and_open(window, tmp_path):
     path = tmp_path / "series.xyp"
     assert window.save_project(path)
     loaded = xypfile.load(path)
-    again = next(n for n in loaded.root.children if n.id == graph.id)
+    again = next(n for n in iter_nodes(loaded.root) if n.id == graph.id)
     assert again.settings == graph.settings
     assert _pixels_of(loaded, again) == before
     scene_style = plot.build_scene(again, loaded).series[0].style

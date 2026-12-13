@@ -464,7 +464,7 @@ def test_unit_menu_converts_temperature_in_detached_sheet(editor, window, qapp, 
     path = tmp_path / "converted.xyp"
     assert window.save_project(path)
     assert window.open_project(path)
-    reopened = window.project.root.children[0].sheets[0].columns[0]
+    reopened = window.project.root.children[0].children[0].sheets[0].columns[0]
     assert reopened.unit == "K" and reopened.values[1] == pytest.approx(273.15)
 
 
@@ -526,14 +526,14 @@ def test_roundtrip_through_xyp(window, tmp_path):
     path = tmp_path / "book.xyp"
     assert window.save_project(path)
     loaded = xypfile.load(path)
-    book = loaded.root.children[0]
+    book = loaded.root.children[0].children[0]
     assert isinstance(book, Book) and [s.name for s in book.sheets] == ["Sheet1", "Sheet2"]
     a, b, c = book.sheets[0].columns
     assert a.long_name == "Strain" and b.formula == "A ^ 2" and c.role == "Label"
     assert np.allclose(b.values, np.arange(1.0, 21.0) ** 2)
 
     assert window.open_project(path)
-    reopened = window.open_item(window.project.root.children[0])
+    reopened = window.open_item(window.project.root.children[0].children[0])
     assert isinstance(reopened, SheetEditor)
     assert reopened.tabs.count() == 2
     assert reopened.model.data(reopened.model.index(data_row(2), 1)) == "9"

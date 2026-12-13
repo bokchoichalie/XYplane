@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QApplication
 from xyplane import plot
 from xyplane.model import Book, Column, Folder, Graph, Project, Sheet
 from xyplane.ui import board, graph, sheet
-from xyplane.ui.mainwindow import MainWindow, graphs_using_book
+from xyplane.ui.mainwindow import MainWindow, graphs_using_book, iter_nodes
 from xyplane.ui.picker import BY_ID, plot_settings, preview_image, unavailable_reason
 
 
@@ -68,7 +68,8 @@ def test_picker_preview_and_export_draw_statistical_data(qapp, tile_id, indices)
 
 def test_pareto_round_trip_overview_detached_and_undo(qapp, tmp_path):
     book = data_book()
-    window = MainWindow(Project(Folder("Project", [book])))
+    folder = Folder("Folder 1", [book])
+    window = MainWindow(Project(Folder("Project", [folder])))
     for module in (graph, sheet, board):
         module.install(window)
     window.show()
@@ -92,13 +93,13 @@ def test_pareto_round_trip_overview_detached_and_undo(qapp, tmp_path):
         overview.select([g.id])
         assert overview.graph_target().scene.series[0].data.y.tolist() == [4, 2, 1]
         window.undo_stack.undo()
-        assert g not in window.project.root.children
+        assert g not in folder.children
         window.undo_stack.redo()
-        assert g in window.project.root.children
+        assert g in folder.children
         path = tmp_path / "statistical.xyp"
         assert window.save_project(path)
         assert window.open_project(path)
-        reopened = next(node for node in window.project.root.children if isinstance(node, Graph))
+        reopened = next(node for node in iter_nodes(window.project.root) if isinstance(node, Graph))
         assert reopened.settings == g.settings
         assert window.open_item(reopened).scene.series[0].data.y.tolist() == [4, 2, 1]
     finally:

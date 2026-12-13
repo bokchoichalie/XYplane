@@ -1323,11 +1323,15 @@ def add_data_to_graph(window, graph, book, sheet, columns, kind=None):
 
 
 def graph_labels(window, graphs):
-    """One unique list label per graph: the name, plus the folder path when the graph is not at the root."""
+    """One unique list label per graph: the name, plus the folder path when another graph has the same name.
+    Every graph sits in a folder, so a path on each label would only repeat it."""
+    counts = {}
+    for g in graphs:
+        counts[g.name] = counts.get(g.name, 0) + 1
     labels = []
     for g in graphs:
         names, node = [], window.parent_folder(g)
-        while node is not None and node is not window.project.root:
+        while counts[g.name] > 1 and node is not None and node is not window.project.root:
             names.append(node.name)
             node = window.parent_folder(node)
         label = f"{g.name} ({'/'.join(reversed(names))})" if names else g.name

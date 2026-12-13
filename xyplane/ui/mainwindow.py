@@ -6,7 +6,8 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from PySide6.QtCore import (
-    QEvent, QMimeData, QObject, QPoint, QPointF, QRect, QRunnable, QSize, Qt, QThreadPool, QTimer, QUrl, Signal,
+    QEvent, QMimeData, QObject, QPoint, QPointF, QProcess, QRect, QRunnable, QSize, Qt, QThreadPool, QTimer, QUrl,
+    Signal,
 )
 from PySide6.QtGui import (
     QColor, QCursor, QDesktopServices, QDrag, QFont, QFontMetrics, QGuiApplication, QIcon, QMouseEvent,
@@ -23,7 +24,7 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from xyplane import __version__, crashlog, prefs, recovery, updater, xypfile
-from xyplane.model import Board, Book, Column, Folder, Graph, Note, Project, Sheet
+from xyplane.model import Board, Book, Column, Folder, Graph, Note, Project, Sheet, keep_items_in_folders
 from xyplane.ui import kit, statusbar, theme
 from xyplane.ui.commands import Command, CommandButton, CommandPalette, CommandRegistry, TipButton
 from xyplane.ui.kit import KitButton
@@ -52,6 +53,17 @@ _KINDS = {
 }
 
 COPYRIGHT = "Copyright (C) 2026 bokchoichalie"
+NEW_FLAG = "--new"
+
+
+def new_instance_command():
+    """The program and arguments that start another XYplane with the starter project."""
+    if getattr(sys, "frozen", False):
+        return sys.executable, [NEW_FLAG]
+    exe = Path(sys.executable)
+    # python.exe would open a console window next to the program.
+    windowed = exe.with_name("pythonw.exe")
+    return str(windowed if windowed.is_file() else exe), ["-m", "xyplane", NEW_FLAG]
 
 
 def about_text():
@@ -408,9 +420,10 @@ class _ProjectTree(QTreeWidget):
 
     def mouseDoubleClickEvent(self, event):
         # One click already opens an item, so a double click renames it where it stands. Folders still open and
-        # close with their arrow.
+        # close with their arrow. The top row is the project, which takes the name of its file.
         item = self.itemAt(event.position().toPoint())
-        if item is None or event.button() != Qt.LeftButton or item.data(0, Qt.UserRole) is None:
+        if (item is None or event.button() != Qt.LeftButton or item.data(0, Qt.UserRole) is None
+                or item.parent() is None):
             super().mouseDoubleClickEvent(event)
             return
         self.start_rename(item)
@@ -1768,11 +1781,12 @@ class MainWindow(QMainWindow):
         self.setWindowModified(modified)
 
     def new_project(self):
-        if not self.confirm_discard():
-            return False
-        self._set_project(Project(), None)
-        self.clear_recovery_backup()
-        return True
+        """Start another XYplane with the starter project. The project of this window stays open."""
+        program, args = new_instance_command()
+        started, _pid = QProcess.startDetached(program, args, str(theme.ROOT))
+        if not started:
+            self.show_error("Could not start a new XYplane window.", program)
+        return started
 
     def open_project(self, path=None, on_error=None):
         """Open a project file. A bad file shows an error dialog, or calls on_error(path, text) when given
@@ -1797,7 +1811,7 @@ class MainWindow(QMainWindow):
                 raise
             on_error(path, str(e) or type(e).__name__)
             return False
-        self._set_project(project, Path(path))
+        self._set_project(keep_items_in_folders(project), Path(path))
         self.clear_recovery_backup()
         prefs.add_recent_file(path)
         prefs.set_last_dir(Path(path).parent)
@@ -1878,19 +1892,16 @@ class MainWindow(QMainWindow):
         """Append nodes to `folder` (None: the root) and show them in the tree. Not on the undo stack;
         use push_add_nodes for an undoable change. Emits project_changed."""
         folder = self._project.root if folder is None else folder
-        parent_item = None
-        if folder is not self._project.root:
-            parent_item = self._tree_items.get(folder.id)
-            if parent_item is None:
-                raise ValueError("folder is not in the project")
+        parent_item = self._tree_items.get(folder.id)
+        if parent_item is None:
+            raise ValueError("folder is not in the project")
         folder.children.extend(nodes)
         for node in nodes:
             item = self._add_tree_item(parent_item, node)
             if isinstance(node, Folder):
                 self._add_children(item, node)
                 item.setExpanded(True)
-        if parent_item is not None:
-            parent_item.setExpanded(True)
+        parent_item.setExpanded(True)
         self.project_changed.emit(self._project)
 
     def remove_nodes(self, nodes):
@@ -1910,10 +1921,17 @@ class MainWindow(QMainWindow):
         self.project_changed.emit(self._project)
 
     def refresh_tree(self):
-        """Rebuild the tree from the project."""
+        """Rebuild the tree from the project. Its one top row is the project, named after the file."""
         self._tree.clear()
         self._tree_items.clear()
-        self._add_children(None, self._project.root)
+        root = self._add_tree_item(None, self._project.root)
+        root.setText(0, self.project_title())
+        root.setFlags(root.flags() & ~Qt.ItemIsDragEnabled)
+        self._add_children(root, self._project.root)
+        root.setExpanded(True)
+
+    def project_title(self):
+        return self._path.stem if self._path else "Untitled"
 
     def _open_tree_item(self, item, _column):
         self.open_item(item.data(0, Qt.UserRole))
@@ -1928,23 +1946,35 @@ class MainWindow(QMainWindow):
     def push_add_nodes(self, nodes, text, folder=None):
         """Add nodes to `folder` (default: target_folder()) as one undo step named `text`, and select the first."""
         folder = self.target_folder() if folder is None else folder
+        root = self._project.root
+        if folder is root and any(not isinstance(n, Folder) for n in nodes):
+            # Only folders lie right under the project: the items go into its first folder, or a new one.
+            folder = next((c for c in root.children if isinstance(c, Folder)), None)
+            if folder is None:
+                with self.undo_stack.group_changes(text):
+                    folder = Folder(self.next_name("Folder"))
+                    self.undo_stack.push(AddNodesCommand(self, root, [folder], text))
+                    self.undo_stack.push(AddNodesCommand(self, folder, nodes, text))
+                return self._select_first(nodes)
         self.undo_stack.push(AddNodesCommand(self, folder, nodes, text))
+        self._select_first(nodes)
+
+    def _select_first(self, nodes):
         item = self._tree_items.get(nodes[0].id) if nodes else None
         if item is not None:
             self._tree.setCurrentItem(item)
 
     def _insert_node(self, folder, index, node):
         """Put `node` back at place `index` of `folder`, with its tree row. No signal."""
-        parent_item = None if folder is self._project.root else self._tree_items.get(folder.id)
-        if parent_item is None and folder is not self._project.root:
+        parent_item = self._tree_items.get(folder.id)
+        if parent_item is None:
             raise ValueError("folder is not in the project")
         folder.children.insert(index, node)
         item = self._add_tree_item(parent_item, node, index)
         if isinstance(node, Folder):
             self._add_children(item, node)
             item.setExpanded(True)
-        if parent_item is not None:
-            parent_item.setExpanded(True)
+        parent_item.setExpanded(True)
 
     def top_level_nodes(self, nodes):
         """`nodes` without those inside another of them (a folder takes its items along), in tree order."""
@@ -2121,6 +2151,9 @@ class MainWindow(QMainWindow):
     def _tree_menu(self, pos):
         item = self._tree.itemAt(pos)
         menu = QMenu(self)
+        if item is not None and item.data(0, Qt.UserRole) is self._project.root:
+            self._tree.setCurrentItem(item)
+            item = None
         if item is None:
             for cid in ("file.new_folder", "file.new_book", "file.new_graph", "file.new_board", "file.new_note"):
                 menu.addAction(self.commands.action(cid))
@@ -2183,7 +2216,8 @@ class MainWindow(QMainWindow):
 
     def _register_commands(self):
         r = self.commands.register
-        r(Command("file.new", "New project", "New_Project", "Ctrl+N", "Start an empty project", self.new_project))
+        r(Command("file.new", "New project", "New_Project", "Ctrl+N", "Start a new project in a new XYplane window",
+                    self.new_project))
         r(Command("file.open", "Open", "Open", "Ctrl+O", "Open a project file", self.open_project))
         r(Command("file.save", "Save", "Save", "Ctrl+S", "Save the project", self.save_project))
         r(Command("file.save_as", "Save As", "Save_As", "Ctrl+Shift+S",
@@ -2242,8 +2276,9 @@ class MainWindow(QMainWindow):
         tree = getattr(self, "_tree", None)
         if tree is None:
             return []
+        # The project row names the file; it is not renamed, copied or deleted as an item.
         return [i.data(0, Qt.UserRole) for i in tree.selectedItems()
-                if i.data(0, Qt.UserRole) is not None]
+                if i.data(0, Qt.UserRole) is not None and i.data(0, Qt.UserRole) is not self._project.root]
 
     def _has_tree_selection(self):
         return bool(self._selected_tree_nodes())
@@ -2297,7 +2332,7 @@ class MainWindow(QMainWindow):
         except (xypfile.XypError, OSError) as e:
             self.show_error(f"Could not recover {entry.title}.", str(e))
             return False
-        self._set_project(project, None)
+        self._set_project(keep_items_in_folders(project), None)
         self.mark_modified(True)
         recovery.discard_backup(entry)
         self.status_message("Recovered unsaved project")
@@ -2759,6 +2794,8 @@ class MainWindow(QMainWindow):
         return item
 
     def _icon_name(self, node):
+        if node is self._project.root:
+            return "Project"
         # A graph that an analysis made draws its curve red, the colour of analysis previews.
         if isinstance(node, Graph) and node.id in self._result_graph_ids:
             return "Result_Graph"
@@ -2774,7 +2811,8 @@ class MainWindow(QMainWindow):
         return ids
 
     def _tree_icon(self, node, item=None):
-        open_folder = isinstance(node, Folder) and item is not None and item.isExpanded() and item.childCount() > 0
+        open_folder = (isinstance(node, Folder) and node is not self._project.root and item is not None
+                       and item.isExpanded() and item.childCount() > 0)
         base = theme.icon("Folder_Open" if open_folder else self._icon_name(node))
         if self._badges is None:
             return base
@@ -3024,6 +3062,9 @@ class MainWindow(QMainWindow):
     def _update_title(self):
         name = self._path.name if self._path else "Untitled"
         self.setWindowTitle(f"{name}[*] - {theme.APP_NAME}")
+        root = self._tree_items.get(self._project.root.id)
+        if root is not None:
+            root.setText(0, self.project_title())
 
     def _start_dir(self):
         if self._path:

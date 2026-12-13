@@ -132,3 +132,31 @@ class Folder:
 @dataclass
 class Project:
     root: Folder = field(default_factory=lambda: Folder("Project"))
+
+
+def _all_names(folder):
+    for child in folder.children:
+        yield child.name
+        if isinstance(child, Folder):
+            yield from _all_names(child)
+
+
+def keep_items_in_folders(project):
+    """Shape the tree the way the Project tree keeps it: only folders right under the project. A single top
+    folder that holds only folders, as the old starter project had (Project1), is taken out; items that lie
+    loose under the project go into a new folder at the place of the first of them. Returns the project."""
+    root = project.root
+    if (len(root.children) == 1 and isinstance(root.children[0], Folder) and root.children[0].children
+            and all(isinstance(c, Folder) for c in root.children[0].children)):
+        root.children[:] = root.children[0].children
+    loose = [c for c in root.children if not isinstance(c, Folder)]
+    if loose:
+        names = set(_all_names(root))
+        number = 1
+        while f"Folder {number}" in names:
+            number += 1
+        place = root.children.index(loose[0])
+        folders = [c for c in root.children if isinstance(c, Folder)]
+        before = sum(1 for c in root.children[:place] if isinstance(c, Folder))
+        root.children[:] = folders[:before] + [Folder(f"Folder {number}", loose)] + folders[before:]
+    return project

@@ -143,11 +143,11 @@ def test_mainwindow_autosave_cleared_on_save_new_and_clean_close(window, tmp_pat
     assert window.save_project(dest)
     assert recovery.pending_backups() == []
 
-    # Dirty again -> backup written -> new_project (discard) clears it
+    # Dirty again -> backup written -> opening a project (discard) clears it
     window.new_item("graph")
     assert window.save_recovery_backup() is not None
     window.mark_modified(False)
-    assert window.new_project()
+    assert window.open_project(dest)
     assert recovery.pending_backups() == []
 
     # Dirty again -> backup written -> clean close clears it

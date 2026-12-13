@@ -20,7 +20,7 @@ from xyplane.plot.kinds import special
 from xyplane.ui import picker as picker_mod
 from xyplane.ui import theme
 from xyplane.ui.graph import create_graph, install, install_kind_buttons
-from xyplane.ui.mainwindow import MainWindow
+from xyplane.ui.mainwindow import MainWindow, iter_nodes
 from xyplane.ui.picker import BY_ID, plot_settings, unavailable_reason
 
 SQRT3_2 = math.sqrt(3) / 2
@@ -299,7 +299,7 @@ def test_tile_makes_a_graph_that_draws_and_survives_save_and_open(window, tile, 
 
     path = tmp_path / f"{tile}.xyp"
     assert window.save_project(path) and window.open_project(path)
-    reopened = next(n for n in window.project.root.children if isinstance(n, Graph))
+    reopened = next(n for n in iter_nodes(window.project.root) if isinstance(n, Graph))
     assert reopened.settings["stat_plot"] == graph.settings["stat_plot"]
     assert paint(reopened, window.project) == image
 

@@ -16,9 +16,9 @@ ICON_PATH = theme.ROOT / "branding" / "windows" / "xyplane-light.ico"
 
 
 def starter_project():
-    """Return the initial workspace tree: Project1 > Folder 1 > Book 1."""
+    """Return the initial workspace tree: Folder 1 > Book 1 under the project."""
     book = Book("Book 1", [Sheet("Sheet1", [Column("A", role="X"), Column("B")])])
-    return Project(Folder("Project", [Folder("Project1", [Folder("Folder 1", [book])])]))
+    return Project(Folder("Project", [Folder("Folder 1", [book])]))
 
 
 def build_window(project=None):
@@ -98,7 +98,11 @@ def reopen_last_project(window, path):
 
 def open_startup_project(window, argv, last_path):
     """Open what the program starts with. Priority: a file on the command line, a recovered backup, the last
-    project. Without any of them the starter project stays."""
+    project. Without any of them the starter project stays. A window started by New project keeps the starter
+    project: the recovery backups and the last project belong to the windows that are still open."""
+    from xyplane.ui.mainwindow import NEW_FLAG
+    if NEW_FLAG in argv[1:]:
+        return False
     if startup_file_arg(argv) is not None:
         return open_startup_arg(window, argv)
     if window.check_recovery():

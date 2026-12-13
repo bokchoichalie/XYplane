@@ -1,4 +1,6 @@
 import os
+import sys
+from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -225,7 +227,7 @@ def test_tree_activation_opens_item(window):
     node = window.new_item("note")
     window.close_item(node)
     assert window._tabs.count() == 0
-    item = window._tree.topLevelItem(0)
+    item = window._tree_items[node.id]
     window._tree.itemActivated.emit(item, 0)
     assert window._tabs.count() == 1
 
@@ -383,15 +385,15 @@ def test_new_save_open_roundtrip(window, tmp_path):
     assert window.windowTitle() == "work.xyp[*] - XYplane"
     assert window.project_path == path
 
-    window.new_project()
+    window._set_project(Project(), None)
     assert names(window.project) == []
     assert window.project_path is None
-    assert window._tree.topLevelItemCount() == 0
+    assert window._tree.topLevelItemCount() == 1 and window._tree.topLevelItem(0).childCount() == 0
     assert window._tabs.count() == 0
 
     assert window.open_project(path)
     assert names(window.project) == expected
-    assert window._tree.topLevelItemCount() == 1
+    assert window._tree.topLevelItemCount() == 1 and window._tree.topLevelItem(0).childCount() == 1
     assert window.project_path == path
     assert not window.isWindowModified()
     assert names(xypfile.load(path)) == expected
@@ -412,17 +414,35 @@ def test_open_bad_file_reports_and_keeps_project(window, tmp_path, monkeypatch):
     window.setWindowModified(False)
     assert not window.open_project(bad)
     assert errors and "bad.xyp" in errors[0]
-    assert names(window.project) == [("note", "Note 1")]
+    assert names(window.project) == [("folder", "Folder 1"), ("note", "Note 1")]
 
 
-def test_discard_prompt_blocks_new_project(window, monkeypatch):
+def test_new_project_starts_another_program_and_keeps_this_project(window, monkeypatch):
+    from xyplane.ui import mainwindow
     window.new_item("book")
-    monkeypatch.setattr(window, "confirm_discard", lambda: False)
-    window.new_project()
-    assert names(window.project) == [("book", "Book 1")]
-    monkeypatch.setattr(window, "confirm_discard", lambda: True)
-    window.new_project()
-    assert names(window.project) == []
+    started = []
+    monkeypatch.setattr(mainwindow.QProcess, "startDetached",
+                        lambda program, args, cwd: started.append((program, args, cwd)) or (True, 1))
+    asked = []
+    monkeypatch.setattr(window, "confirm_discard", lambda: asked.append(True) or True)
+    window.commands.action("file.new").trigger()
+    (program, args, cwd), = started
+    assert program == mainwindow.new_instance_command()[0] and args[-1] == mainwindow.NEW_FLAG
+    assert names(window.project) == [("folder", "Folder 1"), ("book", "Book 1")]
+    assert window.isWindowModified() and asked == []
+    errors = []
+    monkeypatch.setattr(window, "show_error", lambda text, details="": errors.append(text))
+    monkeypatch.setattr(mainwindow.QProcess, "startDetached", lambda *a: (False, 0))
+    assert not window.new_project() and errors
+
+
+def test_new_instance_command_runs_the_package_or_the_frozen_program(monkeypatch):
+    from xyplane.ui import mainwindow
+    program, args = mainwindow.new_instance_command()
+    assert Path(program).name in ("pythonw.exe", "python.exe") and args == ["-m", "xyplane", "--new"]
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", r"C:\Apps\XYplane\XYplane.exe")
+    assert mainwindow.new_instance_command() == (r"C:\Apps\XYplane\XYplane.exe", ["--new"])
 
 
 def test_undo_commands_follow_stack(window):
@@ -449,7 +469,7 @@ def test_palette_runs_command(window):
     window._palette.set_query("new book")
     assert window._palette.result_ids() == ["file.new_book"]
     window._palette.run_current()
-    assert [n.name for n in window.project.root.children] == ["Book 1"]
+    assert [n.name for n in iter_nodes(window.project.root)] == ["Folder 1", "Book 1"]
 
 
 def test_project_replaced_signal_and_tabs_closed(window, tmp_path):
@@ -557,12 +577,12 @@ def test_toolbar_buttons_follow_editor_kind(window):
 
     book = window.new_item("book")
     assert shown(window, book_btn) and not shown(window, graph_btn) and shown(window, always_btn)
-    window.new_item("graph")
+    graph = window.new_item("graph")
     assert not shown(window, book_btn) and shown(window, graph_btn) and shown(window, always_btn)
     window.open_item(book)
     assert shown(window, book_btn) and not shown(window, graph_btn)
     window.close_item(book)
-    window.close_item(window.project.root.children[1])
+    window.close_item(graph)
     assert not shown(window, book_btn) and not shown(window, graph_btn) and shown(window, always_btn)
     with pytest.raises(ValueError):
         window.add_to_toolbar("test.always", "folder")
@@ -574,17 +594,17 @@ def test_properties_follow_current_editor(window):
     window.register_editor("graph", lambda item, win: _KindLabel("graph", props_b))
     window.register_editor("note", lambda item, win: _KindLabel("note"))
     book = window.new_item("book")
-    window.new_item("graph")
+    graph = window.new_item("graph")
     assert window._properties.widget is props_b
     window.open_item(book)
     assert window._properties.widget is props_a
-    window.new_item("note")
+    note = window.new_item("note")
     assert window._properties.widget is None
     # Closing a tab hands the panel to the tab that becomes current, and an editor that is not current cannot change it.
-    window.close_item(window.project.root.children[2])
+    window.close_item(note)
     assert window._properties.widget is props_b
     window.open_item(book)
-    other = window._open[window.project.root.children[1].id]
+    other = window._open[graph.id]
     other._props = QLabel("late")
     window.refresh_properties(other)
     assert window._properties.widget is props_a
@@ -620,7 +640,7 @@ def test_add_and_remove_nodes_update_tree_and_project(window):
     assert window.project.root.children == [folder] and folder.children == [book]
     assert window._tree_items[book.id].parent() is window._tree_items[folder.id]
     window.remove_nodes([folder])
-    assert window.project.root.children == [] and window._tree.topLevelItemCount() == 0
+    assert window.project.root.children == [] and window._tree.topLevelItem(0).childCount() == 0
     assert folder.id not in window._tree_items and book.id not in window._tree_items
     assert len(seen) == 3
     with pytest.raises(ValueError):
@@ -637,7 +657,9 @@ def test_push_add_nodes_is_one_undo_step(window):
     window.undo_stack.undo()
     assert window.project.root.children == [] and window._tabs.count() == 0
     window.undo_stack.redo()
-    assert window.project.root.children == [first, second]
+    # Items do not lie right under the project, so the same step made a folder for them.
+    folder, = window.project.root.children
+    assert isinstance(folder, Folder) and folder.name == "Folder 1" and folder.children == [first, second]
 
 
 def test_new_item_undo_removes_item_and_tab(window):
@@ -645,7 +667,7 @@ def test_new_item_undo_removes_item_and_tab(window):
     node = window.new_item("graph")
     assert window._tabs.count() == 1
     window.undo_stack.undo()
-    assert node not in window.project.root.children and window._tabs.count() == 0
+    assert node not in list(iter_nodes(window.project.root)) and window._tabs.count() == 0
     assert node.id not in window._tree_items
 
 
@@ -755,7 +777,7 @@ def test_collapse_in_2x2_keeps_the_rest(window):
     window.drop_tab(w[2], window.tab_areas[0], "bottom")
     window.drop_tab(w[1], window.tab_areas[2], "bottom")
     assert len(window.tab_areas) == 4
-    window.close_item(window.project.root.children[1])
+    window.close_item(window.project.root.children[0].children[1])
     areas = window.tab_areas
     assert len(areas) == 3 and sum(a.count() for a in areas) == 3
     window.close_split()
@@ -876,8 +898,7 @@ def test_overview_uses_the_registered_workspace(window):
     window.register_overview(factory)
     action = window.commands.action("view.overview")
     assert action.isEnabled()
-    window.new_item("book")
-    book = window.open_item(window.project.root.children[0])
+    book = window.open_item(window.new_item("book"))
     seen = []
     window.current_editor_changed.connect(seen.append)
     assert window.set_overview(True) and action.isChecked()
@@ -889,7 +910,7 @@ def test_overview_uses_the_registered_workspace(window):
     assert window.current_editor() is book and seen[-1] is book and window._center.currentWidget() is window._tab_split
     window.set_overview(True)
     window.mark_modified(False)
-    window.new_project()
+    window._set_project(Project(), None)
     assert not window.overview_active and len(made) == 1
     assert window._overview is None
     window.set_overview(True)
@@ -1007,7 +1028,7 @@ def test_tab_menu_moves_the_tab_to_a_new_window(kinds_window):
     [win] = window.detached_windows
     assert win.editor is a and window._tabs.count() == 1 and window._tabs.widget(0) is b
     assert win.isVisible() and win.windowTitle() == "Book 1 - XYplane"
-    assert sorted(window.open_items()) == sorted(n.id for n in window.project.root.children)
+    assert sorted(window.open_items()) == sorted(n.id for n in window.project.root.children[0].children)
     assert window.detach_tab(a) is None
 
 
@@ -1119,18 +1140,6 @@ def test_detach_works_with_split_areas(kinds_window):
     assert sum(a.count() for a in window.tab_areas) == 4 and window.current_editor() is w[3]
 
 
-def test_new_project_closes_detached_windows(kinds_window):
-    window = kinds_window
-    a, b = open_books(window, 2)
-    wins = [window.detach_tab(a), window.detach_tab(b)]
-    activate(wins[1])
-    window.mark_modified(False)
-    window.new_project()
-    assert window.detached_windows == [] and not any(w.isVisible() for w in wins)
-    assert window.open_items() == [] and window.current_editor() is None
-    assert window._properties.widget is None
-
-
 def test_open_project_closes_detached_windows(kinds_window, tmp_path):
     window = kinds_window
     window.save_project(tmp_path / "p.xyp")
@@ -1187,12 +1196,13 @@ def test_delete_undo_puts_nodes_back_at_their_place_and_tabs_back(kinds_window):
     seen = []
     window.project_changed.connect(seen.append)
     assert window.delete_items([a, folder])
-    assert names_in(window.project.root) == ["C"] and window._tree.topLevelItemCount() == 1
+    project_item = window._tree.topLevelItem(0)
+    assert names_in(window.project.root) == ["C"] and project_item.childCount() == 1
     assert window.open_items() == [c.id]
     assert window.undo_stack.count() == 1 and window.undo_stack.undoText() == "Delete 2 items"
     window.undo_stack.undo()
     assert names_in(window.project.root) == ["A", "F", "C"] and names_in(folder) == ["F1", "F2"]
-    assert [window._tree.topLevelItem(i).text(0) for i in range(3)] == ["A", "F", "C"]
+    assert [project_item.child(i).text(0) for i in range(3)] == ["A", "F", "C"]
     assert window._tree_items[folder.id].childCount() == 2
     assert sorted(window.open_items()) == sorted([a.id, inner[1].id, c.id])
     assert sorted(window._tabs.tabText(i) for i in range(window._tabs.count())) == ["A", "C", "F2"]
@@ -1206,7 +1216,7 @@ def test_delete_undo_puts_nodes_back_at_their_place_and_tabs_back(kinds_window):
 def test_delete_undo_restores_tab_area_and_detached_window(kinds_window):
     window = kinds_window
     w = open_books(window, 4)
-    nodes = list(window.project.root.children)
+    nodes = list(window.project.root.children[0].children)
     window.drop_tab(w[3], window.tab_areas[0], "right")
     window.detach_tab(w[1])
     first, second = window.tab_areas
@@ -1244,7 +1254,7 @@ def test_detached_window_uses_the_project_undo_stack_while_overview_is_on(kinds_
     assert window.active_undo_stack is window.undo_stack
     assert window.commands.get("edit.undo").is_enabled()
     window.commands.action("edit.undo").trigger()
-    assert not any(n.name == "Extra" for n in window.project.root.children)
+    assert not any(n.name == "Extra" for n in iter_nodes(window.project.root))
     assert window.commands.get("edit.redo").is_enabled()
     window._set_active(window._tabs)
     assert window.active_undo_stack is window._overview.undo_stack
@@ -1286,10 +1296,10 @@ def test_showing_main_window_items_raises_the_main_window(kinds_window, monkeypa
     calls.clear()
     window.set_overview(True)
     assert calls == []
-    window.open_item(window.project.root.children[0])
+    window.open_item(window.project.root.children[0].children[0])
     assert calls[:2] == ["raise", "activate"] and window.current_editor() is a
     calls.clear()
-    window.open_item(window.project.root.children[1])
+    window.open_item(window.project.root.children[0].children[1])
     assert calls == [] and window.current_editor() is b
 
 
@@ -1298,12 +1308,13 @@ def test_deleting_with_overview_on_can_be_undone_with_undo(kinds_window):
     open_books(window, 2)
     window.register_overview(overview_factory)
     window.set_overview(True)
-    node = window.project.root.children[1]
+    folder = window.project.root.children[0]
+    node = folder.children[1]
     assert window.delete_items([node])
     assert not window.overview_active and window.active_undo_stack is window.undo_stack
     assert window.commands.get("edit.undo").is_enabled()
     window.commands.action("edit.undo").trigger()
-    assert node in window.project.root.children
+    assert node in folder.children
 
 
 def test_tab_drag_cancel_is_told_from_a_drop_outside():
@@ -1344,7 +1355,7 @@ def test_escape_in_a_tab_drag_does_not_detach(kinds_window, monkeypatch, escape,
 def test_delete_undo_keeps_the_current_tab_and_the_overview(kinds_window):
     window = kinds_window
     w = open_books(window, 3)
-    nodes = list(window.project.root.children)
+    nodes = list(window.project.root.children[0].children)
     window._tabs.setCurrentWidget(w[0])
     window.delete_items([nodes[2]])
     window.undo_stack.undo()
@@ -1398,7 +1409,7 @@ def data_window(*, analyses=False):
     from xyplane.ui import analysis, graph, sheet
     x = np.arange(1.0, 11.0)
     book = Book("Data", [Sheet("S", [Column("A", x, role="X"), Column("D", 5 * np.exp(-x / 4) + 1)])])
-    w = MainWindow(Project(Folder("Project", [book])))
+    w = MainWindow(Project(Folder("Project", [Folder("Folder 1", [book])])))
     sheet.install(w)
     graph.install(w)
     if analyses:
@@ -1413,27 +1424,28 @@ def test_deleting_a_book_lists_the_graphs_that_use_it(qapp):
     w, book = data_window()
     try:
         sh = book.sheets[0]
+        folder = w.project.root.children[0]
         g1 = graph.create_graph(w, book, sh, list(sh.columns), "line")
         g2 = graph.create_graph(w, book, sh, list(sh.columns), "line")
-        w.add_nodes(None, [Graph("Loose", {"series": [{"y": "D", "book": "other"}]})])
+        w.add_nodes(folder, [Graph("Loose", {"series": [{"y": "D", "book": "other"}]})])
         assert [g.name for g in graphs_using_book(w.project, book)] == [g1.name, g2.name]
         assert [g.name for g in graphs_using_book(w.project, book, ignore=[g1])] == [g2.name]
         asked = []
         w._confirm_delete = lambda used: asked.append(used) or False
         assert not w.delete_items([book])
-        assert asked == [{"Data": [g1.name, g2.name]}] and book in w.project.root.children
+        assert asked == [{"Data": [g1.name, g2.name]}] and book in folder.children
         w._confirm_delete = lambda used: asked.append(used) or True
         count = w.undo_stack.count()
         assert w.delete_items([book])
-        assert book not in w.project.root.children and w.undo_stack.count() == count + 1
+        assert book not in folder.children and w.undo_stack.count() == count + 1
         w.undo_stack.undo()
-        assert book in w.project.root.children
+        assert book in folder.children
         # Deleting the graphs together with the book needs no question.
         asked.clear()
         assert w.delete_items([book, g1, g2])
         assert asked == []
         w.undo_stack.undo()
-        assert names_in(w.project.root)[:3] == ["Data", g1.name, g2.name]
+        assert names_in(folder)[:3] == ["Data", g1.name, g2.name]
     finally:
         w.setWindowModified(False)
         w.close()
@@ -1452,12 +1464,13 @@ def test_delete_undo_brings_back_the_source_line_of_a_result(qapp):
         editor.after_restore()
         w.open_item(g)
         assert editor.source_label.text().startswith("From ")
-        index = w.project.root.children.index(g)
+        folder = w.project.root.children[0]
+        index = folder.children.index(g)
         assert w.delete_items([g])
         assert editor.source_label.text() == "Source deleted" and out.sheet in book.sheets
         assert g.id not in w.open_items()
         w.undo_stack.undo()
-        assert w.project.root.children.index(g) == index and g.id in w.open_items()
+        assert folder.children.index(g) == index and g.id in w.open_items()
         assert editor.source_label.text().startswith("From ") and editor.source_button.isEnabled()
         w.undo_stack.redo()
         assert editor.source_label.text() == "Source deleted"
@@ -1476,7 +1489,8 @@ def test_build_window_opens_starter_project_tree_and_book(qapp):
     try:
         assert not w.isWindowModified() and w.undo_stack.isClean()
         p_item = w._tree.topLevelItem(0)
-        assert p_item is not None and p_item.text(0) == "Project1" and p_item.isExpanded()
+        assert w._tree.topLevelItemCount() == 1 and p_item.data(0, Qt.UserRole) is w.project.root
+        assert p_item.text(0) == "Untitled" and p_item.isExpanded()
         f_item = p_item.child(0)
         assert f_item is not None and f_item.text(0) == "Folder 1" and f_item.isExpanded()
         b_item = f_item.child(0)
@@ -1529,7 +1543,8 @@ def test_rename_and_duplicate_items_with_undo_and_redo(kinds_window):
     window = kinds_window
     book = Book("Data", [Sheet("S1", [Column("A", np.array([1.0, 2.0]), role="X"),
                                      Column("B", np.array([3.0, 4.0]), role="Y")])])
-    window.add_nodes(None, [book])
+    folder = Folder("Folder 1", [book])
+    window.add_nodes(None, [folder])
     ed = window.open_item(book)
     assert window.rename_item(book, "Tensile")
     assert book.name == "Tensile"
@@ -1551,9 +1566,9 @@ def test_rename_and_duplicate_items_with_undo_and_redo(kinds_window):
     dup.sheets[0].columns[1].values[0] = 99.0
     assert book.sheets[0].columns[1].values[0] == 3.0
     window.undo_stack.undo()
-    assert dup not in window.project.root.children
+    assert dup not in folder.children
     window.undo_stack.redo()
-    assert dup in window.project.root.children
+    assert dup in folder.children
 
     # F2 on a single selected item triggers rename.
     called = []
@@ -1641,6 +1656,10 @@ def test_new_items_go_into_the_working_folder_which_is_marked(qapp):
         w.new_item("note")
         assert len(raw.children) == 2
         tree.setCurrentItem(w._tree_items[book.id])
+        book_folder = w.project.root.children[0]
+        assert w.target_folder() is book_folder and tree.work_folder_id == book_folder.id
+        # The project row at the top makes the root the working folder.
+        tree.setCurrentItem(tree.topLevelItem(0))
         assert w.target_folder() is w.project.root and tree.work_folder_id is None
         tree.setCurrentItem(w._tree_items[raw.id])
         tree.empty_clicked.emit()
@@ -1668,8 +1687,8 @@ def test_link_line_starts_right_of_the_folder_icon_and_open_folders_show_open(qa
         x = tree.link_x(rows)
         assert x == tree.icon_rect(folder_item).center().x() + 2.5
         assert x < min(tree.icon_rect(r).left() for r in rows) - 4
-        # A row at the top has no folder icon to start from: the line uses the left margin.
-        assert tree.link_x([w._tree_items[book.id], rows[1]]) == tree.LINK_X
+        # The project row at the top has no folder icon to start from: the line uses the left margin.
+        assert tree.link_x([tree.topLevelItem(0), rows[1]]) == tree.LINK_X
         folder_item.setExpanded(False)
         assert folder_item.icon(0).cacheKey() == w._tree_icon(raw).cacheKey()
     finally:

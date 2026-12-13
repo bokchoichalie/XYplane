@@ -18,8 +18,8 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLineEdit, QPushButton
 
 from xyplane import assistant_provider as api, xypfile
-from xyplane.model import Book, Column, Graph, Sheet
-from xyplane.ui import analysis, assistant, board, graph, sheet
+from xyplane.model import Book, Column, Graph, Project, Sheet
+from xyplane.ui import analysis, assistant, board, graph, mainwindow, sheet
 from xyplane.ui.assistant_mcp import MCPSettings
 from xyplane.ui.mainwindow import MainWindow
 
@@ -194,6 +194,11 @@ def test_project_summary_requires_explicit_values(chat):
     assert full["sheet"] == book.sheets[0].name
 
 
+def items(window):
+    # Items do not lie right under the project: the first item of an empty project makes Folder 1 for them.
+    return window.project.root.children[0].children
+
+
 def _select_fit_columns(chat):
     book = Book("Measurements", [Sheet("Sheet1", [Column("Time", [1, 2, 3, 4], role="X"),
                                                    Column("Signal", [3, 5, 7, 9]), Column("Other", [8, 7, 6, 5])])])
@@ -227,7 +232,7 @@ def test_local_scatter_and_linear_fit_use_one_undo_and_persist(chat, monkeypatch
         QTest.qWait(10)
         if chat.job is None:
             break
-    plotted = next(n for n in window.project.root.children if isinstance(n, Graph))
+    plotted = next(n for n in items(window) if isinstance(n, Graph))
     data, curve = plotted.settings["series"]
     assert (data["kind"], data["x"], data["y"]) == ("scatter", "Time", "Signal")
     assert curve["y"] == "Signal_Fit"
@@ -237,11 +242,11 @@ def test_local_scatter_and_linear_fit_use_one_undo_and_persist(chat, monkeypatch
     assert window.current_editor().sheet is book.sheets[-1]
     result_sheet_id = book.sheets[-1].id
     window.undo_stack.undo()
-    assert plotted not in window.project.root.children and len(book.sheets) == 1
+    assert plotted not in items(window) and len(book.sheets) == 1
     window.undo_stack.redo()
     path = tmp_path / "scatter-fit.xyp"
     assert window.save_project(path) and window.open_project(path)
-    saved_book, saved_graph = window.project.root.children
+    saved_book, saved_graph = items(window)
     assert saved_book.sheets[-1].id == result_sheet_id
     assert saved_graph.settings["series"][1]["y_id"] == curve["y_id"]
 
@@ -334,7 +339,7 @@ def test_sheet_fit_applies_and_changed_selection_invalidates_scatter(chat):
     selection.select(editor.view.model().index(4, 1), QItemSelectionModel.ClearAndSelect)
     chat.origin = chat.context()
     assert chat.propose([{"command": "analysis.apply_linear_fit"}])["status"] == "completed"
-    assert len(window.project.root.children) == 1 and book.sheets[-1].name == "FitLin1"
+    assert len(items(window)) == 1 and book.sheets[-1].name == "FitLin1"
     window.undo_stack.undo()
     assert len(book.sheets) == 1
 
@@ -469,23 +474,23 @@ def test_async_request_runs_detached_graph_edits_in_one_undo(chat, monkeypatch):
     assert node.settings["layers"][0]["x_range"] == [0, 8]
 
 
-def test_approval_rechecks_context_and_disappears_on_new_project(chat):
+def test_approval_rechecks_context_and_disappears_on_another_project(chat):
     window = chat.window
     first = window.new_item("book")
     chat.origin = chat.context()
     chat.propose([{"command": "tree.delete"}])
-    assert chat.pending and first in window.project.root.children
+    assert chat.pending and first in items(window)
     window.new_item("graph")
     chat.approve()
-    assert len(window.project.root.children) == 2
+    assert len(items(window)) == 2
     chat.origin = chat.context()
     chat.propose([{"command": "tree.delete"}])
     chat.approve()
-    assert window.project.root.children == [first]
+    assert items(window) == [first]
     chat.origin = chat.context()
     chat.propose([{"command": "file.save"}])
     window.setWindowModified(False)
-    window.new_project()
+    window._set_project(Project(), None)
     assert chat.pending is None and not chat.history
 
 
@@ -511,7 +516,7 @@ def test_assistant_content_matches_panel_layout(chat):
     assert chat.card.isVisible() and chat.approval_text.text() == f"Delete {node.name}"
     cancel = next(button for button in chat.card.findChildren(QPushButton) if button.text() == "Cancel")
     cancel.click()
-    assert not chat.card.isVisible() and node in window.project.root.children
+    assert not chat.card.isVisible() and node in items(window)
 
     chat.add_message("<b>literal</b>", user=True)
     assert "<b>literal</b>" in chat.log.toPlainText()
@@ -600,33 +605,34 @@ def test_mcp_approval_uses_one_card_and_rechecks_target(chat, mcp, monkeypatch):
     assert request("run_commands", commands=commands) == {"status": "busy"}
     chat.decline()
     assert request("approval_status", ticket=pending["ticket"]) == {"status": "cancelled"}
-    assert node in window.project.root.children
+    assert node in items(window)
 
     pending = request("run_commands", commands=commands)
     other = window.new_item("graph")
     chat.approve()
     assert request("approval_status", ticket=pending["ticket"]) == {"status": "target_changed"}
-    assert window.project.root.children == [node, other]
+    assert items(window) == [node, other]
 
     window._tree.clearSelection()
     window._tree_items[other.id].setSelected(True)
     pending = request("run_commands", commands=commands)
     chat.approve()
     assert request("approval_status", ticket=pending["ticket"])["status"] == "completed"
-    assert window.project.root.children == [node]
+    assert items(window) == [node]
     window.undo_stack.undo()
-    assert window.project.root.children == [node, other]
+    assert items(window) == [node, other]
 
     pending = request("run_commands", commands=[{"command": "file.new"}])
     with monkeypatch.context() as patch:
-        patch.setattr(window, "confirm_discard", lambda: False)
+        patch.setattr(mainwindow.QProcess, "startDetached", lambda *a: (False, 0))
+        patch.setattr(window, "show_error", lambda *a: None)
         chat.approve()
     assert request("approval_status", ticket=pending["ticket"])["status"] == "failed"
-    assert window.project.root.children == [node, other]
+    assert items(window) == [node, other]
 
     pending = request("run_commands", commands=[{"command": "file.save"}])
     window.setWindowModified(False)
-    window.new_project()
+    window._set_project(Project(), None)
     assert request("approval_status", ticket=pending["ticket"]) == {"status": "cancelled"}
     pending = request("run_commands", commands=[{"command": "file.save"}])
     settings.toggle.click()
@@ -667,7 +673,7 @@ def test_mcp_graph_batch_round_trips_with_one_undo(chat, mcp, location, tmp_path
     path = tmp_path / "project.xyp"
     assert window.save_project(path)
     assert window.open_project(path)
-    saved = window.project.root.children[0]
+    saved = items(window)[0]
     assert saved.settings["layers"][0]["y_range"] == [0, 8]
     assert request("project_summary")["graphs"] == [saved.name]
 
@@ -748,7 +754,7 @@ def test_local_tools_use_registry_and_group_axis_edits(chat, monkeypatch, locati
     assert node.settings["layers"][0]["x_range"] == [0, 8]
     path = tmp_path / "local.xyp"
     assert window.save_project(path) and window.open_project(path)
-    assert window.project.root.children[0].settings["layers"][0]["y_range"] == [1, 9]
+    assert items(window)[0].settings["layers"][0]["y_range"] == [1, 9]
 
 
 @pytest.mark.parametrize("name,args,commands", [

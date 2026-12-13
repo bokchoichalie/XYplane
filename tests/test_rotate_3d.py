@@ -23,7 +23,7 @@ from xyplane.plot.render import Box3D, TextItem, box_label_items, surface_projec
 from xyplane.ui import board as board_mod
 from xyplane.ui import theme
 from xyplane.ui.graph import GraphEditor, ROTATE_DEG_PER_PX, create_graph, install, install_kind_buttons
-from xyplane.ui.mainwindow import MainWindow
+from xyplane.ui.mainwindow import MainWindow, iter_nodes
 from xyplane.ui.picker import plot_settings
 
 FRAMES = (QRectF(10, 20, 400, 300), QRectF(0, 0, 250, 250), QRectF(33.5, 12.25, 520, 180), QRectF(5, 5, 300, 400))
@@ -341,7 +341,7 @@ def test_the_view_survives_save_open_and_export(window, kind, tmp_path):
     before = paint(graph, window.project)
     path = tmp_path / f"{kind}.xyp"
     assert window.save_project(path) and window.open_project(path)
-    reopened = next(n for n in window.project.root.children if isinstance(n, Graph))
+    reopened = next(n for n in iter_nodes(window.project.root) if isinstance(n, Graph))
     assert reopened.settings["view_3d"] == {"turn": 60.0, "tilt": 15.0}
     assert paint(reopened, window.project) == before
     png = tmp_path / "out.png"

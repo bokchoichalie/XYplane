@@ -130,7 +130,7 @@ def test_open_recent_menu_and_start_dir(full_window, tmp_path):
     assert "Clear Recent" in labels
 
     # Untitled new project uses last_dir
-    assert w.new_project()
+    w._set_project(Project(), None)
     assert Path(w._start_dir()) == sub
 
     # Triggering entry 2 opens alpha.xyp

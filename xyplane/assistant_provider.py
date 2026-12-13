@@ -42,7 +42,7 @@ LOCAL_TOOLS = {
     "tree.delete": ("delete_selected_items", "Request deletion of the items selected in the Project tree."),
     "file.save": ("save_project", "Request saving the current project."),
     "file.save_as": ("save_project_as", "Request saving the current project under a new name."),
-    "file.new": ("new_project", "Request replacing the current project with a new project."),
+    "file.new": ("new_project", "Request starting a new project in a new XYplane window."),
     "file.open": ("open_project", "Request opening a saved project."),
     "file.exit": ("exit_application", "Request closing XYplane."),
     "file.export_csv": ("export_csv", "Request exporting data to a CSV file."),

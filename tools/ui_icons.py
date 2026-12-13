@@ -55,6 +55,7 @@ BAR = lambda role: (f"solid:{role}", "M4 19h16v2.5H4z")
 
 # (category, id, Korean name, parts)
 ICONS = [
+    ("Project Tree", "Project", "프로젝트", [("ink", "M3 19V5h6.5l2 2.5H21V19z"), ("accent", "M7 15.5l3-3.5 2.5 2 4-4.5")]),
     ("Project Tree", "Folder", "폴더", [("ink", "M3 19V5h6.5l2 2.5H21V19z")]),
     ("Project Tree", "Folder Open", "열린 폴더", [("ink", "M3 19V5h6.5l2 2.5H19v3M3 19l2.6-8.5H21.5L18.9 19z")]),
     ("Project Tree", "New Folder", "새 폴더", [("ink", "M13 19H3V5h6.5l2 2.5H21V13"), plus(18, 18)]),

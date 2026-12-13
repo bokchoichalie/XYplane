@@ -21,7 +21,7 @@ from xyplane.plot.kinds import stats
 from xyplane.ui import picker as picker_mod
 from xyplane.ui import theme
 from xyplane.ui.graph import create_graph, install, install_kind_buttons
-from xyplane.ui.mainwindow import MainWindow
+from xyplane.ui.mainwindow import MainWindow, iter_nodes
 from xyplane.ui.picker import BY_ID, plot_settings, unavailable_reason
 
 KIND_TILES = {"box-plot": "Box", "grouped-box": "Grouped_Box", "violin": "Violin", "histogram": "Histogram",
@@ -293,7 +293,7 @@ def test_graphs_draw_and_survive_save_and_open(window, tmp_path):
         assert inked(images[graph.name]) > 200
     path = tmp_path / "stats.xyp"
     assert window.save_project(path) and window.open_project(path)
-    reopened = [n for n in window.project.root.children if isinstance(n, Graph)]
+    reopened = [n for n in iter_nodes(window.project.root) if isinstance(n, Graph)]
     assert len(reopened) == len(KIND_TILES)
     for graph in reopened:
         assert paint(graph, window.project) == images[graph.name]

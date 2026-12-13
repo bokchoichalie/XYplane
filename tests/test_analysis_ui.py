@@ -18,7 +18,7 @@ from xyplane import xypfile
 from xyplane.ui import analysis, graph, sheet, theme
 from xyplane.ui import analysis_panel as analysis_panel_mod
 from xyplane.ui import board as board_ui
-from xyplane.ui.mainwindow import MainWindow
+from xyplane.ui.mainwindow import MainWindow, iter_nodes
 
 X = np.arange(1.0, 11.0)
 Y = 3.0 * X + 2.0 + np.array([0.1, -0.2, 0.15, -0.05, 0.2, -0.1, 0.05, -0.15, 0.1, -0.05])
@@ -38,11 +38,13 @@ def window(qapp):
     book = Book("Book1", [Sheet("Sheet1", [
         Column("A", X, role="X"), Column("B", Y), Column("C", Y2), Column("D", DECAY),
         Column("G", np.array(["a", "b"] * 5), role="Label")])])
-    w = MainWindow(Project(Folder("Project", [book])))
+    folder = Folder("Folder 1", [book])
+    w = MainWindow(Project(Folder("Project", [folder])))
     sheet.install(w)
     graph.install(w)
     analysis.install(w)
     w.show()
+    w.folder = folder
     w.book = book
     w.sheet = book.sheets[0]
     yield w
@@ -443,14 +445,14 @@ def test_stale_record_does_not_touch_other_commands(window):
         lambda: window.open_item(other).edit_cells([(sheet.HEADER_ROWS + 1, 0, "9")]),
     ]
     for step in steps:
-        count, nodes = stack.count(), len(window.project.root.children)
+        count, nodes = stack.count(), len(window.folder.children)
         step()
         assert stack.count() == count + 1
-        added = len(window.project.root.children)
+        added = len(window.folder.children)
         stack.undo()
-        assert len(window.project.root.children) == nodes
+        assert len(window.folder.children) == nodes
         stack.redo()
-        assert len(window.project.root.children) == added
+        assert len(window.folder.children) == added
         assert analysis.status_of(window.project, rec) == "Changed"
     assert list(column(other.sheets[0], "P").values)[1] == 9.0
 
@@ -645,7 +647,7 @@ def test_analysis_list_survives_the_xyp_file(window, tmp_path):
     path = tmp_path / "project.xyp"
     xypfile.save(window.project, path)
     project = xypfile.load(path)
-    g2 = next(n for n in project.root.children if isinstance(n, Graph))
+    g2 = next(n for n in iter_nodes(project.root) if isinstance(n, Graph))
     w2 = MainWindow(project)
     try:
         sheet.install(w2)
@@ -656,7 +658,7 @@ def test_analysis_list_survives_the_xyp_file(window, tmp_path):
         assert [r["name"] for r in panel.records()] == ["Nonlinear Fit 1", "Smooth 1"]
         assert [panel.status(r) for r in panel.records()] == ["Applied", "Preview"]
         assert panel.list.count() == 2
-        sh2 = next(n for n in project.root.children if isinstance(n, Book)).sheets[0]
+        sh2 = next(n for n in iter_nodes(project.root) if isinstance(n, Book)).sheets[0]
         next(c for c in sh2.columns if c.name == "D").values = DECAY * 1.5
         panel.refresh()
         assert panel.list.item(0).text() == "Nonlinear Fit 1  \u00b7  Changed"
@@ -676,7 +678,7 @@ def test_book_analysis_survives_the_xyp_file(window, tmp_path):
     path = tmp_path / "book.xyp"
     xypfile.save(window.project, path)
     project = xypfile.load(path)
-    book2 = next(n for n in project.root.children if isinstance(n, Book))
+    book2 = next(n for n in iter_nodes(project.root) if isinstance(n, Book))
     assert [r["name"] for r in book2.meta["analyses"]] == ["Smooth 1"]
     w2 = MainWindow(project)
     try:
@@ -1061,7 +1063,7 @@ def test_pca_plot_options_use_the_same_analysis_and_reapply_in_place(window):
                                     form={"params": {**record["params"], "plot": "pca-scree"}})
     assert updated.plot is None and window.current_editor() is book_editor
     assert not window.all_editors("graph")
-    assert [node for node in window.project.root.children if isinstance(node, Graph)] == [graph]
+    assert [node for node in window.folder.children if isinstance(node, Graph)] == [graph]
     scene = build_scene(graph, window.project)
     assert scene.axes["x"].labels == ["PC1", "PC2", "PC3"]
     assert scene.series[0].data.y == pytest.approx(column(out.sheet, "Eigenvalue").values)
@@ -1167,9 +1169,9 @@ def design_source(book):
 
 def test_full_factorial_makes_a_design_book_and_undoes(window):
     stack = window.undo_stack
-    before = len(window.project.root.children)
+    before = len(window.folder.children)
     book, sh = make_design(window, "doe.full", {"factors": 3, "names": "T, P, C", "levels": "10/20, 1/3, 0/1"})
-    assert len(window.project.root.children) == before + 1
+    assert len(window.folder.children) == before + 1
     assert [c.name for c in sh.columns] == ["Run order", "T", "P", "C", "Response"]
     assert len(sh.columns[0].values) == 8 and np.isnan(column(sh, "Response").values).all()
     assert sorted(set(column(sh, "T").values)) == [10.0, 20.0]
@@ -1177,10 +1179,10 @@ def test_full_factorial_makes_a_design_book_and_undoes(window):
     assert not window.book.meta.get("analyses")
     assert book.meta["analyses"][0]["outputs"]["book"] == book.id
     stack.undo()
-    assert len(window.project.root.children) == before
+    assert len(window.folder.children) == before
     assert not window.book.meta.get("analyses")
     stack.redo()
-    assert len(window.project.root.children) == before + 1
+    assert len(window.folder.children) == before + 1
     assert book.meta["analyses"][0]["outputs"]["book"] == book.id
 
 
@@ -1264,7 +1266,7 @@ def test_design_plots_write_columns_and_graphs(window):
     design = doe.from_meta(book.meta["doe"])
     y = 5 + 2 * design.coded[:, 0] + design.coded[:, 1] * design.coded[:, 2] + np.arange(8) * 0.01
     column(sh, "Response").values[:] = y
-    graphs = lambda: [n for n in window.project.root.children if isinstance(n, Graph)]
+    graphs = lambda: [n for n in window.folder.children if isinstance(n, Graph)]
     out = analysis.execute(window, "doe.main", design_source(book))
     want = doe.main_effects_data(design, y)
     assert list(column(out.sheet, "A Mean").values) == pytest.approx(list(want["A"]["means"]))
@@ -1337,7 +1339,7 @@ def test_probability_plot_writes_columns_and_a_graph(window):
     assert list(column(out.sheet, "Point Y").values) == pytest.approx(list(want["y"]))
     assert list(column(out.sheet, "Upper Y").values) == pytest.approx(list(want["band"]["y_hi"]))
     g = out.plot
-    assert g is not None and g in window.project.root.children
+    assert g is not None and g in window.folder.children
     assert window.current_editor().graph is g
     assert [s["kind"] for s in g.settings["series"]] == ["scatter", "line", "line", "line"]
     assert g.settings["layers"][0]["x_title"] == "Time"
@@ -1348,10 +1350,10 @@ def test_probability_plot_writes_columns_and_a_graph(window):
     for tick, label in zip(scene.axes["y"].ticks.major, scene.axes["y"].labels):
         assert tick == pytest.approx(np.log(-np.log1p(-float(label) / 100)))
     window.undo_stack.undo()
-    assert g not in window.project.root.children
+    assert g not in window.folder.children
     assert not window.all_editors("graph")
     window.undo_stack.redo()
-    assert g in window.project.root.children
+    assert g in window.folder.children
 
 
 def test_apply_opens_the_first_result_graph_from_the_analysis_panel(window, tmp_path):
@@ -1362,17 +1364,17 @@ def test_apply_opens_the_first_result_graph_from_the_analysis_panel(window, tmp_
     window.analysis_panel.apply_button.click()
 
     result = window.current_editor().graph
-    assert result in window.project.root.children and window.undo_stack.index() == before + 1
+    assert result in window.folder.children and window.undo_stack.index() == before + 1
     assert window.all_editors("book") == [book_editor]
     path = tmp_path / "analysis-plot.xyp"
     assert window.save_project(path) and window.open_project(path)
-    book, saved = window.project.root.children
+    book, saved = window.project.root.children[0].children
     record = book.meta["analyses"][0]
     assert record["outputs"]["graph"] == saved.id == result.id
     editor = window.open_item(book)
     analysis.apply_record(window, book, record)
     assert window.current_editor() is editor and not window.all_editors("graph")
-    assert window.project.root.children == [book, saved]
+    assert window.project.root.children[0].children == [book, saved]
 
 
 def test_other_reliability_items_run(window):
@@ -1623,12 +1625,13 @@ def test_source_line_survives_save_and_open(window, tmp_path):
     path = tmp_path / "r.xyp"
     xypfile.save(window.project, path)
     loaded = xypfile.load(path)
-    book = loaded.root.children[0]
+    folder = loaded.root.children[0]
+    book = folder.children[0]
     sh = book.sheets[1]
     assert sh.origin == result.origin
     info = analysis.origin_info(loaded, sh)
     assert info["alive"] and info["text"] == f"From {g.name} · Sheet1 (A, D)"
-    loaded.root.children[:] = [n for n in loaded.root.children if not isinstance(n, Graph)]
+    folder.children[:] = [n for n in folder.children if not isinstance(n, Graph)]
     assert analysis.origin_info(loaded, sh) == {"alive": False, "text": "Source deleted", "owner": None, "record": None}
 
 
@@ -1676,33 +1679,33 @@ def test_design_is_created_without_an_open_book_and_undoes(window):
     window.close_item(window.book)
     assert window.current_editor() is None
     assert window.commands.get("analysis.doe.full").is_enabled()
-    before = len(window.project.root.children)
+    before = len(window.folder.children)
     out = analysis.execute(window, "doe.full", None, params={"factors": 2})
     book, _ = find_sheet(window.project, out.sheet.id)
-    assert len(window.project.root.children) == before + 1
+    assert len(window.folder.children) == before + 1
     assert book.meta["analyses"][0]["outputs"]["book"] == book.id
     window.undo_stack.undo()
-    assert len(window.project.root.children) == before
+    assert len(window.folder.children) == before
     window.undo_stack.redo()
-    assert len(window.project.root.children) == before + 1 and book.meta["analyses"][0]["op"] == "doe.full"
+    assert len(window.folder.children) == before + 1 and book.meta["analyses"][0]["op"] == "doe.full"
 
 
 def test_run_command_for_a_design_moves_its_record_to_the_new_book(window):
     window.close_item(window.book)
     record = analysis.run_command(window, analysis.OPS["doe.full"])
     assert record is not None and window.book.meta["analyses"][0]["id"] == record["id"]
-    before = len(window.project.root.children)
+    before = len(window.folder.children)
     window.analysis_panel.apply()
-    assert len(window.project.root.children) == before + 1
+    assert len(window.folder.children) == before + 1
     assert not window.book.meta.get("analyses")
-    book = window.project.root.children[-1]
+    book = window.folder.children[-1]
     assert [r["id"] for r in book.meta["analyses"]] == [record["id"]]
     window.undo_stack.undo()
     assert [r["id"] for r in window.book.meta["analyses"]] == [record["id"]]
 
 
 def test_create_design_from_an_empty_project(window, tmp_path):
-    assert window.new_project()
+    window._set_project(Project(), None)
     stack = window.undo_stack
     window.commands.action("analysis.doe.full").trigger()
     panel = window.analysis_panel
@@ -1712,17 +1715,19 @@ def test_create_design_from_an_empty_project(window, tmp_path):
     assert not window.project.root.children and stack.count() == 0 and not window.isWindowModified()
 
     panel.apply_button.click()
-    book, = window.project.root.children
+    # A design book does not lie right under the project, so the same step made a folder for it.
+    folder, = window.project.root.children
+    book, = folder.children
     assert window.current_editor().book is book
     assert [c.name for c in book.sheets[0].columns] == ["Run order", "Temperature", "Pressure", "Response"]
     assert stack.index() == 1
     stack.undo()
     assert not window.project.root.children
     stack.redo()
-    assert window.project.root.children[0] is book
+    assert window.project.root.children[0].children[0] is book
     path = tmp_path / "design.xyp"
     assert window.save_project(path) and window.open_project(path)
-    saved, = window.project.root.children
+    saved, = window.project.root.children[0].children
     assert saved.meta["doe"] == book.meta["doe"]
 
 
@@ -1747,13 +1752,13 @@ def test_reapplying_a_design_rejects_a_user_column_name_collision(window):
 
 def test_applying_a_design_record_again_updates_the_book_in_place(window):
     book, sh = make_design(window, "doe.full", {"factors": 2})
-    count = len(window.project.root.children)
+    count = len(window.folder.children)
     column(sh, "Response").values[:] = [1.0, 2.0, 3.0, 4.0]
     record = book.meta["analyses"][0]
     stack = window.undo_stack
     steps = stack.count()
     analysis.apply_record(window, book, record, form={"params": {"factors": 2, "names": "T, P"}})
-    assert len(window.project.root.children) == count and stack.count() == steps + 1
+    assert len(window.folder.children) == count and stack.count() == steps + 1
     assert [c.name for c in sh.columns] == ["Run order", "T", "P", "Response"]
     assert list(column(sh, "Response").values) == [1.0, 2.0, 3.0, 4.0]
     assert book.meta["doe"] == doe.to_meta(doe.full_factorial([2, 2], ["T", "P"]))
@@ -1780,7 +1785,7 @@ def test_saved_l16_keeps_legacy_assignment_and_response_alignment(window, tmp_pa
     old_values = {c.id: c.values.copy() for c in sh.columns}
     path = tmp_path / "legacy-l16.xyp"
     assert window.save_project(path) and window.open_project(path)
-    saved = next(node for node in window.project.root.children if node.id == book.id)
+    saved = next(node for node in iter_nodes(window.project.root) if node.id == book.id)
     sheet = saved.sheets[0]
     assert saved.meta["doe"] == doe.to_meta(legacy)
     for col in sheet.columns:

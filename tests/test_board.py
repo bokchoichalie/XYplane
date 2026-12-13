@@ -19,7 +19,7 @@ from xyplane.ui import properties as props_mod
 from xyplane.ui.board import BoardEditor
 from xyplane.ui.graph import GraphEditor, install as install_graph
 from xyplane.ui.commands import CommandButton
-from xyplane.ui.mainwindow import NODE_MIME, MainWindow, dragged_node_ids
+from xyplane.ui.mainwindow import NODE_MIME, MainWindow, dragged_node_ids, iter_nodes
 
 
 @pytest.fixture(scope="session")
@@ -40,13 +40,14 @@ def window(qapp):
     graphs[2].settings["legend"] = {"place": "outside_right"}
     folder = Folder("Run", graphs[2:])
     board = Board("Board 1")
-    w = MainWindow(Project(Folder("Project", [Book("Book1", [sheet]), graphs[0], graphs[1], folder, board])))
+    top = Folder("Folder 1", [Book("Book1", [sheet]), graphs[0], graphs[1], folder, board])
+    w = MainWindow(Project(Folder("Project", [top])))
     w.register_editor("book", lambda item, win: QLabel(item.name))
     install_graph(w)
     board_mod.install(w)
     props_mod.clipboard.clear()
     w.show()
-    w.graphs, w.board = graphs, board
+    w.graphs, w.board, w.folder = graphs, board, top
     yield w
     w.setWindowModified(False)
     w.close()
@@ -135,11 +136,11 @@ def test_opening_a_tab_of_the_other_area_activates_it(window):
     assert window._tabs is window.tab_areas[1]
 
 
-def test_new_project_closes_split(window):
+def test_another_project_closes_split(window):
     widgets = [window.open_item(window.new_item("book")) for _ in range(2)]
     window.split_tab(widgets[1], "right")
     window.setWindowModified(False)
-    window.new_project()
+    window._set_project(Project(), None)
     assert not window.is_split and window.open_items() == []
 
 
@@ -231,7 +232,7 @@ def test_add_remove_and_undo(window):
     assert [x.name for x in editor.graphs()] == ["G1", "G2", "G3"]
     assert editor.remove_graph(g[1])
     assert [x.name for x in editor.graphs()] == ["G1", "G3"]
-    assert g[1] in [n for n in window.project.root.children]
+    assert g[1] in [n for n in window.folder.children]
     window.undo_stack.undo()
     assert [x.name for x in editor.graphs()] == ["G1", "G2", "G3"]
 
@@ -239,7 +240,7 @@ def test_add_remove_and_undo(window):
 def test_deleted_graph_is_skipped(window):
     editor = open_board(window)
     fill(editor, window, 2)
-    window.project.root.children.remove(window.graphs[0])
+    window.folder.children.remove(window.graphs[0])
     assert [x.name for x in editor.graphs()] == ["G2"]
 
 
@@ -254,7 +255,7 @@ def test_trash_removes_only_from_the_board(window):
     tab = canvas.tab_rect(pl, "G1")
     QTest.mouseClick(canvas, Qt.LeftButton, Qt.NoModifier, canvas.trash_rect(tab).center().toPoint())
     assert [x.name for x in editor.graphs()] == ["G2"]
-    assert window.graphs[0] in window.project.root.children
+    assert window.graphs[0] in window.folder.children
 
 
 def test_click_selects_and_ctrl_click_adds(window):
@@ -291,7 +292,7 @@ def test_tree_drag_and_drop(window):
     mime = window._tree.mimeData([item])
     assert mime.hasFormat(NODE_MIME)
     editor = open_board(window)
-    folder = next(n for n in window.project.root.children if isinstance(n, Folder))
+    folder = next(n for n in window.folder.children if isinstance(n, Folder))
     for ids, expected in (([window.graphs[0].id], ["G1"]), ([folder.id], ["G3", "G4", "G1"])):
         data = QMimeData()
         data.setData(NODE_MIME, "\n".join(ids).encode())
@@ -348,7 +349,7 @@ def test_board_settings_round_trip_in_xyp(window, tmp_path):
     path = tmp_path / "p.xyp"
     xypfile.save(window.project, path)
     loaded = xypfile.load(path)
-    board = next(n for n in loaded.root.children if isinstance(n, Board))
+    board = next(n for n in iter_nodes(loaded.root) if isinstance(n, Board))
     assert board.settings == window.board.settings
 
     other = MainWindow(loaded)
@@ -529,7 +530,7 @@ def test_free_layout_keeps_places_and_round_trips(window, tmp_path):
     path = tmp_path / "p.xyp"
     xypfile.save(window.project, path)
     loaded = xypfile.load(path)
-    board = next(n for n in loaded.root.children if isinstance(n, Board))
+    board = next(n for n in iter_nodes(loaded.root) if isinstance(n, Board))
     assert board.settings == window.board.settings
     assert board_mod.free_positions(board.settings)[g.id] == pytest.approx((x, y))
 
@@ -711,7 +712,7 @@ def test_note_cards_round_trip_and_undo(window, tmp_path):
     path = tmp_path / "p.xyp"
     xypfile.save(window.project, path)
     loaded = xypfile.load(path)
-    board = next(n for n in loaded.root.children if isinstance(n, Board))
+    board = next(n for n in iter_nodes(loaded.root) if isinstance(n, Board))
     assert board_mod.notes_of(board.settings) == board_mod.notes_of(window.board.settings)
 
     editor.canvas.grab()
@@ -738,13 +739,13 @@ def test_duplicate_board_is_one_undo_step(window):
     assert window.undo_stack.count() == n + 1
     assert copy_.name == "Board 1 copy" and copy_.settings == window.board.settings
     assert copy_.settings is not window.board.settings
-    assert copy_ in window.project.root.children
+    assert copy_ in window.folder.children
     copy_.settings["graphs"].append("x")
     assert "x" not in window.board.settings["graphs"]
     window.undo_stack.undo()
-    assert copy_ not in window.project.root.children
+    assert copy_ not in window.folder.children
     window.undo_stack.redo()
-    assert copy_ in window.project.root.children
+    assert copy_ in window.folder.children
     assert editor.duplicate_board().name == "Board 1 copy 2"
 
 
@@ -900,13 +901,17 @@ def test_overview_toggle_lists_all_graphs_and_returns_to_the_tab(window):
 
 def test_tree_lists_only_project_items_not_the_overview(window, tmp_path):
     tree = window._tree
-    names = [tree.topLevelItem(i).text(0) for i in range(tree.topLevelItemCount())]
+    # One top row, the project; the items lie under it.
+    assert tree.topLevelItemCount() == 1
+    project_item = tree.topLevelItem(0)
+    names = [project_item.child(i).text(0) for i in range(project_item.childCount())]
     assert "Overview" not in names
-    assert all(tree.topLevelItem(i).data(0, Qt.UserRole) is not None for i in range(tree.topLevelItemCount()))
+    assert all(project_item.child(i).data(0, Qt.UserRole) is not None for i in range(project_item.childCount()))
     path = tmp_path / "board.xyp"
     assert window.save_project(path)
     assert window.open_project(path)
-    assert tree.topLevelItemCount() == len(window.project.root.children)
+    assert tree.topLevelItemCount() == 1
+    assert tree.topLevelItem(0).childCount() == len(window.project.root.children)
 
 def test_overview_works_without_open_tabs_and_open_item_leaves_it(window):
     window.set_overview(True)
@@ -924,7 +929,7 @@ def test_overview_trash_keeps_graph_in_project_and_new_graphs_join(window):
     overview.canvas.resize(900, 600)
     assert overview.remove_graph(window.graphs[0])
     assert [g.name for g in overview.graphs()] == ["G2", "G3", "G4"]
-    assert window.graphs[0] in window.project.root.children
+    assert window.graphs[0] in window.folder.children
     overview.undo_stack.undo()
     assert len(overview.graphs()) == 4
     overview.remove_graph(window.graphs[1])
@@ -1068,7 +1073,7 @@ def test_overview_draws_on_the_selected_graph_and_preserves_undo_stacks(window, 
     path = tmp_path / "overview-tools.xyp"
     assert window.save_project(path)
     reopened = xypfile.load(path)
-    assert next(node for node in reopened.root.children if node.id == graph.id).settings == graph.settings
+    assert next(node for node in iter_nodes(reopened.root) if node.id == graph.id).settings == graph.settings
 
 
 def test_graph_buttons_are_shown_on_board_tab_and_in_overview(window):
@@ -1134,13 +1139,13 @@ def test_full_screen_detached_free_board_uses_fit_without_changing_the_board(win
     assert detached.isVisible() and editor.is_free() and editor.zoom == 2
 
 
-def test_new_project_drops_the_overview_state(window):
+def test_another_project_drops_the_overview_state(window):
     window.set_overview(True)
     first = window.current_editor()
     first.set_layout(mode="grid", cols=3, rows=2)
     first.select([window.graphs[0].id])
     window.setWindowModified(False)
-    window.new_project()
+    window._set_project(Project(), None)
     assert not window.overview_active and window._overview is None
     assert window.active_undo_stack is window.undo_stack
     window.set_overview(True)
@@ -1155,18 +1160,18 @@ def test_save_as_board_from_overview_is_one_undo_step(window):
     overview.canvas.resize(900, 600)
     overview.set_layout(mode="grid", cols=3, rows=2)
     overview.remove_graph(window.graphs[3])
-    stack, root = window.undo_stack, window.project.root
-    n, count = stack.count(), len(root.children)
+    stack, folder = window.undo_stack, window.folder
+    n, count = stack.count(), len(folder.children)
     board = overview.save_as_board()
     assert board is not None and board.name == "Board 2" and stack.count() == n + 1
-    assert board in root.children and len(root.children) == count + 1
+    assert board in folder.children and len(folder.children) == count + 1
     assert board.settings["graphs"] == [g.id for g in window.graphs[:3]]
     assert board.settings["layout"]["mode"] == "grid" and board.settings["layout"]["cols"] == 3
     assert window._tree_items[board.id] is window._tree.currentItem()
     stack.undo()
-    assert board not in root.children and board.id not in window._tree_items
+    assert board not in folder.children and board.id not in window._tree_items
     stack.redo()
-    assert board in root.children
+    assert board in folder.children
 
 
 def test_save_as_board_uses_two_or_more_selected_graphs_and_keeps_free_places(window, tmp_path):
@@ -1188,10 +1193,10 @@ def test_save_as_board_uses_two_or_more_selected_graphs_and_keeps_free_places(wi
     assert set(board_mod.free_sizes(board.settings)) == {window.graphs[1].id}
     path = tmp_path / "p.xyp"
     xypfile.save(window.project, path)
-    saved = {b.id: b for b in xypfile.load(path).root.children if isinstance(b, Board)}
+    saved = {b.id: b for b in iter_nodes(xypfile.load(path).root) if isinstance(b, Board)}
     assert saved[board.id].settings == board.settings
     window.undo_stack.undo()
-    assert board not in window.project.root.children
+    assert board not in window.folder.children
 
 
 def test_save_as_board_without_graphs_does_nothing(window):
@@ -1249,7 +1254,7 @@ def test_resize_graph_card_keeps_aspect_saves_mm_and_undoes(window, tmp_path):
     assert placements[window.graphs[1].id].scale == 1.0
     path = tmp_path / "p.xyp"
     xypfile.save(window.project, path)
-    saved = next(b for b in xypfile.load(path).root.children if isinstance(b, Board))
+    saved = next(b for b in iter_nodes(xypfile.load(path).root) if isinstance(b, Board))
     assert board_mod.free_sizes(saved.settings)[g.id] == pytest.approx((w, h))
     stack.undo()
     assert "free_size" not in window.board.settings
