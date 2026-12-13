@@ -1491,6 +1491,17 @@ def test_applying_graph_analysis_opens_result_next_to_source(window, placement):
     assert len(window.book.sheets) == 2 and len(window.all_editors("book")) == 1
 
 
+def test_result_sheet_tab_shows_the_result_icon(window):
+    decay_graph(window)
+    analysis.run_command(window, analysis.OPS["fit.nl"])
+    window.analysis_panel.apply_button.click()
+    tabs = window.current_editor().tabs
+    assert [tabs.tabIconName(i) for i in range(tabs.count())] == ["", "Result"]
+    assert tabs._tabs[0].icon().isNull() and not tabs._tabs[1].icon().isNull()
+    window.undo_stack.undo()
+    assert [tabs.tabIconName(i) for i in range(tabs.count())] == [""]
+
+
 @pytest.mark.parametrize("placement", ["detached graph", "detached book", "overview"])
 def test_result_opens_with_detached_windows_or_overview(window, placement):
     g = decay_graph(window)

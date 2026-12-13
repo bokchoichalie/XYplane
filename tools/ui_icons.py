@@ -56,10 +56,17 @@ BAR = lambda role: (f"solid:{role}", "M4 19h16v2.5H4z")
 # (category, id, Korean name, parts)
 ICONS = [
     ("Project Tree", "Folder", "폴더", [("ink", "M3 19V5h6.5l2 2.5H21V19z")]),
+    ("Project Tree", "Folder Open", "열린 폴더", [("ink", "M3 19V5h6.5l2 2.5H19v3M3 19l2.6-8.5H21.5L18.9 19z")]),
+    ("Project Tree", "New Folder", "새 폴더", [("ink", "M13 19H3V5h6.5l2 2.5H21V13"), plus(18, 18)]),
+    ("Project Tree", "New Graph", "새 그래프", [("frame", "M4 3v17h9"), ("data", "M5.5 18L8.5 9.5C9.5 8 12 7 15 6.8C17 6.7 18.2 8 19.5 11"), plus(18, 18)]),
+    ("Project Tree", "New Note", "새 메모", [("ink", "M13 21H6V3h9l4 4v6M15 3v4h4"), ("frame", "M9 11h7M9 14h5M9 17h2"), plus(18, 18)]),
     ("Project Tree", "Book", "Book", [("ink", "M4 4h16v16H4zM4 9h16"), ("frame", "M10 9v11M15 9v11M4 14.5h16")]),
-    ("Project Tree", "Graph", "그래프", [AXES, ("data", "M6.5 17C11 17 12 7 19 7")]),
-    ("Project Tree", "Board", "보드", [WINDOW, ("data", "M6 7h5v4H6zM6 13h5v4H6z"), ("accent", "M13 7h5v10h-5z")]),
-    ("Project Tree", "Note", "메모", [("ink", "M6 3h9l4 4v14H6zM15 3v4h4"), ("frame", "M9 11h7M9 14h7M9 17h4")]),
+    ("Project Tree", "Graph", "그래프", [AXES, ("data", "M5.5 18L8.5 9.5C9.5 8 12 7 15 6.8C17 6.7 18.2 8 19.5 11")]),
+    ("Project Tree", "Result Graph", "결과 그래프", [AXES, ("result", "M5.5 18L8.5 9.5C9.5 8 12 7 15 6.8C17 6.7 18.2 8 19.5 11")]),
+    ("Project Tree", "Board", "보드",[WINDOW, ("data", "M6 7h5v4H6zM6 13h5v4H6z"), ("accent", "M13 7h5v10h-5z")]),
+    ("Project Tree", "Result", "분석 결과", [("ink", "M4 4h16v16H4z"), ("frame", "M4 9h16M9.5 9v11"),
+                                         ("accent", "M12 17.5l2.5-3.5 2 1.5 2.5-4")]),
+    ("Project Tree", "Note", "메모",[("ink", "M6 3h9l4 4v14H6zM15 3v4h4"), ("frame", "M9 11h7M9 14h7M9 17h4")]),
 
     ("File", "New Project", "새 프로젝트", [("ink", "M12 19H3V5h6.5l2 2.5H21v4.5"), plus(18, 17)]),
     ("File", "Open", "열기", [("ink", "M3 19V5h6.5l2 2.5H18V10"), ("ink", "M3 19l3-8.5h15L18 19z")]),

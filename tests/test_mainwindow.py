@@ -220,14 +220,96 @@ def test_failing_editor_falls_back_to_placeholder(window):
     assert "boom" in window._tabs.widget(0).text()
 
 
-def test_tree_double_click_opens_item(window):
+def test_tree_activation_opens_item(window):
     window.register_editor("note", lambda item, win: QLabel("note"))
     node = window.new_item("note")
     window.close_item(node)
     assert window._tabs.count() == 0
     item = window._tree.topLevelItem(0)
-    window._tree.itemDoubleClicked.emit(item, 0)
+    window._tree.itemActivated.emit(item, 0)
     assert window._tabs.count() == 1
+
+
+@pytest.mark.parametrize("kind", ["graph", "board", "book", "note", "folder"])
+def test_tree_double_click_renames_the_item_in_place(window, qapp, kind):
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QLineEdit
+    from PySide6.QtTest import QTest
+    node = window.new_item(kind)
+    tree = window._tree
+    view = tree.viewport()
+    item = window._tree_items[node.id]
+    old = node.name
+
+    def double_click():
+        # The whole sequence of a real double click: the first click opens the item, the second renames it.
+        pos = QPointF(tree.visualItemRect(item).center())
+        for kind_, buttons in ((QEvent.MouseButtonPress, Qt.LeftButton), (QEvent.MouseButtonRelease, Qt.NoButton),
+                               (QEvent.MouseButtonPress, Qt.LeftButton), (QEvent.MouseButtonDblClick, Qt.LeftButton),
+                               (QEvent.MouseButtonRelease, Qt.NoButton)):
+            QApplication.sendEvent(view, QMouseEvent(kind_, pos, view.mapToGlobal(pos), Qt.LeftButton, buttons,
+                                                     Qt.NoModifier))
+        qapp.processEvents()
+        editors = [e for e in view.findChildren(QLineEdit) if e.isVisible()]
+        assert len(editors) == 1 and editors[0].text() == node.name
+        return editors[0]
+
+    editor = double_click()
+    editor.setText("  Tensile log  ")
+    QTest.keyClick(editor, Qt.Key_Return)
+    qapp.processEvents()
+    assert node.name == item.text(0) == "Tensile log"
+    window.undo_stack.undo()
+    assert node.name == item.text(0) == old
+    editor = double_click()
+    editor.setText("   ")
+    QTest.keyClick(editor, Qt.Key_Return)
+    qapp.processEvents()
+    assert node.name == item.text(0) == old
+
+
+@pytest.mark.parametrize("how", ["f2", "command"])
+def test_f2_and_rename_command_type_the_name_in_place(window, qapp, monkeypatch, how):
+    from PySide6.QtWidgets import QInputDialog, QLineEdit
+    from PySide6.QtTest import QTest
+    book = window.new_item("book")
+    tree = window._tree
+    tree.setCurrentItem(window._tree_items[book.id])
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_a, **_k: pytest.fail("no dialog"))
+    if how == "f2":
+        QTest.keyClick(tree, Qt.Key_F2)
+    else:
+        window.commands.run("tree.rename")
+    qapp.processEvents()
+    editors = tree.viewport().findChildren(QLineEdit)
+    assert len(editors) == 1 and editors[0].text() == book.name
+    editors[0].setText("Tensile")
+    QTest.keyClick(editors[0], Qt.Key_Return)
+    qapp.processEvents()
+    assert book.name == "Tensile"
+
+
+def test_graph_an_analysis_made_has_the_red_result_icon(window):
+    from xyplane.ui import theme as ui_theme
+    book = window.new_item("book")
+    g1, g2 = window.new_item("graph"), window.new_item("graph")
+    window.open_item(g2)
+
+    def image(icon):
+        return icon.pixmap(16, 16).toImage()
+
+    red = image(ui_theme.icon("Result_Graph"))
+    book.meta["analyses"] = [{"id": "r", "outputs": {"graph": g2.id}}]
+    window.project_changed.emit(window.project)
+    assert image(window._tree_items[g2.id].icon(0)) == red
+    assert image(window._tree_items[g1.id].icon(0)) != red
+    area = window._area_of(window._open[g2.id])
+    assert image(area.tabIcon(area.indexOf(window._open[g2.id]))) == red
+    book.meta["analyses"] = []
+    window.project_changed.emit(window.project)
+    assert image(window._tree_items[g2.id].icon(0)) != red
+    assert image(area.tabIcon(area.indexOf(window._open[g2.id]))) != red
 
 
 def test_command_shows_in_menu_and_toolbar(window):
@@ -753,7 +835,13 @@ def test_side_panel_headers_are_kit_headers(window):
     assert not window._analysis.collapsed and window._analysis._toggle.isChecked()
     window._analysis._toggle.click()
     assert window._analysis.collapsed and not window._analysis._toggle.isChecked()
-    assert window._project_panel.add_button.menu() is not None
+    buttons = window._project_panel.add_buttons
+    assert [b.command.id for b in buttons] == [
+        "file.new_folder", "file.new_book", "file.new_graph", "file.new_board"]
+    header =window._project_panel.header
+    xs = [b.mapTo(header, QPoint(0, 0)).x() for b in buttons]
+    assert all(x2 - x1 == b.width() for x1, x2, b in zip(xs, xs[1:], buttons))
+    assert header.width() - (xs[-1] + buttons[-1].width()) == 8
 
 
 def test_menu_row_history_buttons_and_search_box_follow_the_design(window):
@@ -1475,8 +1563,7 @@ def test_rename_and_duplicate_items_with_undo_and_redo(kinds_window):
     assert len(called) == 1
 
 
-def test_tree_highlights_book_graph_relationships(qapp):
-    from PySide6.QtGui import QColor
+def test_tree_links_book_and_graph_rows(qapp):
     from xyplane.model import Graph
 
     w, book = data_window()
@@ -1489,13 +1576,14 @@ def test_tree_highlights_book_graph_relationships(qapp):
         w.add_nodes(None, [other, g1, g2])
 
         w._tree.setCurrentItem(w._tree_items[book.id])
-        assert w._tree_items[g1.id].background(0).color() == QColor(theme.ACCENT_BG)
-        assert w._tree_items[g2.id].background(0).style() == Qt.NoBrush
-        assert w._tree_items[other.id].background(0).style() == Qt.NoBrush
+        assert w._tree.links == [(book.id, [g1.id])]
+        # Linked rows keep the plain background: only the selected row is tinted.
+        assert all(i.background(0).style() == Qt.NoBrush for i in w._tree_items.values())
 
         w._tree.setCurrentItem(w._tree_items[g1.id])
-        assert w._tree_items[book.id].background(0).color() == QColor(theme.ACCENT_BG)
-        assert w._tree_items[other.id].background(0).style() == Qt.NoBrush
+        assert w._tree.links == [(g1.id, [book.id])]
+        w._tree.setCurrentItem(w._tree_items[other.id])
+        assert w._tree.links == []
     finally:
         w.setWindowModified(False)
         w.close()
@@ -1534,3 +1622,56 @@ def test_detached_window_has_analysis_panel_and_status_bar_of_its_own(kinds_wind
     window.return_to_main(win)
     window.status_message("Back", 0)
     assert window.statusBar().currentMessage() == "Back"
+
+
+def test_new_items_go_into_the_working_folder_which_is_marked(qapp):
+    from xyplane.model import Graph
+
+    w, book = data_window()
+    try:
+        raw = Folder("Raw data", [Graph("G", {"series": []})])
+        w.add_nodes(None, [raw])
+        tree = w._tree
+        tree.setCurrentItem(w._tree_items[raw.children[0].id])
+        assert w.target_folder() is raw and tree.work_folder_id == raw.id
+        # The working folder stays while nothing is selected, so new items keep one indent.
+        w.set_overview(True) if w._overview_factory else tree.setCurrentItem(None)
+        tree.clearSelection()
+        assert w.target_folder() is raw
+        w.new_item("note")
+        assert len(raw.children) == 2
+        tree.setCurrentItem(w._tree_items[book.id])
+        assert w.target_folder() is w.project.root and tree.work_folder_id is None
+        tree.setCurrentItem(w._tree_items[raw.id])
+        tree.empty_clicked.emit()
+        assert w.target_folder() is w.project.root
+    finally:
+        w.setWindowModified(False)
+        w.close()
+
+
+def test_link_line_starts_right_of_the_folder_icon_and_open_folders_show_open(qapp):
+    from xyplane.model import Graph
+
+    w, book = data_window()
+    try:
+        g = Graph("G", {"series": [{"book": book.name, "sheet": "S", "x": "A", "y": "D",
+                                    "x_id": book.sheets[0].columns[0].id,
+                                    "y_id": book.sheets[0].columns[1].id, "kind": "line", "style": {}}]})
+        raw = Folder("Raw data", [])
+        w.add_nodes(None, [raw])
+        w.add_nodes(raw, [Book("B2"), g])
+        tree, folder_item = w._tree, w._tree_items[raw.id]
+        folder_item.setExpanded(True)
+        assert folder_item.icon(0).cacheKey() != theme.icon("Folder").cacheKey()
+        rows = [w._tree_items[n.id] for n in raw.children]
+        x = tree.link_x(rows)
+        assert x == tree.icon_rect(folder_item).center().x() + 2.5
+        assert x < min(tree.icon_rect(r).left() for r in rows) - 4
+        # A row at the top has no folder icon to start from: the line uses the left margin.
+        assert tree.link_x([w._tree_items[book.id], rows[1]]) == tree.LINK_X
+        folder_item.setExpanded(False)
+        assert folder_item.icon(0).cacheKey() == w._tree_icon(raw).cacheKey()
+    finally:
+        w.setWindowModified(False)
+        w.close()

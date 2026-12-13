@@ -9,13 +9,14 @@ from PySide6.QtCore import (
     QEvent, QMimeData, QObject, QPoint, QPointF, QRect, QRunnable, QSize, Qt, QThreadPool, QTimer, QUrl, Signal,
 )
 from PySide6.QtGui import (
-    QBrush, QColor, QCursor, QDesktopServices, QDrag, QFont, QFontMetrics, QGuiApplication, QIcon, QMouseEvent,
+    QColor, QCursor, QDesktopServices, QDrag, QFont, QFontMetrics, QGuiApplication, QIcon, QMouseEvent,
     QPainter, QPen,
     QPixmap, QUndoCommand, QUndoStack,
 )
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QMainWindow, QMenu, QMenuBar,
-    QMessageBox, QPushButton, QSizePolicy, QSplitter, QStackedWidget, QTabBar, QTabWidget, QToolBar, QToolButton, QTreeWidget,
+    QAbstractItemView, QApplication, QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMenu, QMenuBar,
+    QMessageBox, QPushButton, QSizePolicy, QSplitter, QStackedWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
+    QTabBar, QTabWidget, QToolBar, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -263,21 +264,6 @@ class _SearchBox(QPushButton):
         row.addWidget(chip)
 
 
-def _plus_icon():
-    """The 16 px plus of the Project panel header. The design draws it with 2 unit strokes on a 24 unit grid."""
-    pixmap = QPixmap(32, 32)
-    pixmap.setDevicePixelRatio(2)
-    pixmap.fill(Qt.transparent)
-    p = QPainter(pixmap)
-    p.setRenderHint(QPainter.Antialiasing)
-    pen = QPen(QColor(theme.TEXT2), 2 * 16 / 24)
-    pen.setCapStyle(Qt.RoundCap)
-    p.setPen(pen)
-    p.drawLine(QPointF(8, 10 / 3), QPointF(8, 38 / 3))
-    p.drawLine(QPointF(10 / 3, 8), QPointF(38 / 3, 8))
-    p.end()
-    return QIcon(pixmap)
-
 
 class _Panel(QWidget):
     """A titled side panel: a 32 px header row over a body."""
@@ -299,24 +285,151 @@ class _Panel(QWidget):
         outer.addLayout(self.body, 1)
 
 
+class _RenameDelegate(QStyledItemDelegate):
+    """Hands the typed name to the window instead of writing the row, so the rename is one undo step and an
+    empty name leaves the row as it was."""
+
+    def setModelData(self, editor, model, index):
+        tree = self.parent()
+        tree.renamed.emit(tree.itemFromIndex(index).data(0, Qt.UserRole), editor.text())
+
+    def eventFilter(self, editor, event):
+        # Opening an item can move window activation for a moment; the name field stays open through it and
+        # gets the focus back with the window.
+        if event.type() == QEvent.FocusOut and event.reason() == Qt.ActiveWindowFocusReason:
+            return False
+        return super().eventFilter(editor, event)
+
+
 class _ProjectTree(QTreeWidget):
     """The project tree. Items can be dragged out; the mime data lists the ids of the dragged nodes."""
 
     delete_requested = Signal()
     rename_requested = Signal()
+    empty_clicked = Signal()
+    renamed = Signal(object, str)
+
+    LINK_X = 6.5
 
     def __init__(self):
         super().__init__()
+        self.setItemDelegate(_RenameDelegate(self))
         self.setDragEnabled(True)
         self.setDragDropMode(QAbstractItemView.DragOnly)
         # The design pads the list 6 px above and below the rows.
         self.setViewportMargins(0, 6, 0, 6)
+        self.items_by_id = {}
+        self.work_folder_id = None
+        self.links = []
+
+    def set_marks(self, work_folder_id, links):
+        """Mark the working folder and draw a bracket from each (node id, linked ids) row to its linked rows."""
+        self.work_folder_id = work_folder_id
+        self.links = links
+        self.viewport().update()
 
     def drawRow(self, painter, option, index):
+        selected = self.selectionModel().isSelected(index)
+        node = self.itemFromIndex(index).data(0, Qt.UserRole)
+        if not selected and node is not None and node.id == self.work_folder_id:
+            painter.fillRect(QRect(0, option.rect.top(), self.viewport().width(), option.rect.height()),
+                             QColor(theme.ORANGE_BG))
         super().drawRow(painter, option, index)
         # QSS cannot draw a bar on one side of a row.
-        if self.selectionModel().isSelected(index):
+        if selected:
             painter.fillRect(QRect(0, option.rect.top(), 2, option.rect.height()), QColor(theme.ACCENT))
+
+    def icon_rect(self, item):
+        option = QStyleOptionViewItem()
+        self.initViewItemOption(option)
+        option.rect = self.visualItemRect(item)
+        index = self.indexFromItem(item)
+        self.itemDelegate().initStyleOption(option, index)
+        return self.style().subElementRect(QStyle.SE_ItemViewItemDecoration, option, self)
+
+    def link_x(self, rows):
+        """The x of the link line: just right of the icon center of the folder over the outermost row, or the
+        left margin for a row at the top."""
+        outer = min(rows, key=self._depth)
+        parent = outer.parent()
+        if parent is None:
+            return self.LINK_X
+        return self.icon_rect(parent).center().x() + 2.5
+
+    @staticmethod
+    def _depth(item):
+        depth, parent = 0, item.parent()
+        while parent is not None:
+            depth, parent = depth + 1, parent.parent()
+        return depth
+
+    def shown_item(self, item):
+        """The row that shows `item`: the item, or its outermost folded folder."""
+        shown, parent = item, item.parent()
+        while parent is not None:
+            if not parent.isExpanded():
+                shown = parent
+            parent = parent.parent()
+        return shown
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self.links:
+            return
+        p = QPainter(self.viewport())
+        p.setRenderHint(QPainter.Antialiasing)
+        pen = QPen(QColor(theme.ACCENT), 1.25)
+        pen.setCapStyle(Qt.RoundCap)
+        p.setPen(pen)
+        for node_id, linked_ids in self.links:
+            anchor = self.items_by_id.get(node_id)
+            if anchor is None:
+                continue
+            rows = [anchor]
+            for nid in linked_ids:
+                item = self.items_by_id.get(nid)
+                shown = self.shown_item(item) if item is not None else None
+                if shown is not None and all(shown is not r for r in rows):
+                    rows.append(shown)
+            if len(rows) < 2:
+                continue
+            x = self.link_x(rows)
+            icons = [self.icon_rect(r) for r in rows]
+            ys = [r.center().y() + 0.5 for r in icons]
+            p.drawLine(QPointF(x, min(ys)), QPointF(x, max(ys)))
+            for r, y in zip(icons, ys):
+                p.drawLine(QPointF(x, y), QPointF(r.left() - 1, y))
+        p.end()
+
+    def mousePressEvent(self, event):
+        if self.itemAt(event.position().toPoint()) is None:
+            self.empty_clicked.emit()
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        # One click already opens an item, so a double click renames it where it stands. Folders still open and
+        # close with their arrow.
+        item = self.itemAt(event.position().toPoint())
+        if item is None or event.button() != Qt.LeftButton or item.data(0, Qt.UserRole) is None:
+            super().mouseDoubleClickEvent(event)
+            return
+        self.start_rename(item)
+        self._skip_release = True
+        event.accept()
+
+    def mouseReleaseEvent(self, event):
+        # The release that ends a double click would count as a click and open the item, and the opened tab
+        # takes the focus that the name field needs.
+        if getattr(self, "_skip_release", False):
+            self._skip_release = False
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def start_rename(self, item):
+        item.setFlags(item.flags() | Qt.ItemIsEditable)
+        self.setCurrentItem(item)
+        self.editItem(item, 0)
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Delete and self.selectedItems():
@@ -584,23 +697,23 @@ class _EditorTabs(QTabWidget):
 
 
 class ProjectPanel(_Panel):
-    def __init__(self, add_actions, parent=None):
-        super().__init__("Project", parent, margins=(12, 12))
-        add = kit.icon_button(_plus_icon(), kit.tip_text("Add item", "", "Add a folder, book, graph, note or board"),
-                              size=24, icon_size=16)
-        add.setPopupMode(QToolButton.InstantPopup)
-        add.setAccessibleName("Add item")
-        menu = QMenu(add)
-        for action in add_actions:
-            menu.addAction(action)
-        add.setMenu(menu)
-        self.add_button = add
-        self.header.add_action(add)
+    def __init__(self, commands, add_ids, parent=None):
+        super().__init__("Project", parent, margins=(12, 8))
+        # The buttons sit flush, so they read as one group at the right end of the header.
+        group = QWidget()
+        row = QHBoxLayout(group)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+        self.add_buttons = [CommandButton(commands, cid, size=24, icon_size=16) for cid in add_ids]
+        for button in self.add_buttons:
+            row.addWidget(button)
+        self.header.add_action(group)
 
         self.tree = _ProjectTree()
         self.tree.setHeaderHidden(True)
         self.tree.setIconSize(QSize(16, 16))
-        self.tree.setIndentation(16)
+        # Wide enough that the link line has room between a folder's icon and the icons of its items.
+        self.tree.setIndentation(20)
         self.tree.setEditTriggers(QTreeWidget.NoEditTriggers)
         self.tree.setSelectionMode(QTreeWidget.ExtendedSelection)
         self.body.addWidget(self.tree)
@@ -1053,7 +1166,8 @@ class MainWindow(QMainWindow):
         self._badges = None
         self._overview = None
         self._overview_factory = None
-        self._overview_tree_item = None
+        self._work_folder = None
+        self._result_graph_ids = set()
         self._overview_on = False
         self._persist_window_state = False
         self._recent_menu = None
@@ -1258,8 +1372,6 @@ class MainWindow(QMainWindow):
     def register_overview(self, factory):
         """Use factory(window) -> QWidget as the Overview workspace. It is built when Overview is first turned on."""
         self._overview_factory = factory
-        if self._overview_tree_item is None:
-            self._add_overview_tree_item()
         self.commands.refresh()
 
     @property
@@ -1288,14 +1400,13 @@ class MainWindow(QMainWindow):
                     self._center.addWidget(self._overview)
                 self._overview_on = True
                 self._center.setCurrentWidget(self._overview)
-                if self._overview_tree_item is not None and hasattr(self, "_tree"):
-                    self._tree.setCurrentItem(self._overview_tree_item)
+                # No project item is open while the Overview fills the center.
+                if hasattr(self, "_tree"):
+                    self._tree.setCurrentItem(None)
+                    self._tree.clearSelection()
             else:
                 self._overview_on = False
                 self._center.setCurrentIndex(1 if any(a.count() for a in self.tab_areas) else 0)
-                if (self._overview_tree_item is not None and hasattr(self, "_tree")
-                        and self._tree.currentItem() is self._overview_tree_item):
-                    self._tree.setCurrentItem(None)
             # A detached window can cover the main window, and the user asked to see what it shows now.
             self.raise_()
             self.activateWindow()
@@ -1309,7 +1420,7 @@ class MainWindow(QMainWindow):
         self._badges = badges if badges else None
         self._tree.setIconSize(QSize(BADGE_PX + BADGE_GAP_PX + 16, 16) if self._badges is not None else QSize(16, 16))
         for item in self._tree_items.values():
-            item.setIcon(0, self._tree_icon(item.data(0, Qt.UserRole)))
+            item.setIcon(0, self._tree_icon(item.data(0, Qt.UserRole), item))
 
     @property
     def _tabs(self):
@@ -1352,8 +1463,7 @@ class MainWindow(QMainWindow):
             self._set_active(area)
         if widget is None:
             widget = self._create_editor(node)
-            kind = kind_of(node)
-            index = self._tabs.addTab(widget, theme.icon(_KINDS[kind][1]), node.name)
+            index = self._tabs.addTab(widget, theme.icon(self._icon_name(node)), node.name)
             self._tabs.setTabToolTip(index, node.name)
             self._open[node.id] = widget
             widget.setProperty("xyplane_item_id", node.id)
@@ -1738,9 +1848,31 @@ class MainWindow(QMainWindow):
     # Tree API
 
     def target_folder(self):
-        """The folder new items go into: the selected folder, the folder of the selected item, or the root."""
-        item = self._target_folder_item()
-        return self._project.root if item is None else item.data(0, Qt.UserRole)
+        """The folder new items go into: the working folder. Selecting a folder or an item in it makes that
+        folder the working folder; it stays when the selection goes away. Clicking the empty part of the tree
+        or an item at the top makes the root the working folder."""
+        folder = self._work_folder
+        item = self._tree_items.get(folder.id) if folder is not None else None
+        # A deleted folder, or one of a project that was closed, leaves the root.
+        if item is None or item.data(0, Qt.UserRole) is not folder:
+            return self._project.root
+        return folder
+
+    def folder_of(self, node):
+        """The folder that holds `node`, or the root."""
+        item = self._tree_items.get(node.id)
+        parent = item.parent() if item is not None else None
+        return self._project.root if parent is None else parent.data(0, Qt.UserRole)
+
+    def _on_tree_current_changed(self, current, _previous):
+        if current is None:
+            return
+        node = current.data(0, Qt.UserRole)
+        self._set_work_folder(node if isinstance(node, Folder) else self.folder_of(node))
+
+    def _set_work_folder(self, folder):
+        self._work_folder = None if folder is self._project.root else folder
+        self._update_tree_marks()
 
     def add_nodes(self, folder, nodes):
         """Append nodes to `folder` (None: the root) and show them in the tree. Not on the undo stack;
@@ -1781,28 +1913,12 @@ class MainWindow(QMainWindow):
         """Rebuild the tree from the project."""
         self._tree.clear()
         self._tree_items.clear()
-        self._overview_tree_item = None
         self._add_children(None, self._project.root)
-        if self._overview_factory is not None:
-            self._add_overview_tree_item()
-
-    def _add_overview_tree_item(self):
-        item = QTreeWidgetItem(["Overview"])
-        item.setIcon(0, theme.icon("Board"))
-        item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-        self._tree.addTopLevelItem(item)
-        self._overview_tree_item = item
 
     def _open_tree_item(self, item, _column):
-        if item is self._overview_tree_item:
-            self.set_overview(True)
-        else:
-            self.open_item(item.data(0, Qt.UserRole))
+        self.open_item(item.data(0, Qt.UserRole))
 
     def _on_tree_item_clicked(self, item, _column):
-        if item is self._overview_tree_item:
-            self.set_overview(True)
-            return
         if QApplication.keyboardModifiers() & (Qt.ControlModifier | Qt.ShiftModifier):
             return
         node = item.data(0, Qt.UserRole)
@@ -1939,15 +2055,10 @@ class MainWindow(QMainWindow):
             return self.open_item(nodes[0])
         return None
 
-    def rename_item(self, node, new_name=None):
-        """Rename a project tree node as one undo step. Prompts when `new_name` is None."""
+    def rename_item(self, node, new_name):
+        """Rename a project tree node as one undo step."""
         if node is None:
             return False
-        if new_name is None:
-            text, ok = QInputDialog.getText(self, "Rename", "Name:", text=node.name)
-            if not ok:
-                return False
-            new_name = text
         new_name = str(new_name).strip()
         if not new_name or new_name == node.name:
             return False
@@ -1956,8 +2067,14 @@ class MainWindow(QMainWindow):
         return True
 
     def rename_selected_item(self):
+        """Open the name of the one selected tree row for typing, as a double click does."""
         nodes = self._selected_tree_nodes()
-        return self.rename_item(nodes[0]) if len(nodes) == 1 else False
+        item = self._tree_items.get(nodes[0].id) if len(nodes) == 1 else None
+        if item is None:
+            return False
+        # From the right-click menu the menu still holds the focus now, and losing focus would close the field.
+        QTimer.singleShot(0, lambda: isValid(item) and self._tree.start_rename(item))
+        return True
 
     def duplicate_items(self, nodes):
         """Duplicate `nodes` into their parent folders as one undo step. Returns the created copies."""
@@ -2007,10 +2124,6 @@ class MainWindow(QMainWindow):
         if item is None:
             for cid in ("file.new_folder", "file.new_book", "file.new_graph", "file.new_board", "file.new_note"):
                 menu.addAction(self.commands.action(cid))
-            menu.popup(self._tree.viewport().mapToGlobal(pos))
-            return
-        if item is self._overview_tree_item:
-            menu.addAction("Open", lambda: self.set_overview(True))
             menu.popup(self._tree.viewport().mapToGlobal(pos))
             return
         if not item.isSelected():
@@ -2075,15 +2188,15 @@ class MainWindow(QMainWindow):
         r(Command("file.save", "Save", "Save", "Ctrl+S", "Save the project", self.save_project))
         r(Command("file.save_as", "Save As", "Save_As", "Ctrl+Shift+S",
                   "Save the project under a new name", self.save_project_as))
-        r(Command("file.new_folder", "New Folder", "Folder", "", "Add a folder to the project",
+        r(Command("file.new_folder", "New Folder", "New_Folder", "", "Add a folder to the project",
                   lambda: self.new_item("folder")))
         r(Command("file.new_book", "New Book", "New_Book", "Ctrl+B", "Add a data book to the project",
                   lambda: self.new_item("book")))
-        r(Command("file.new_graph", "New Graph", "Graph", "", "Add an empty graph to the project",
+        r(Command("file.new_graph", "New Graph", "New_Graph", "", "Add an empty graph to the project",
                   lambda: self.new_item("graph")))
         r(Command("file.new_board", "New Board", "New_Board", "", "Add a board to the project",
                   lambda: self.new_item("board")))
-        r(Command("file.new_note", "New Note", "Note", "", "Add a note to the project",
+        r(Command("file.new_note", "New Note", "New_Note", "", "Add a note to the project",
                   lambda: self.new_item("note")))
         r(Command("view.overview", "Overview", "Board", "", "See all graphs of the project on one screen",
                   self.toggle_overview, lambda: self._overview_factory is not None))
@@ -2130,7 +2243,7 @@ class MainWindow(QMainWindow):
         if tree is None:
             return []
         return [i.data(0, Qt.UserRole) for i in tree.selectedItems()
-                if i is not self._overview_tree_item and i.data(0, Qt.UserRole) is not None]
+                if i.data(0, Qt.UserRole) is not None]
 
     def _has_tree_selection(self):
         return bool(self._selected_tree_nodes())
@@ -2417,18 +2530,22 @@ class MainWindow(QMainWindow):
         self.add_toolbar_separator()
 
     def _build_body(self):
-        add_actions = [self.commands.action(c) for c in (
-            "file.new_folder", "file.new_book", "file.new_graph", "file.new_note", "file.new_board")]
-        self._project_panel = ProjectPanel(add_actions)
+        self._project_panel = ProjectPanel(self.commands, (
+            "file.new_folder", "file.new_book", "file.new_graph", "file.new_board"))
         self._tree = self._project_panel.tree
         self._tree.itemActivated.connect(self._open_tree_item)
-        self._tree.itemDoubleClicked.connect(self._open_tree_item)
         self._tree.itemClicked.connect(self._on_tree_item_clicked)
         self._tree.delete_requested.connect(self.delete_selected_items)
         self._tree.rename_requested.connect(self.rename_selected_item)
+        self._tree.renamed.connect(self.rename_item)
         self._tree.itemSelectionChanged.connect(self.commands.refresh)
-        self._tree.itemSelectionChanged.connect(self._update_tree_relation_highlights)
-        self.project_changed.connect(self._update_tree_relation_highlights)
+        self._tree.items_by_id = self._tree_items
+        for signal in (self._tree.itemExpanded, self._tree.itemCollapsed):
+            signal.connect(lambda item: item.setIcon(0, self._tree_icon(item.data(0, Qt.UserRole), item)))
+        self._tree.currentItemChanged.connect(self._on_tree_current_changed)
+        self._tree.empty_clicked.connect(lambda: self._set_work_folder(self._project.root))
+        self._tree.itemSelectionChanged.connect(self._update_tree_marks)
+        self.project_changed.connect(self._update_tree_marks)
         self._tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self._tree.customContextMenuRequested.connect(self._tree_menu)
         self._assistant = AssistantPanel()
@@ -2632,8 +2749,7 @@ class MainWindow(QMainWindow):
         item.setData(0, Qt.UserRole, node)
         if parent_item is None:
             if index is None:
-                index = (self._tree.indexOfTopLevelItem(self._overview_tree_item) if self._overview_tree_item
-                         else self._tree.topLevelItemCount())
+                index = self._tree.topLevelItemCount()
             self._tree.insertTopLevelItem(index, item)
         elif index is None:
             parent_item.addChild(item)
@@ -2642,41 +2758,59 @@ class MainWindow(QMainWindow):
         self._tree_items[node.id] = item
         return item
 
-    def _tree_icon(self, node):
-        base = theme.icon(_KINDS[kind_of(node)][1])
+    def _icon_name(self, node):
+        # A graph that an analysis made draws its curve red, the colour of analysis previews.
+        if isinstance(node, Graph) and node.id in self._result_graph_ids:
+            return "Result_Graph"
+        return _KINDS[kind_of(node)][1]
+
+    def _find_result_graph_ids(self):
+        ids = set()
+        for node in iter_nodes(self._project.root):
+            if isinstance(node, (Graph, Book)):
+                store = node.settings if isinstance(node, Graph) else node.meta
+                ids.update((r.get("outputs") or {}).get("graph") for r in store.get("analyses", []))
+        ids.discard(None)
+        return ids
+
+    def _tree_icon(self, node, item=None):
+        open_folder = isinstance(node, Folder) and item is not None and item.isExpanded() and item.childCount() > 0
+        base = theme.icon("Folder_Open" if open_folder else self._icon_name(node))
         if self._badges is None:
             return base
         return _badge_icon(base, self._badges.get(node.id))
 
-    def _target_folder_item(self):
-        """The tree item a new item goes into: the selected folder, or the folder of the selected item."""
-        item = self._tree.currentItem()
-        if item is None:
-            return None
-        if isinstance(item.data(0, Qt.UserRole), Folder):
-            return item
-        return item.parent()
-
-    def _update_tree_relation_highlights(self, *_):
+    def _update_tree_marks(self, *_):
+        """Mark the working folder, and link each selected book to its graphs and each selected graph to its
+        books."""
         if not hasattr(self, "_tree"):
             return
-        for item in self._tree_items.values():
-            item.setBackground(0, QBrush())
         selected = self._selected_tree_nodes()
-        if not selected:
-            return
         selected_ids = {n.id for n in selected}
-        related_ids = set()
+        links = []
         for node in selected:
             if isinstance(node, Book):
-                related_ids.update(g.id for g in graphs_using_book(self._project, node))
+                linked = graphs_using_book(self._project, node)
             elif isinstance(node, Graph):
-                related_ids.update(b.id for b in books_used_by_graph(self._project, node))
-        highlight = QBrush(QColor(theme.ACCENT_BG))
-        for nid in related_ids - selected_ids:
-            item = self._tree_items.get(nid)
-            if item is not None:
-                item.setBackground(0, highlight)
+                linked = books_used_by_graph(self._project, node)
+            else:
+                continue
+            ids = [n.id for n in linked if n.id not in selected_ids]
+            if ids:
+                links.append((node.id, ids))
+        # A folder looks open only while it shows items, and a graph turns red once an analysis owns it, so
+        # both icons follow each change.
+        self._result_graph_ids = self._find_result_graph_ids()
+        for item in self._tree_items.values():
+            node = item.data(0, Qt.UserRole)
+            if isinstance(node, (Folder, Graph)):
+                item.setIcon(0, self._tree_icon(node, item))
+            editor = self._open.get(node.id) if isinstance(node, Graph) else None
+            area = self._area_of(editor) if editor is not None else None
+            if area is not None:
+                area.setTabIcon(area.indexOf(editor), theme.icon(self._icon_name(node)))
+        work = self.target_folder()
+        self._tree.set_marks(None if work is self._project.root else work.id, links)
 
     def next_name(self, label):
         return self._unique_name(label, {n.name for n in iter_nodes(self._project.root)})

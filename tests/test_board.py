@@ -898,29 +898,15 @@ def test_overview_toggle_lists_all_graphs_and_returns_to_the_tab(window):
     assert window.current_editor() is tab and window._center.currentWidget() is window._tab_split
 
 
-def test_tree_overview_is_a_view_and_survives_project_reload(window, tmp_path):
-    editor = window.open_item(window.board)
+def test_tree_lists_only_project_items_not_the_overview(window, tmp_path):
     tree = window._tree
-    item = window._overview_tree_item
-    count = window.undo_stack.count()
-    tree.setCurrentItem(item)
-    tree.itemClicked.emit(item, 0)
-    assert window.overview_active and editor in window.all_editors()
-    assert not window.commands.action("tree.delete").isEnabled()
-    assert not window.delete_selected_items() and window.undo_stack.count() == count
-    graph = window.graphs[0]
-    assert dragged_node_ids(tree.mimeData([item, window._tree_items[graph.id]])) == [graph.id]
-    window.set_overview(False)
-    assert window.current_editor() is editor
+    names = [tree.topLevelItem(i).text(0) for i in range(tree.topLevelItemCount())]
+    assert "Overview" not in names
+    assert all(tree.topLevelItem(i).data(0, Qt.UserRole) is not None for i in range(tree.topLevelItemCount()))
     path = tmp_path / "board.xyp"
     assert window.save_project(path)
-    assert all(node.name != "Overview" for node in xypfile.load(path).root.children)
     assert window.open_project(path)
-    item = window._overview_tree_item
-    assert tree.topLevelItem(tree.topLevelItemCount() - 1) is item
-    tree.itemActivated.emit(item, 0)
-    assert window.overview_active and not window.all_editors()
-
+    assert tree.topLevelItemCount() == len(window.project.root.children)
 
 def test_overview_works_without_open_tabs_and_open_item_leaves_it(window):
     window.set_overview(True)

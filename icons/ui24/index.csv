@@ -1,8 +1,14 @@
 category,id,ko,file
 Project Tree,Folder,폴더,Folder.svg
+Project Tree,Folder Open,열린 폴더,Folder_Open.svg
+Project Tree,New Folder,새 폴더,New_Folder.svg
+Project Tree,New Graph,새 그래프,New_Graph.svg
+Project Tree,New Note,새 메모,New_Note.svg
 Project Tree,Book,Book,Book.svg
 Project Tree,Graph,그래프,Graph.svg
+Project Tree,Result Graph,결과 그래프,Result_Graph.svg
 Project Tree,Board,보드,Board.svg
+Project Tree,Result,분석 결과,Result.svg
 Project Tree,Note,메모,Note.svg
 File,New Project,새 프로젝트,New_Project.svg
 File,Open,열기,Open.svg

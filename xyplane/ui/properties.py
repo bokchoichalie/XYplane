@@ -15,8 +15,8 @@ import numpy as np
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout, QMenu, QPushButton, QScrollArea, QSizePolicy, QToolButton,
-    QVBoxLayout, QWidget, QWidgetAction,
+    QAbstractItemView, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout, QMenu, QPushButton, QScrollArea, QSizePolicy,
+    QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QWidgetAction,
 )
 
 from xyplane.plot import layout as plot_layout
@@ -762,6 +762,64 @@ class _Section(QWidget):
         return w
 
 
+class SeriesList(QTreeWidget):
+    """The series of a graph with a check each: clearing a check hides the series, setting it shows it again.
+    With several layers the series sit under their layer."""
+
+    MAX_ROWS = 6
+
+    def __init__(self, editor):
+        super().__init__()
+        self.editor = editor
+        self.setAccessibleName("Series")
+        self.setColumnCount(2)
+        self.setHeaderHidden(True)
+        self.setSelectionMode(QAbstractItemView.NoSelection)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setIndentation(16)
+        self.setObjectName("SeriesList")
+        self.setStyleSheet(f"QTreeWidget#SeriesList {{ border: 1px solid {theme.LINE2}; border-radius: 4px; }}")
+        self._key = None
+        self.itemChanged.connect(self._on_changed)
+
+    def load(self, rows, grouped):
+        """`rows` lists (series index, Y column short name, label, layer, hidden)."""
+        key = (tuple(rows), grouped)
+        if key == self._key:
+            return
+        self._key = key
+        self.blockSignals(True)
+        self.clear()
+        layers = {}
+        for index, short, label, layer, hidden in rows:
+            parent = self
+            if grouped:
+                parent = layers.get(layer)
+                if parent is None:
+                    parent = layers[layer] = QTreeWidgetItem(self, [f"Layer {layer + 1}"])
+                    parent.setFlags(Qt.ItemIsEnabled)
+                    parent.setFirstColumnSpanned(True)
+            # The short name comes first, as in the sheet header, so two series with the same label differ.
+            item = QTreeWidgetItem(parent, [short, label if label != short else ""])
+            item.setData(0, Qt.UserRole, index)
+            item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable)
+            item.setCheckState(0, Qt.Unchecked if hidden else Qt.Checked)
+            item.setForeground(0, QColor(theme.TEXT2))
+            if hidden:
+                item.setForeground(1, QColor(theme.TEXT2))
+        self.setRootIsDecorated(grouped)
+        self.expandAll()
+        self.resizeColumnToContents(0)
+        self.blockSignals(False)
+        shown = len(rows) + len(layers)
+        self.setFixedHeight(min(shown, self.MAX_ROWS) * self.sizeHintForRow(0) + 2 if shown else 0)
+
+    def _on_changed(self, item, _column):
+        index = item.data(0, Qt.UserRole)
+        if index is not None:
+            self.editor.set_series_hidden(index, item.checkState(0) == Qt.Unchecked)
+
+
 class PropertiesPanel(QWidget):
     """The widget shown in the PROPERTIES panel for one graph tab."""
 
@@ -791,6 +849,9 @@ class PropertiesPanel(QWidget):
         self.selection.setFont(font)
         self.selection.currentIndexChanged.connect(self._on_selection_picked)
         top_layout.addWidget(StackedField("Selection", self.selection))
+        self.series_list = SeriesList(editor)
+        self.series_field = StackedField("Series", self.series_list)
+        top_layout.addWidget(self.series_field)
         self.path = ElidedLabel(color=theme.TEXT2, px=11)
         top_layout.addWidget(self.path)
         self.chips = SectionGrid()
@@ -836,6 +897,7 @@ class PropertiesPanel(QWidget):
             for label, _ in targets:
                 self.selection.addItem(label)
             self.selection.blockSignals(False)
+        self._load_series_list(targets)
         i = next((n for n, (_, t) in enumerate(self._targets) if t == ed.target), -1)
         if i != self.selection.currentIndex():
             self.selection.blockSignals(True)
@@ -873,6 +935,20 @@ class PropertiesPanel(QWidget):
         if t[0] == "axis":
             return f"Layer {st.split_axis(t[1])[0] + 1}"
         return "Layer 1"
+
+    def _load_series_list(self, targets):
+        series = self.editor.graph.settings.get("series", [])
+        labels = {t[1]: label.split(": ", 1)[-1] for label, t in targets if t[0] == "series"}
+        index = ColumnIndex(self.editor.project)
+        rows = []
+        for i, s in enumerate(series):
+            if st.in_view(self.editor.graph.settings, s):
+                ycol = resolve(s, self.editor.project, index)[3]
+                short = ycol.name if ycol is not None else s.get("y", "")
+                rows.append((i, short, labels.get(i, s.get("name") or short), self._layer_of_series(s),
+                             bool(s.get("hidden"))))
+        self.series_list.load(rows, len({r[3] for r in rows}) > 1)
+        self.series_field.setVisible(bool(rows))
 
     def _layer_of_series(self, ser):
         """The layer a series is drawn on: 0 unless the graph has a layout."""

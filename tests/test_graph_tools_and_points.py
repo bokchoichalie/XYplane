@@ -248,7 +248,7 @@ def test_tool_returns_to_pointer_on_outside_click_or_right_click(graph_setup, qa
     # Right-clicking inside the plot frame resets tool back to pointer and suppresses context menu.
     inside = ed.view.to_widget(ed.scene.frame.center()).toPoint()
     menu_calls = []
-    monkeypatch.setattr(ed.view, "build_context_menu", lambda target: menu_calls.append(target))
+    monkeypatch.setattr(ed.view, "build_context_menu", lambda target, *_: menu_calls.append(target))
 
     ed.set_tool("pan_scale")
     QTest.mousePress(ed.view, Qt.RightButton, Qt.NoModifier, inside)

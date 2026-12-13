@@ -308,10 +308,10 @@ def test_status_bar_shows_project_filename_and_overview_syncs_tree(window, tmp_p
     assert window.save_project(path)
     assert window.status_items.file_label.text() == "sample.xyp"
 
+    window._tree.setCurrentItem(window._tree.topLevelItem(0))
+    assert window._tree.selectedItems()
     window.set_overview(True)
-    assert window._tree.currentItem() is window._overview_tree_item
-    window.set_overview(False)
-    assert window._tree.currentItem() is not window._overview_tree_item
+    assert window._tree.currentItem() is None and not window._tree.selectedItems()
 
 
 def test_zoom_group_is_the_kit_cluster_and_fit_stays_marked_until_the_zoom_changes(window):

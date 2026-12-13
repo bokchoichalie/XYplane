@@ -112,6 +112,23 @@ def test_create_graph_sets_series_and_opens_tab(window):
     assert len(window.current_editor().scene.series) == 2
 
 
+def test_create_graph_puts_the_graph_in_the_folder_of_its_book(qapp):
+    x = np.linspace(0, 10, 11)
+    book = Book("Book1", [Sheet("Sheet1", [Column("A", x, role="X"), Column("B", x ** 2)])])
+    raw, other = Folder("Raw data", [book]), Book("Other")
+    w = MainWindow(Project(Folder("Project", [raw, other])))
+    w.register_editor("book", lambda item, win: FakeSheetEditor(item))
+    install(w)
+    try:
+        w._tree.setCurrentItem(w._tree_items[other.id])
+        assert w.target_folder() is w.project.root
+        sheet = book.sheets[0]
+        graph = create_graph(w, book, sheet, sheet.columns, "line")
+        assert graph in raw.children and graph not in w.project.root.children
+    finally:
+        w.setWindowModified(False)
+        w.close()
+
 def test_create_graph_error_attaches_to_nearest_previous_y(window):
     sh = window.sheet
     graph = create_graph(window, window.book, sh, [sh.columns[1], sh.columns[2], sh.columns[3]], "line")
@@ -285,22 +302,74 @@ def test_copy_and_paste_graph_format_between_graphs(window):
     assert dst.settings["series"][0]["y"] == "B" and dst.settings["series"][1]["y"] == "C"
 
 
+def menu_actions(menu):
+    return {a.text(): a for a in menu.actions() if not a.isSeparator()}
+
+
+def test_graph_right_click_menus_act_on_their_target(window, monkeypatch):
+    g = graph_with_series(window, "B", "C")
+    ed = open_graph(window, g)
+    stack = window.undo_stack
+    stack.clear()
+
+    menu = menu_actions(ed.view.build_context_menu(("series", 0)))
+    menu["Hide Series"].trigger()
+    assert g.settings["series"][0]["hidden"] is True and stack.count() == 1
+
+    menu = menu_actions(ed.view.build_context_menu(("frame",), QPointF(100, 80)))
+    assert list(menu) == ["Rescale All", "Show All Series", "Add Text", "Copy Image", "Export…"]
+    assert menu["Show All Series"].isEnabled()
+    menu["Show All Series"].trigger()
+    assert all("hidden" not in s for s in g.settings["series"])
+    assert not menu_actions(ed.view.build_context_menu(("page",), QPointF(5, 5)))["Show All Series"].isEnabled()
+    menu["Add Text"].trigger()
+    ann = g.settings["annotations"][-1]
+    assert ann["type"] == "text" and ann["x_mm"] == pytest.approx(100 / st.PT_PER_MM)
+    assert ed.view._edit is not None
+    ed.view.end_text_edit(commit=False)
+
+    menu = menu_actions(ed.view.build_context_menu(("annot", ann["id"])))
+    assert list(menu) == ["Edit Text", "Delete"]
+    ed.select(("annot", ann["id"]))
+    menu["Delete"].trigger()
+    assert not any(a["id"] == ann["id"] for a in g.settings.get("annotations", []))
+
+    g.settings.setdefault("layers", [{}])[0].update(y_range=[0, 5], y_step=1)
+    menu = menu_actions(ed.view.build_context_menu(("axis", "y")))
+    assert list(menu) == ["Rescale Axis", "Rescale All", "Show Grid", "Hide Axis"]
+    assert not menu["Show Grid"].isChecked()
+    menu["Rescale Axis"].trigger()
+    assert "y_range" not in g.settings["layers"][0] and "y_step" not in g.settings["layers"][0]
+    menu["Show Grid"].trigger()
+    assert g.settings["layers"][0]["y_grid_major"] is True
+    assert menu_actions(ed.view.build_context_menu(("axis", "y")))["Show Grid"].isChecked()
+    menu["Hide Axis"].trigger()
+    assert [g.settings["layers"][0][f"y_{k}"] for k in ("line", "ticks", "labels")] == [False, False, False]
+
+    g.settings["legend"] = {"hidden": [1]}
+    menu = menu_actions(ed.view.build_context_menu(("legend",)))
+    assert list(menu) == ["Hide Legend", "Show All Entries"] and menu["Show All Entries"].isEnabled()
+    menu["Show All Entries"].trigger()
+    assert "hidden" not in g.settings["legend"]
+    menu["Hide Legend"].trigger()
+    assert g.settings["legend"]["show"] is False
+
+
 def test_series_style_clipboard_is_separate_from_graph_format(window):
     g = graph_with_series(window, "B", "C")
     g.settings["series"][0]["style"] = {"color": "#AA0000", "marker": "circle"}
     g.settings["series"][0]["kind"] = "scatter"
     ed = open_graph(window, g)
     props_mod.copy_graph_format(ed, "style")
-    menu = ed.view.build_context_menu(("series", 0))
-    labels = [a.text() for a in menu.actions()]
-    assert labels == ["Copy Series Style", "Paste Series Style"]
-    assert not menu.actions()[1].isEnabled()
-    menu.actions()[0].trigger()
+    menu = menu_actions(ed.view.build_context_menu(("series", 0)))
+    assert list(menu) == ["Hide Series", "Copy Series Style", "Paste Series Style"]
+    assert not menu["Paste Series Style"].isEnabled()
+    menu["Copy Series Style"].trigger()
     assert props_mod.clipboard.series_style == {"color": "#AA0000", "marker": "circle"}
     assert props_mod.clipboard.graph_format["scope"] == "style"
-    menu2 = ed.view.build_context_menu(("series", 1))
-    assert menu2.actions()[1].isEnabled()
-    menu2.actions()[1].trigger()
+    menu2 = menu_actions(ed.view.build_context_menu(("series", 1)))
+    assert menu2["Paste Series Style"].isEnabled()
+    menu2["Paste Series Style"].trigger()
     assert g.settings["series"][1]["style"] == {"color": "#AA0000", "marker": "circle"}
     assert g.settings["series"][1]["kind"] == "scatter"
     window.undo_stack.undo()
@@ -1572,6 +1641,32 @@ def test_old_symbol_and_line_values_show_as_the_nearest_new_item(window):
     assert props.section("Fill").field("Pattern").currentData() == "grid"
     # The file still holds what it held until the user changes the value.
     assert graph.settings["series"][0]["style"]["marker_fill"] == "hollow"
+
+
+def test_series_list_hides_and_shows_a_series_in_one_undo_step(window, tmp_path):
+    graph = graph_with_series(window, "B", "C")
+    ed = open_graph(window, graph)
+    window.undo_stack.clear()
+    lst = ed.properties.series_list
+    rows = [lst.topLevelItem(i) for i in range(lst.topLevelItemCount())]
+    assert [(r.text(0), r.text(1)) for r in rows] == [("B", ""), ("C", "")]
+    assert all(r.checkState(0) == Qt.Checked for r in rows)
+    assert ed.properties.series_field.isVisible() and not lst.rootIsDecorated()
+    rows[0].setCheckState(0, Qt.Unchecked)
+    assert graph.settings["series"][0]["hidden"] is True
+    assert [ss.name for ss in ed.scene.series] == ["C"] and window.undo_stack.count() == 1
+    row = lst.topLevelItem(0)
+    assert row.text(0) == "B" and row.checkState(0) == Qt.Unchecked
+    assert [label for label, _ in ed.targets()][-2:] == ["Series 1: B", "Series 2: C"]
+    path = tmp_path / "hidden.xyp"
+    assert window.save_project(path)
+    loaded = xypfile.load(path)
+    again = next(n for n in loaded.root.children if n.id == graph.id)
+    assert again.settings["series"][0]["hidden"] is True
+    window.undo_stack.undo()
+    assert "hidden" not in graph.settings["series"][0]
+    assert [ss.name for ss in ed.scene.series] == ["B", "C"]
+    assert lst.topLevelItem(0).checkState(0) == Qt.Checked
 
 
 def test_series_settings_survive_save_and_open(window, tmp_path):

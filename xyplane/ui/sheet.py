@@ -1328,15 +1328,16 @@ class SheetEditor(QWidget):
     # Sheets
 
     def _sync_tabs(self):
-        names = [s.name for s in self.book.sheets]
-        self.sheet_index = max(0, min(self.sheet_index, len(names) - 1))
-        shown = [self.tabs.tabText(i) for i in range(self.tabs.count())]
+        # A sheet that an analysis wrote shows the Result icon, so results stand out from the data sheets.
+        tabs = [(s.name, "Result" if s.origin else "") for s in self.book.sheets]
+        self.sheet_index = max(0, min(self.sheet_index, len(tabs) - 1))
+        shown = [(self.tabs.tabText(i), self.tabs.tabIconName(i)) for i in range(self.tabs.count())]
         self.tabs.blockSignals(True)
-        if shown != names:
+        if shown != tabs:
             while self.tabs.count():
                 self.tabs.removeTab(0)
-            for name in names:
-                self.tabs.addTab(name)
+            for name, icon in tabs:
+                self.tabs.addTab(name, icon)
         self.tabs.setCurrentIndex(self.sheet_index)
         self.tabs.blockSignals(False)
 

@@ -247,6 +247,7 @@ QTreeWidget {
     background: %(work)s;
     border: 0;
     outline: 0;
+    show-decoration-selected: 1;
 }
 QTreeWidget::item {
     height: 24px;

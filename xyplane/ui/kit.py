@@ -403,7 +403,7 @@ class SheetTab(KitButton):
 
     def __init__(self, text, parent=None):
         look = Look(bg="transparent", hover=HOVER_BG, pressed="", fg=theme.TEXT2, on_fg=theme.INK,
-                    weight=NORMAL, on_weight=SEMIBOLD, pad=12)
+                    weight=NORMAL, on_weight=SEMIBOLD, pad=12, icon=14, gap=5)
         super().__init__(text, look=look, height=26, parent=parent)
         self.setCheckable(True)
         self.setAutoExclusive(True)

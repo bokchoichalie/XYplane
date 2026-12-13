@@ -428,6 +428,10 @@ def build_scene(graph, project):
     for i, s in enumerate(eff["series"]):
         if layout is None and int(s.get("layer", 0) or 0) != 0:
             continue
+        # A hidden series leaves the drawing, the legend and the automatic axis range. Colors and symbols follow
+        # the series index, so the other series keep theirs.
+        if s.get("hidden"):
+            continue
         d = resolve_series(index, s)
         if d is None:
             continue

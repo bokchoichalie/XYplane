@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QInputDialog, QLineEdit,
 from xyplane import plot, prefs
 from xyplane.model import Graph, legend_text
 from xyplane.plot.render import highlight_series, mark_positions, overlay_axes, tilt_limits, view_3d_numbers
+from xyplane.plot.data import ColumnIndex
 from xyplane.plot.export import pixel_size
 from xyplane.plot import scale as axis_scale
 from xyplane.plot import settings as st
@@ -583,24 +584,66 @@ class GraphView(QWidget):
             self._cancel_context_menu = False
             event.accept()
             return
-        target = self.editor.scene.hit_test(self.to_page(QPointF(event.pos())))
+        page_pt = self.to_page(QPointF(event.pos()))
+        target = self.editor.scene.hit_test(page_pt)
         if target is None:
             return
         self.editor.select(target)
-        menu = self.build_context_menu(target)
+        menu = self.build_context_menu(target, page_pt)
         if menu is not None:
             menu.exec(event.globalPos())
 
-    def build_context_menu(self, target):
+    def build_context_menu(self, target, page_pt=None):
+        """The right-click menu of `target`. `page_pt` is where a new text goes."""
         ed = self.editor
+        settings = ed.graph.settings
         menu = QMenu(self)
-        if target[0] == "series":
+        kind = target[0]
+        if kind == "series":
+            menu.addAction("Hide Series").triggered.connect(lambda: ed.set_series_hidden(target[1], True))
+            menu.addSeparator()
             menu.addAction("Copy Series Style").triggered.connect(lambda: copy_series_style(ed, target[1]))
             paste = menu.addAction("Paste Series Style")
             paste.setEnabled(clipboard.series_style is not None)
             paste.triggered.connect(lambda: paste_series_style(ed, target[1]))
-        elif target[0] == "annot":
+        elif kind == "annot":
+            ann = ed.annotation(target[1])
+            if ann.get("type") == "text":
+                menu.addAction("Edit Text").triggered.connect(lambda: self.begin_text_edit(target[1]))
             menu.addAction("Delete").triggered.connect(ed.delete_selected)
+        elif kind == "axis":
+            layer, base = st.split_axis(target[1])
+            path = lambda key: ("layers", layer, f"{base}_{key}")
+            menu.addAction("Rescale Axis").triggered.connect(lambda: ed.edit(
+                "Rescale axis", lambda s: [st.set_path(s, path(k), st.DELETE) for k in ("range", "step")]))
+            menu.addAction("Rescale All").triggered.connect(lambda: ed.rescale())
+            menu.addSeparator()
+            grid = menu.addAction("Show Grid")
+            grid.setCheckable(True)
+            grid.setChecked(bool(st.get_path(settings, path("grid_major"), False)))
+            grid.triggered.connect(lambda on: ed.set_value(path("grid_major"), on, "Show grid" if on else "Hide grid"))
+            menu.addAction("Hide Axis").triggered.connect(lambda: ed.edit(
+                "Hide axis", lambda s: [st.set_path(s, path(k), False) for k in ("line", "ticks", "labels")]))
+        elif kind == "legend":
+            menu.addAction("Hide Legend").triggered.connect(
+                lambda: ed.set_value(("legend", "show"), False, "Hide legend"))
+            entries = menu.addAction("Show All Entries")
+            entries.setEnabled(bool(st.get_path(settings, ("legend", "hidden"))))
+            entries.triggered.connect(lambda: ed.set_value(("legend", "hidden"), st.DELETE, "Show all legend entries"))
+        elif kind in ("frame", "page"):
+            menu.addAction("Rescale All").triggered.connect(lambda: ed.rescale())
+            hidden = any(s.get("hidden") for s in settings.get("series", []))
+            show = menu.addAction("Show All Series")
+            show.setEnabled(hidden)
+            show.triggered.connect(lambda: ed.edit("Show all series", lambda s: [
+                st.set_path(s, ("series", i, "hidden"), st.DELETE) for i in range(len(s.get("series", [])))]))
+            if page_pt is not None:
+                text = menu.addAction("Add Text")
+                text.triggered.connect(lambda: self.begin_text_edit(ed.add_annotation(
+                    "text", x_mm=page_pt.x() / st.PT_PER_MM, y_mm=page_pt.y() / st.PT_PER_MM)))
+            menu.addSeparator()
+            menu.addAction("Copy Image").triggered.connect(ed.copy_image)
+            menu.addAction("Export…").triggered.connect(ed.export_dialog)
         else:
             return None
         return menu
@@ -769,10 +812,15 @@ class GraphEditor(QWidget):
                   if st.in_view(self.graph.settings, s)]
         if len(layer0) >= 2:
             out.append(("All series", ("all_series",)))
+        index = None
         for i, s in layer0:
             ss = scene.series_by_index(i)
             # A Line Series draws one curve for each label, so its first curve's name is not the series name.
             column = ss.data.ycol if ss is not None and ss.data is not None else None
+            if column is None and s.get("hidden"):
+                # A hidden series has no curve; its Y column gives the same name it has when shown.
+                index = index or ColumnIndex(self.project)
+                column = index.by_id.get(s.get("y_id"))
             name = s.get("name") or (legend_text(column) if column is not None
                                      else ss.name if ss else s.get("y", ""))
             out.append((f"Series {i + 1}: {name}", ("series", i)))
@@ -823,6 +871,15 @@ class GraphEditor(QWidget):
             return False
         path = tuple(path)
         return self.edit(text, lambda s: st.set_path(s, path, value), key if key is not None else ("set",) + path)
+
+    def set_series_hidden(self, index, hidden):
+        """Hide or show one series as one undo step. The series stays in the graph with its settings."""
+        series = self.graph.settings.get("series", [])
+        if not 0 <= index < len(series):
+            return False
+        name = series[index].get("name") or series[index].get("y") or f"series {index + 1}"
+        return self.set_value(("series", index, "hidden"), True if hidden else st.DELETE,
+                              f"{'Hide' if hidden else 'Show'} {name}", key=("hide", index, hidden))
 
     def set_ranges(self, ranges):
         """`ranges` maps axis names ("x", "y", "y2", ...) to [low, high]."""
@@ -1222,7 +1279,8 @@ def create_graph(window, book, sheet, columns, kind="line+symbol", *, picker_id=
     if font != "Arial":
         settings.setdefault("text", {}).setdefault("family", font)
     graph = Graph(window.next_name("Graph"), settings)
-    window.push_add_nodes([graph], f"Plot {graph.name}")
+    # A graph sits next to the book its data comes from, whatever folder the tree has selected.
+    window.push_add_nodes([graph], f"Plot {graph.name}", folder=window.folder_of(book))
     window.open_item(graph)
     recent_id = picker_id or KIND_TO_PICKER.get(kind)
     if recent_id:

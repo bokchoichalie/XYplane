@@ -2,7 +2,7 @@ import math
 import sys
 from pathlib import Path
 
-C = {"frame": "#8A9BB2", "ink": "#0B2242", "data": "#0992AA", "accent": "#FF6D1A"}
+C = {"frame": "#8A9BB2", "ink": "#0B2242", "data": "#0992AA", "accent": "#FF6D1A", "result": "#B42318"}
 TICKS_X = "M16 40v-2M24 40v-2M32 40v-2M40 40v-2"
 TICKS_Y = "M8 32h2M8 24h2M8 16h2"
 

@@ -127,8 +127,14 @@ class SheetTabs(QWidget):
     def tabText(self, index):
         return self._tabs[index].text() if 0 <= index < len(self._tabs) else ""
 
-    def addTab(self, text):
+    def tabIconName(self, index):
+        return self._tabs[index].icon_name if 0 <= index < len(self._tabs) else ""
+
+    def addTab(self, text, icon=""):
         tab = _Tab(text, self)
+        tab.icon_name = icon
+        if icon:
+            tab.setIcon(theme.icon(icon))
         tab.toggled.connect(lambda on, t=tab: self._on_toggled(t, on))
         tab.doubleClicked.connect(lambda t=tab: self.tabBarDoubleClicked.emit(self._tabs.index(t)))
         self._tabs.append(tab)

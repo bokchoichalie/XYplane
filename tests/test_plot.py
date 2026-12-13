@@ -157,6 +157,18 @@ def test_scene_ranges_titles_and_legend(project):
     assert (scene.axes["x"].lo, scene.axes["x"].hi) == (2, 4) and scene.axes["x"].title == "My X"
 
 
+def test_hidden_series_leaves_drawing_legend_and_range_but_keeps_colors(project):
+    shown = plot.build_scene(graph_of(series(), series(y="C")), project)
+    color_c = next(ss.style["color"] for ss in shown.series if ss.name == "C")
+    scene = plot.build_scene(graph_of(series(hidden=True), series(y="C")), project)
+    assert [ss.name for ss in scene.series] == ["C"]
+    assert [r[0].name for r in scene.legend.rows] == ["C"]
+    # C alone runs from 0 to about 31.6, so the automatic Y range drops from -20..120 to fit it.
+    assert (scene.axes["y"].lo, scene.axes["y"].hi) == (-5.0, 35.0)
+    assert scene.series[0].style["color"] == color_c
+    assert scene.series_by_index(0) is None and scene.series_by_index(1) is scene.series[0]
+
+
 def test_default_frame_matches_design(project):
     scene = plot.build_scene(graph_of(series()), project)
     mm = st.PT_PER_MM

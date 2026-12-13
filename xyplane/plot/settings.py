@@ -5,8 +5,9 @@ Keys (all optional, missing keys take the defaults below):
   frame {left_mm, top_mm, width_mm, height_mm, line_width, color}
   text {family, tick_pt, title_pt, color}      ticks {major_pt, minor_pt, width_pt, label_gap_pt}
   legend {show, place, font_pt, line_width}
-  series [{book, sheet, x, y, y_err, x_id, y_id, y_err_id, kind, style{}, name, layer,
+  series [{book, sheet, x, y, y_err, x_id, y_id, y_err_id, kind, style{}, name, layer, hidden,
            y2, y2_id (Fill Between, Floating Column), label, label_id (Line Series)}]
+    `hidden` True keeps the series in the graph but does not draw it. Missing is shown.
   all_series {kind, style{}, colors[hex], symbols[{marker, fill, pattern}], lines[dash], borders[dash]}
     Values for every series.
     A series' own style wins; the lists are used by series position and start again at the end.
