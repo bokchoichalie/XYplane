@@ -191,7 +191,8 @@ def _run_basquin(inp, p):
     graph = {"name": "S-N curve", "x_title": "Cycles to failure", "y_title": "Stress", "x_scale": "log10",
              "y_scale": "log10", "series": series}
     return Result(tables, note=f"Basquin S-N fit, {dict(_BASQUIN)[p['method']].lower()}; "
-                               f"curve at failure probability {p['prob']:g}", graph=graph)
+                               f"curve at failure probability {p['prob']:g}", graph=graph,
+                  starts=("Parameter", "Failure Cycles", "Runout Cycles", "Curve Cycles"))
 
 
 _BASQUIN = (("ls", "Least squares"), ("mle", "Maximum likelihood with runouts"))

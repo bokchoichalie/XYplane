@@ -26,7 +26,8 @@ from xyplane.formula import FormulaError, evaluate, recalculate
 from xyplane.model import ROLES, Column, Sheet, column_letter, role_tags
 from xyplane.ui import theme
 from xyplane.ui.commands import Command
-from xyplane.ui.kit import TextField, icon_button
+from xyplane.ui.kit import SegmentedButton, TextField, icon_button
+from xyplane.ui.report import ReportView
 from xyplane.ui.sheet_header import ColumnHeader, ColumnPanel, SheetTabs
 from xyplane.units import UNITS, conversion
 
@@ -698,7 +699,15 @@ class SheetEditor(QWidget):
         source_row.addWidget(self.source_label)
         source_row.addWidget(self.source_button)
         source_row.addStretch(1)
+        # A result sheet opens as a report; the ids of the result sheets switched to Data stay for this tab.
+        self.view_mode = SegmentedButton(["Report", "Data"])
+        self.view_mode.setToolTip("Report shows the result tables one under the other\nData shows the columns")
+        self.view_mode.valueChanged.connect(self._set_view_mode)
+        self._data_sheets = set()
+        source_row.addWidget(self.view_mode)
         self.source_bar.hide()
+        self.report = ReportView()
+        self.report.hide()
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -706,6 +715,7 @@ class SheetEditor(QWidget):
         layout.addWidget(self.source_bar)
         layout.addWidget(self.frozen)
         layout.addWidget(self.view, 1)
+        layout.addWidget(self.report, 1)
         layout.addWidget(bar)
 
         self.panel = ColumnPanel(self)
@@ -850,6 +860,9 @@ class SheetEditor(QWidget):
         self._show_origin(self._origin[1])
 
     def _refresh_source(self, *_):
+        # The window signals can still arrive while the tab is being deleted.
+        if not isValid(self.view):
+            return
         # Imported here because the analysis modules import this module.
         from xyplane.ui.analysis import origin_info
         info = origin_info(self.window.project, self.sheet)
@@ -864,6 +877,22 @@ class SheetEditor(QWidget):
         if info is not None:
             self.source_label.setText(info["text"])
             self.source_button.setEnabled(info["alive"])
+        report = info is not None and self.sheet.id not in self._data_sheets
+        self.view_mode.blockSignals(True)
+        self.view_mode.setCurrentText("Report" if report else "Data")
+        self.view_mode.blockSignals(False)
+        self.frozen.setVisible(not report)
+        self.view.setVisible(not report)
+        self.report.setVisible(report)
+        if report:
+            self.report.show_sheet(self.sheet)
+
+    def _set_view_mode(self, mode):
+        if mode == "Data":
+            self._data_sheets.add(self.sheet.id)
+        else:
+            self._data_sheets.discard(self.sheet.id)
+        self._update_source()
 
     def _show_source(self):
         from xyplane.ui.analysis import show_source

@@ -159,12 +159,15 @@ class Result:
     """What an analysis calculated. `tables` are (column name, values) pairs; they become a new sheet.
     `graph` asks for a new Graph of table columns: {name, x_title, y_title, x_scale, y_scale, series: [{x, y,
     kind, name, style}]} where x and y are table column names. Statistical graphs can also refer to table
-    columns by name through stat_plot.columns or to source columns by id through stat_plot.column_ids."""
+    columns by name through stat_plot.columns or to source columns by id through stat_plot.column_ids.
+    `starts` names the table columns that begin a table of the report, for results whose tables the report
+    cannot tell apart by itself; without it the report finds the tables from the columns."""
 
     tables: list = field(default_factory=list)
     curves: list = field(default_factory=list)
     note: str = ""
     graph: Optional[dict] = None
+    starts: tuple = ()
 
 
 @dataclass
@@ -675,6 +678,11 @@ def write(window, title, source, result, place="columns", sheet_name=None, prefi
         if new_sheet is not None and owner is not None and record is not None and not new_sheet.origin:
             # Ids, not names, so the link survives a rename and the .xyp round trip.
             new_sheet.origin = {"owner": owner.id, "record": record["id"]}
+        if result.tables and new_sheet is not None and new_sheet.origin:
+            origin = {k: v for k, v in new_sheet.origin.items() if k != "tables"}
+            if result.starts:
+                origin["tables"] = [c.id for c, (name, _) in zip(cols, result.tables) if name in result.starts]
+            new_sheet.origin = origin
         added, series, new_cols, shown = [], [], {}, []
         target = None
         if result.curves:

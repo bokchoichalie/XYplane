@@ -485,8 +485,7 @@ def _run_fit_multi(inp, p):
     rename = {f"A{j + 1}": c.name for j, c in enumerate(xs)}
     for q in r["params"]:
         q["name"] = rename.get(q["name"], q["name"])
-    tables = _fit_tables(r)
-    tables += _kv([("Root MSE", r["stats"]["root_mse"])])
+    tables = _fit_tables({**r, "root_mse": r["stats"]["root_mse"]})
     tables += [("Variable", [c.name for c in xs]), ("VIF", r["vif"])]
     text = f"Multiple regression of {y.name} on {', '.join(c.name for c in xs)}"
     return Result(tables, [Curve(f"{y.name}_Fit", r["fitted"], long_name=f"Fitted {y.name}", comment=text, plot=False),
@@ -1113,7 +1112,7 @@ def _run_pls(inp, p):
                     long_name=f"Residual of {y.name}", comment=text, plot=False)]
     curves += [Curve(f"PLS_T{j + 1}", _spread(mask, r["scores"][:, j]), long_name=f"Component {j + 1} score",
                      comment=text, plot=False) for j in range(k)]
-    return Result(tables, curves, text)
+    return Result(tables, curves, text, starts=("Variable", "Component", "Item"))
 
 
 def _run_corr_matrix(inp, p):
@@ -1133,7 +1132,8 @@ def _run_corr_matrix(inp, p):
     label = dict(_COEFFICIENTS)[p["method"]]
     graph = {"name": "Scatter Matrix", "legend": False,
              "stat_plot": {"kind": "scatter-matrix", "column_ids": [c.id for c in cols]}}
-    return Result(tables, note=f"{label} correlation matrix of {_names(cols)}", graph=graph)
+    return Result(tables, note=f"{label} correlation matrix of {_names(cols)}", graph=graph,
+                  starts=("Variable", "Pair X"))
 
 
 # Registry

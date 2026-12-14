@@ -167,6 +167,8 @@ def test_hidden_series_leaves_drawing_legend_and_range_but_keeps_colors(project)
     assert (scene.axes["y"].lo, scene.axes["y"].hi) == (-5.0, 35.0)
     assert scene.series[0].style["color"] == color_c
     assert scene.series_by_index(0) is None and scene.series_by_index(1) is scene.series[0]
+    # The axis titles stay those of the first series while it is hidden.
+    assert scene.axes["y"].title == shown.axes["y"].title == "B (mm)"
 
 
 def test_default_frame_matches_design(project):

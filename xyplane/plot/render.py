@@ -425,12 +425,10 @@ def build_scene(graph, project):
     specs = lay.layer_specs(layout, count) if layout else None
     all_s = eff["all_series"]
     items, layer_of = [], []
+    # The axis titles come from the first series of a layer, hidden or not, so hiding it keeps the titles.
+    title_series = {}
     for i, s in enumerate(eff["series"]):
         if layout is None and int(s.get("layer", 0) or 0) != 0:
-            continue
-        # A hidden series leaves the drawing, the legend and the automatic axis range. Colors and symbols follow
-        # the series index, so the other series keep theirs.
-        if s.get("hidden"):
             continue
         d = resolve_series(index, s)
         if d is None:
@@ -440,6 +438,11 @@ def build_scene(graph, project):
         if kind in NO_ERROR_KINDS:
             d = replace(d, err=None)
         n_layer = lay.clamp_layer(s.get("layer"), count)
+        title_series.setdefault(n_layer, (s, kind, d))
+        # A hidden series leaves the drawing, the legend and the automatic axis range. Colors and symbols follow
+        # the series index, so the other series keep theirs.
+        if s.get("hidden"):
+            continue
         if kind == "line_series" and d.labels is not None:
             parts = _label_curves(d)
             items.extend((i, s, kind, part) for part in parts)
@@ -517,7 +520,7 @@ def build_scene(graph, project):
                                        reverse=bool(axis_option(plan["opts"], src, "reverse")))
         layer_axes.append(own)
 
-    first_by_layer = {}
+    first_by_layer = dict(title_series)
     for j, (_, _, kind, d) in enumerate(items):
         first_by_layer.setdefault(layer_of[j], (items[j][1], kind, d))
     for n, own in enumerate(layer_axes):

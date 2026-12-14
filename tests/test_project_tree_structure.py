@@ -91,3 +91,21 @@ def test_opening_a_file_puts_loose_items_into_a_folder(window, tmp_path):
     assert folder.name == "Folder 1" and names(folder) == ["Loose"]
     top = window._tree.topLevelItem(0)
     assert top.text(0) == "loose" and top.child(0).child(0).text(0) == "Loose"
+
+
+def test_folder_arrow_keeps_its_gap_and_toggles_beside_the_badges(window):
+    graph = Graph("G")
+    folder = Folder("Run", [graph])
+    window._set_project(Project(Folder("Project", [folder])), None)
+    tree = window._tree
+    item = window._tree_items[folder.id]
+    for badges in (None, {graph.id: (1, True)}):
+        window.set_tree_badges(badges)
+        QApplication.processEvents()
+        glyph_left = tree.icon_rect(item).right() + 1 - 16
+        assert glyph_left - tree.arrow_right(item) == tree.BRANCH_GAP
+        y = tree.visualItemRect(item).center().y()
+        QTest.mouseClick(tree.viewport(), Qt.LeftButton, pos=QPoint(tree.arrow_right(item) - 4, y))
+        assert not item.isExpanded()
+        QTest.mouseClick(tree.viewport(), Qt.LeftButton, pos=QPoint(tree.arrow_right(item) - 4, y))
+        assert item.isExpanded()

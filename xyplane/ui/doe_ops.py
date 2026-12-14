@@ -283,7 +283,8 @@ def _run_main(inp, p):
         tables += [(f"{name} Level", e["levels"]), (f"{name} Coded", e["coded"]), (f"{name} Mean", e["means"])]
         series.append({"x": f"{name} Coded", "y": f"{name} Mean", "kind": "line+symbol", "name": name})
     return Result(tables, note=f"Main effects of {inp['y'].name}, grand mean {d['grand_mean']:g}",
-                  graph=_line_graph("Main effects", "Coded level", "Mean response", series))
+                  graph=_line_graph("Main effects", "Coded level", "Mean response", series),
+                  starts=tuple(f"{name} Level" for name in design.names))
 
 
 def _run_interaction(inp, p):
@@ -302,7 +303,8 @@ def _run_interaction(inp, p):
             tables.append((ycol, means))
             series.append({"x": xname, "y": ycol, "kind": "line+symbol", "name": ycol})
     return Result(tables, note=f"Interaction means of {inp['y'].name}",
-                  graph=_line_graph("Interaction", "Coded level", "Mean response", series))
+                  graph=_line_graph("Interaction", "Coded level", "Mean response", series),
+                  starts=tuple(s["x"] for s in series))
 
 
 def _run_pareto(inp, p):

@@ -955,46 +955,25 @@ def test_overview_has_its_own_undo_stack_for_undo_and_redo(window):
     assert window.commands.get("edit.redo").is_enabled()
 
 
-def test_badge_icon_draws_the_whole_base_icon_right_of_the_number():
-    from PySide6.QtCore import QRect, QSize
-    from PySide6.QtGui import QPainter, QPixmap
+def test_tree_badges_put_a_number_left_of_the_icon_without_moving_rows(window):
     from xyplane.ui import mainwindow as mw
-    base = theme.icon("Graph")
-    ratio = 2
-    shifted = mw.BADGE_PX + mw.BADGE_GAP_PX
-    badged = mw._badge_icon(base, (3, False)).pixmap(QSize(shifted + 16, 16), ratio).toImage()
-    ref = QPixmap(16 * ratio, 16 * ratio)
-    ref.setDevicePixelRatio(ratio)
-    ref.fill(Qt.transparent)
-    p = QPainter(ref)
-    base.paint(p, QRect(0, 0, 16, 16))
-    p.end()
-    ref = ref.toImage()
-    assert badged.width() == (shifted + 16) * ratio
-    # The icon area holds the whole icon: every pixel equals the original icon drawn at 16 x 16, and the
-    # bottom-right quadrant is not empty.
-    left = shifted * ratio
-    same = all(badged.pixelColor(left + x, y) == ref.pixelColor(x, y)
-               for x in range(ref.width()) for y in range(ref.height()))
-    assert same
-    half = ref.width() // 2
-    assert any(ref.pixelColor(x, y).alpha() > 0 for x in range(half, ref.width()) for y in range(half, ref.height()))
-
-
-def test_tree_badges_put_a_number_left_of_the_icon(window):
     graph = window.new_item("graph")
     book = window.new_item("book")
-    base = window._tree.iconSize().width()
-    window.set_tree_badges({graph.id: (2, True)})
-    wide = window._tree.iconSize().width()
-    assert wide > base == 16
+    tree = window._tree
+    QApplication.processEvents()
     item = window._tree_items[graph.id]
-    assert item.icon(0).actualSize(window._tree.iconSize()).width() == wide
-    assert window._tree_items[book.id].icon(0).actualSize(window._tree.iconSize()).width() == wide
-    window.refresh_tree()
-    assert window._tree_items[graph.id].icon(0).actualSize(window._tree.iconSize()).width() == wide
+    before = [tree.icon_rect(window._tree_items[n.id]).left() for n in (graph, book)]
+    window.set_tree_badges({graph.id: (2, True)})
+    QApplication.processEvents()
+    assert tree.iconSize().width() == 16
+    assert [tree.icon_rect(window._tree_items[n.id]).left() for n in (graph, book)] == before
+    image = tree.viewport().grab().toImage()
+    ratio = image.devicePixelRatio()
+    x = tree.icon_rect(item).left() - mw.BADGE_GAP_PX - mw.BADGE_PX // 2
+    y = tree.visualItemRect(item).center().y()
+    assert image.pixelColor(int(x * ratio), int((y - 5) * ratio)).name().upper() == theme.ORANGE.upper()
     window.set_tree_badges(None)
-    assert window._tree.iconSize().width() == 16
+    assert tree.badges == {}
 
 
 # Detached windows

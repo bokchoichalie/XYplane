@@ -17,7 +17,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMenu, QMenuBar,
     QMessageBox, QPushButton, QSizePolicy, QSplitter, QStackedWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
-    QTabBar, QTabWidget, QToolBar, QTreeWidget,
+    QTabBar, QTabWidget, QToolBar, QToolTip, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -105,29 +105,20 @@ def iter_nodes(folder):
             yield from iter_nodes(child)
 
 
-def _badge_icon(base, badge):
-    """The tree icon with a number square to its left: `badge` is (number, selected), or None for a blank
-    square, so that every row of the tree lines up."""
-    ratio = 2
-    pm = QPixmap((BADGE_PX + BADGE_GAP_PX + 16) * ratio, 16 * ratio)
-    pm.setDevicePixelRatio(ratio)
-    pm.fill(Qt.transparent)
-    p = QPainter(pm)
-    if badge is not None:
-        number, selected = badge
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(theme.ORANGE if selected else theme.ACCENT))
-        p.drawRect(0, 0, BADGE_PX, BADGE_PX)
-        font = QFont(p.font())
-        font.setBold(True)
-        font.setPixelSize(10 if number < 100 else 8)
-        p.setFont(font)
-        p.setPen(QColor("#FFFFFF"))
-        p.drawText(QRect(0, 0, BADGE_PX, BADGE_PX), Qt.AlignCenter, str(number))
-    # drawPixmap would take the device-pixel size of the pixmap as logical size and show only a quarter of it.
-    base.paint(p, QRect(BADGE_PX + BADGE_GAP_PX, 0, 16, 16))
-    p.end()
-    return QIcon(pm)
+def draw_badge(p, rect, badge):
+    """A board number square: `badge` is (number, selected)."""
+    number, selected = badge
+    p.save()
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(theme.ORANGE if selected else theme.ACCENT))
+    p.drawRect(rect)
+    font = QFont(p.font())
+    font.setBold(True)
+    font.setPixelSize(10 if number < 100 else 8)
+    p.setFont(font)
+    p.setPen(QColor("#FFFFFF"))
+    p.drawText(rect, Qt.AlignCenter, str(number))
+    p.restore()
 
 
 def _make_node(kind, name):
@@ -322,6 +313,8 @@ class _ProjectTree(QTreeWidget):
     renamed = Signal(object, str)
 
     LINK_X = 6.5
+    WORK_DOT = 3
+    BRANCH_GAP = 7
 
     def __init__(self):
         super().__init__()
@@ -333,6 +326,7 @@ class _ProjectTree(QTreeWidget):
         self.items_by_id = {}
         self.work_folder_id = None
         self.links = []
+        self.badges = {}
 
     def set_marks(self, work_folder_id, links):
         """Mark the working folder and draw a bracket from each (node id, linked ids) row to its linked rows."""
@@ -342,14 +336,65 @@ class _ProjectTree(QTreeWidget):
 
     def drawRow(self, painter, option, index):
         selected = self.selectionModel().isSelected(index)
-        node = self.itemFromIndex(index).data(0, Qt.UserRole)
-        if not selected and node is not None and node.id == self.work_folder_id:
-            painter.fillRect(QRect(0, option.rect.top(), self.viewport().width(), option.rect.height()),
-                             QColor(theme.ORANGE_BG))
+        item = self.itemFromIndex(index)
+        node = item.data(0, Qt.UserRole)
         super().drawRow(painter, option, index)
         # QSS cannot draw a bar on one side of a row.
         if selected:
             painter.fillRect(QRect(0, option.rect.top(), 2, option.rect.height()), QColor(theme.ACCENT))
+        badge = self.badges.get(node.id) if node is not None else None
+        if badge is not None:
+            # A graph row has no arrow, so its number square takes the free indent left of the icon.
+            right = self.icon_rect(item).left() - BADGE_GAP_PX
+            draw_badge(painter, QRect(right - BADGE_PX, option.rect.center().y() - BADGE_PX // 2 + 1,
+                                      BADGE_PX, BADGE_PX), badge)
+        if node is not None and node.id == self.work_folder_id:
+            # A dot after the name, not a row color: orange already marks the graphs picked on a board.
+            x = self.text_rect(item).left() + self.fontMetrics().horizontalAdvance(item.text(0)) + 9 + self.WORK_DOT
+            painter.save()
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(theme.ACCENT))
+            painter.drawEllipse(QPointF(x, option.rect.center().y() + 0.5), self.WORK_DOT, self.WORK_DOT)
+            painter.restore()
+
+    def drawBranches(self, painter, rect, index):
+        # The style centers the arrow in the indent; drawn at the right of it, the gap to the icon matches the gap
+        # from the icon to the name.
+        item = self.itemFromIndex(index)
+        if item is None or item.childCount() == 0:
+            return
+        x = self.arrow_right(item)
+        y = rect.center().y() + 0.5
+        if item.isExpanded():
+            points = [QPointF(x - 8, y - 2), QPointF(x, y - 2), QPointF(x - 4, y + 2.5)]
+        else:
+            points = [QPointF(x - 5.5, y - 4), QPointF(x - 1, y), QPointF(x - 5.5, y + 4)]
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(theme.TEXT2))
+        painter.drawPolygon(points)
+        painter.restore()
+
+    def arrow_right(self, item):
+        return self.icon_rect(item).left() - self.BRANCH_GAP
+
+    def viewportEvent(self, event):
+        if event.type() == QEvent.ToolTip:
+            item = self.itemAt(event.pos())
+            node = item.data(0, Qt.UserRole) if item is not None else None
+            if node is not None and node.id == self.work_folder_id:
+                QToolTip.showText(event.globalPos(), "Working folder\nNew items go here", self.viewport())
+                return True
+        return super().viewportEvent(event)
+
+    def text_rect(self, item):
+        option = QStyleOptionViewItem()
+        self.initViewItemOption(option)
+        option.rect = self.visualItemRect(item)
+        self.itemDelegate().initStyleOption(option, self.indexFromItem(item))
+        return self.style().subElementRect(QStyle.SE_ItemViewItemText, option, self)
 
     def icon_rect(self, item):
         option = QStyleOptionViewItem()
@@ -1429,11 +1474,11 @@ class MainWindow(QMainWindow):
 
     def set_tree_badges(self, badges):
         """Show a number square left of the icon of each graph row. `badges` maps node id to (number, selected);
-        None removes the squares. Editors that arrange graphs on a board call it for the current editor."""
+        None removes the squares. Editors that arrange graphs on a board call it for the current editor.
+        The squares sit in the indent of the row, so the rows do not move when they come and go."""
         self._badges = badges if badges else None
-        self._tree.setIconSize(QSize(BADGE_PX + BADGE_GAP_PX + 16, 16) if self._badges is not None else QSize(16, 16))
-        for item in self._tree_items.values():
-            item.setIcon(0, self._tree_icon(item.data(0, Qt.UserRole), item))
+        self._tree.badges = self._badges or {}
+        self._tree.viewport().update()
 
     @property
     def _tabs(self):
@@ -2813,10 +2858,7 @@ class MainWindow(QMainWindow):
     def _tree_icon(self, node, item=None):
         open_folder = (isinstance(node, Folder) and node is not self._project.root and item is not None
                        and item.isExpanded() and item.childCount() > 0)
-        base = theme.icon("Folder_Open" if open_folder else self._icon_name(node))
-        if self._badges is None:
-            return base
-        return _badge_icon(base, self._badges.get(node.id))
+        return theme.icon("Folder_Open" if open_folder else self._icon_name(node))
 
     def _update_tree_marks(self, *_):
         """Mark the working folder, and link each selected book to its graphs and each selected graph to its

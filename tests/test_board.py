@@ -1209,30 +1209,33 @@ def test_tree_shows_board_numbers_left_of_the_icon(window):
     g = window.graphs
     editor = open_board(window)
     editor.add_graphs([g[2], g[0]])
-    assert window._badges == {g[2].id: (1, False), g[0].id: (2, False)}
-    wide = tree_icon_width(window, g[0])
-    assert wide > 16 and tree_icon_width(window, g[1]) == wide and window._tree.iconSize().width() == wide
+    assert window._badges == {g[2].id: (1, False), g[0].id: (2, False)} == window._tree.badges
+    assert tree_icon_width(window, g[0]) == 16 and window._tree.iconSize().width() == 16
     editor.select([g[0].id])
     assert window._badges[g[0].id] == (2, True) and window._badges[g[2].id] == (1, False)
     editor.remove_graph(g[2])
     assert window._badges == {g[0].id: (1, True)}
     window.open_item(g[1])
-    assert window._badges is None and window._tree.iconSize().width() == 16
+    assert window._badges is None and window._tree.badges == {}
     window.set_overview(True)
     assert [window._badges[x.id][0] for x in g] == [1, 2, 3, 4]
     window.set_overview(False)
     assert window._badges is None
 
 
-def test_tree_badge_icon_colors(window):
+def test_tree_badge_colors(window):
+    from PySide6.QtCore import QRect
+    from PySide6.QtGui import QImage, QPainter
     from xyplane.ui import mainwindow as mw
-    base = theme.icon("Graph")
-    plain = mw._badge_icon(base, (3, False)).pixmap(36, 16).toImage()
-    chosen = mw._badge_icon(base, (3, True)).pixmap(36, 16).toImage()
-    blank = mw._badge_icon(base, None).pixmap(36, 16).toImage()
-    assert plain.pixelColor(1, 1).name().upper() == theme.ACCENT.upper()
-    assert chosen.pixelColor(1, 1).name().upper() == theme.ORANGE.upper()
-    assert blank.pixelColor(1, 1).alpha() == 0
+    colors = []
+    for selected in (False, True):
+        image = QImage(16, 16, QImage.Format_ARGB32)
+        image.fill(0)
+        p = QPainter(image)
+        mw.draw_badge(p, QRect(0, 0, 16, 16), (3, selected))
+        p.end()
+        colors.append(image.pixelColor(1, 1).name().upper())
+    assert colors == [theme.ACCENT.upper(), theme.ORANGE.upper()]
 
 
 def test_resize_graph_card_keeps_aspect_saves_mm_and_undoes(window, tmp_path):
