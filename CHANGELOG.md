@@ -2,6 +2,23 @@
 
 All notable changes to XYplane are documented in this file.
 
+## [0.3.0] - 2026-12-15
+
+### Added
+- **Choose the columns of each axis, panel or curve**: Double Y, Multiple Y Axes, Panels, Stacked Panels, Offset Lines and Waterfall show Sheet, X and Y per axis, panel or curve under the Plot picker preview. Later ones share the first sheet and X until "Same sheet and X as ..." is turned off; each may then come from another book with its own X column. Add or remove axes, panels and curves. These types work with no columns selected.
+- **Move items between folders**: drag books, graphs, boards and notes onto a folder in the project tree. One undo step; open tabs stay open.
+- **Toughness** can shade the area under the curve.
+- **Needed fields glow orange** in analysis forms until they have a value.
+- **Recovery**: a backup 10 s after each change; the backup of a session that ended without closing is copied to `Documents\XYplane\Recovered`, and `File ▸ Open Recovered Folder` opens it.
+
+### Changed
+- Curves of 2000 points or more are thinned before drawing with the same pixels, so large graphs redraw about ten times faster.
+- Properties: the series list is titled **Shown on graph** and sits above Selection. With several layers, Selection groups the axes and series under each layer.
+- Right panels keep the same margins at both edges and beside the scroll bar; check box labels and long row labels no longer clip.
+
+### Fixed
+- Small windows that flashed for a moment (unit labels, status pill, picker chips, removed sheet tabs).
+
 ## [0.2.0] - 2026-12-14
 
 ### Added
