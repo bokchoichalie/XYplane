@@ -637,7 +637,7 @@ def test_picker_tiles_reasons_and_recent(window):
                  "Box", "Violin", "Histogram", "Strip", "Interval_Plot", "Q-Q_Plot", "Control_Chart",
                  "2D_Kernel_Density", "Polar", "Vector",
                  # These choose their columns under the preview, from any sheet of the project.
-                 "Double_Y", "Multiple_Y_Axes", "Panels", "Stacked_Panels"}
+                 "Double_Y", "Multiple_Y_Axes", "Panels", "Stacked_Panels", "Offset_Lines", "Waterfall"}
     for index, category in enumerate(picker_mod.CATEGORIES, start=1):
         picker.categories.setCurrentRow(index)
         assert all(picker.cell(t.id).tile.isEnabled() == (t.id in available)

@@ -297,11 +297,11 @@
 - 여러 축·패널: `settings["layout"] = {kind, cols, gap_mm, share_x, bins, ratio, x_offset, y_offset}`. 계열은 `layer`로 레이어를 고르고, `layers[n]`은 2D와 같은 축 키를 쓴다. 레이어 n>0의 축 이름은 `y2`, `x3`처럼 레이어 번호 + 1을 붙인다.
   - `layout` 키가 없는 그래프는 전과 똑같이 레이어 0만 그린다.
   - Double Y: 첫 Y는 왼쪽, 나머지는 오른쪽 축(`y2`). 오른쪽 축은 계열 색이다.
-  - Plot 창에서 Double Y, Multiple Y Axes, Panels, Stacked Panels를 고르면 미리보기 아래 X/Y 목록 자리에 축(패널)마다 Sheet, Xn, Yn을 둔다. 제목은 Left axis/Right axis, Y axis n, Panel n이다.
-    - 처음 값은 칩에서 켠 열(X와 Y들)이고, 고른 열이 없으면 숫자 열이 있는 첫 시트다. 축 수는 Double Y는 2, 나머지는 켠 Y 수(최소 개수 이상, 최대 12)다. 그래서 열을 고르지 않아도 데이터가 있으면 이 종류들을 쓸 수 있다.
+  - Plot 창에서 Double Y, Multiple Y Axes, Panels, Stacked Panels, Offset Lines, Waterfall을 고르면 미리보기 아래 X/Y 목록 자리에 축(패널, 곡선)마다 Sheet, Xn, Yn을 둔다. 제목은 Left axis/Right axis, Y axis n, Panel n, Curve n이다.
+    - 처음 값은 칩에서 켠 열(X와 Y들)이고, 고른 열이 없으면 숫자 열이 있는 첫 시트다. 축 수는 Double Y는 2, 나머지는 켠 Y 수(최소 개수 이상, 축·패널은 최대 12, 곡선은 제한 없음)다. 그래서 열을 고르지 않아도 데이터가 있으면 이 종류들을 쓸 수 있다.
     - 둘째 축(패널)부터 "Same sheet and X as …"가 처음에 켜져 있어 Yn만 고른다. 끄면 다른 북·시트와 다른 X 열을 고른다. X는 "Row number"도 고를 수 있다. Double Y와 Multiple Y Axes는 가로축 하나를 같이 쓴다.
-    - Double Y 말고는 Add axis/Add panel, Remove axis/Remove panel로 축 수를 바꾼다. 목록이 길면 그 자리에서 스크롤한다.
-    - 고른 값은 `ChosenColumns.slots`로 넘기고 `layout.slot_settings`가 축(패널)마다 계열 하나(layer n)를 만든다.
+    - Double Y 말고는 Add axis/panel/curve, Remove axis/panel/curve로 축 수를 바꾼다. 목록이 길면 그 자리에서 스크롤한다.
+    - 고른 값은 `ChosenColumns.slots`로 넘기고 `layout.slot_settings`가 축(패널)마다 계열 하나(layer n)를 만든다. Offset Lines와 Waterfall은 곡선을 모두 레이어 하나에 둔다.
   - Multiple Y Axes: Y 열마다 축 하나. 셋째 축부터 오른쪽 바깥에 겹치지 않게 붙이고, 그만큼 페이지를 넓힌다.
   - Panels: 격자(열 수 기본 ceil(√n), 간격 30 mm). 패널마다 X, Y 축이 따로 있다.
   - Stacked Panels: 한 열, 간격 0, X 축 공유. 맨 아래 패널만 X 눈금 숫자와 제목을 둔다.

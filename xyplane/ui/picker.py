@@ -414,6 +414,11 @@ class _ChipScroll(QScrollArea):
             event.ignore()
 
 
+# What one choice under the preview is called, per layout kind.
+_SLOT_WORD = {"double-y": "axis", "multi-y": "axis", "panels": "panel", "stacked-panels": "panel",
+              "offset-lines": "curve", "waterfall": "curve"}
+
+
 class PlotPicker(QDialog):
     """Non-modal graph picker. `selection` is (book, sheet, columns) or None; `on_pick(ptype)` runs on a click."""
 
@@ -663,8 +668,12 @@ class PlotPicker(QDialog):
     def _slot_titles(kind, count):
         if kind == "double-y":
             return ["Left axis", "Right axis"]
-        word = "Y axis" if kind == "multi-y" else "Panel"
+        word = _SLOT_WORD[kind].capitalize() if kind != "multi-y" else "Y axis"
         return [f"{word} {n}" for n in range(1, count + 1)]
+
+    def _missing_text(self):
+        kind = self.selected_type.kind if self.selected_type is not None else "double-y"
+        return f"Choose a Y column for each {_SLOT_WORD.get(kind, 'axis')}."
 
     def _next_y(self, sheet, used, x=None):
         """The first Y column of `sheet` (any numeric column but X when it has none) not in `used`."""
@@ -688,7 +697,8 @@ class PlotPicker(QDialog):
         x = xs[0] if xs else next((c for c in self._numeric(sheet) if c.role == "X"), None)
         ys = [c for c in chosen if c.role == "Y"]
         least = plot_layout.MIN_Y_COLUMNS[kind]
-        count = least if kind == "double-y" else min(max(least, len(ys)), plot_layout.MAX_LAYERS)
+        limit = plot_layout.max_slots(kind)
+        count = least if kind == "double-y" else max(least, len(ys) if limit is None else min(len(ys), limit))
         used = list(ys[:count])
         while len(used) < count:
             used.append(self._next_y(sheet, used, x))
@@ -754,8 +764,7 @@ class PlotPicker(QDialog):
         if ok:
             self._draw_preview(self.selected_type)
         else:
-            self.preview.setText("Choose a Y column for each axis." if self.selected_type.kind in ("double-y", "multi-y")
-                                 else "Choose a Y column for each panel.")
+            self.preview.setText(self._missing_text())
 
     def _refresh_axes(self, rebuild=False):
         self._ensure_axes()
@@ -781,9 +790,10 @@ class PlotPicker(QDialog):
             row = QHBoxLayout(buttons)
             row.setContentsMargins(0, 2, 0, 0)
             row.setSpacing(6)
-            word = "axis" if kind == "multi-y" else "panel"
+            word = _SLOT_WORD[kind]
             add = push_button(f"Add {word}")
-            add.setEnabled(len(slots) < plot_layout.MAX_LAYERS)
+            limit = plot_layout.max_slots(kind)
+            add.setEnabled(limit is None or len(slots) < limit)
             add.clicked.connect(lambda: self._set_slot(0, "add", None))
             remove = push_button(f"Remove {word}")
             remove.setEnabled(len(slots) > plot_layout.MIN_Y_COLUMNS[kind])
@@ -1160,7 +1170,7 @@ class PlotPicker(QDialog):
     def _draw_preview(self, ptype):
         selection = self.selection
         if selection is None:
-            self.preview.setText("Choose a Y column for each axis.")
+            self.preview.setText(self._missing_text())
             return
         book, sheet, cols = selection
         try:

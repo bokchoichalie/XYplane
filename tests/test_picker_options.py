@@ -5,9 +5,10 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel
 
 from xyplane.model import Book, Column, Sheet
+from xyplane.plot import layout as plot_layout
 from xyplane.ui import picker as picker_mod
 from xyplane.ui.kit import KitButton, SegmentedButton
 from xyplane.ui.picker import BY_ID, ChipToggle, PlotPicker, plot_settings
@@ -252,3 +253,25 @@ def test_add_and_remove_stop_at_the_limits(qapp):
     assert buttons["Add panel"].isEnabled() and not buttons["Remove panel"].isEnabled()
     p, _, _ = slot_picker(qapp, "Double_Y")
     assert not [b for b in p.axes_box.findChildren(KitButton) if b.isVisibleTo(p)]
+
+@pytest.mark.parametrize("type_id, kind", [("Offset_Lines", "offset-lines"), ("Waterfall", "waterfall")])
+def test_offset_kinds_take_each_curve_from_its_own_sheet_on_one_layer(qapp, type_id, kind):
+    p, (b1, s1), (b2, s2) = slot_picker(qapp, type_id)
+    assert [s[3].name for s in p.slot_choices()] == ["A", "B"]
+    p._set_slot(1, "same", False)
+    p._set_slot(1, "sheet", (b2, s2))
+    settings = plot_settings(*p.selection, kind)
+    assert [(s["book"], s["x"], s["y"]) for s in settings["series"]] == [("One", "T", "A"), ("Two", "T2", "P")]
+    assert all("layer" not in s for s in settings["series"]) and len(settings["layers"]) == 1
+    assert settings["layout"]["kind"] == kind
+    titles = [w.text() for w in p.axes_box.findChildren(QLabel) if w.objectName() == "PickerGroup" and w.isVisibleTo(p)]
+    assert titles == ["Curve 1", "Curve 2"]
+
+
+def test_offset_kinds_have_no_curve_limit(qapp):
+    p, _, _ = slot_picker(qapp, "Offset_Lines")
+    for _ in range(plot_layout.MAX_LAYERS):
+        p._set_slot(0, "add", None)
+    assert len(p._axes["slots"]) == plot_layout.MAX_LAYERS + 2
+    add = next(b for b in p.axes_box.findChildren(KitButton) if b.text() == "Add curve" and b.isVisibleTo(p))
+    assert add.isEnabled()

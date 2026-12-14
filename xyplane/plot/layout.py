@@ -179,22 +179,32 @@ def histogram(values, bins=None):
     return (edges[:-1] + edges[1:]) / 2, counts.astype(float)
 
 
-# The layout kinds whose layers each get one series, chosen per layer in the Plot picker.
-SLOT_KINDS = ("double-y", "multi-y", "panels", "stacked-panels")
+# The layout kinds whose series are chosen one by one in the Plot picker: one per layer for the axes and panels,
+# all on one layer for the offset kinds.
+SLOT_KINDS = ("double-y", "multi-y", "panels", "stacked-panels", "offset-lines", "waterfall")
+ONE_LAYER_KINDS = ("offset-lines", "waterfall")
+
+
+def max_slots(kind):
+    """How many series the picker lets a SLOT_KINDS graph start with: one per layer, or no limit on one layer."""
+    return None if kind in ONE_LAYER_KINDS else MAX_LAYERS
 
 
 def slot_settings(kind, slots):
-    """A new graph of a SLOT_KINDS layout from one (book, sheet, X column or None, Y column) per layer: the axes
-    of Double Y and Multiple Y Axes, or the panels. Each may come from its own sheet and use its own X column."""
+    """A new graph of a SLOT_KINDS layout from (book, sheet, X column or None, Y column) per series: the axes of
+    Double Y and Multiple Y Axes, the panels, or the curves of Offset Lines and Waterfall. Each may come from its
+    own sheet and use its own X column."""
     series = []
-    for layer, (book, sheet, x, y) in enumerate(slots[:MAX_LAYERS]):
+    limit = max_slots(kind)
+    for n, (book, sheet, x, y) in enumerate(slots if limit is None else slots[:limit]):
         s = {"book": book.name, "sheet": sheet.name, "x": x.name if x is not None else "", "y": y.name,
-             "y_id": y.id, "kind": SERIES_KIND[kind], "style": {}, "layer": layer}
+             "y_id": y.id, "kind": SERIES_KIND[kind], "style": {}}
+        if kind not in ONE_LAYER_KINDS:
+            s["layer"] = n
         if x is not None:
             s["x_id"] = x.id
         series.append(s)
     return _finish(series, kind)
-
 
 def layout_settings(book, sheet, columns, kind):
     """The settings of a new graph of a layout kind, from the selected columns."""
