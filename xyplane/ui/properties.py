@@ -32,7 +32,7 @@ from xyplane.ui import theme
 from xyplane.ui.color_picker import COLOR_PRESETS, ColorPalette, ColorPicker, preset_colors
 from xyplane.ui.kit import (
     SEMIBOLD, CheckBox, Dropdown, Lbl, NumberField, Popover, PropertyRow, SectionGrid, SectionTitle, SegmentedButton,
-    StackedField, TextField, box_icon_button, push_button,
+    StackedField, TextField, box_icon_button, keep_panel_edge, push_button,
 )
 from xyplane.ui.kit import PlotTile as KitPlotTile
 from xyplane.ui.picker import CATEGORIES, PLOT_TYPES, PlotTile, PlotType, icon_for, plot_settings, unavailable_reason
@@ -863,7 +863,6 @@ class PropertiesPanel(QWidget):
         # Ignored keeps a wide row from widening the scrolled page past the panel.
         host.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self._body = QVBoxLayout(host)
-        self._body.setContentsMargins(14, 4, 14, 14)
         self._body.setSpacing(10)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -871,11 +870,8 @@ class PropertiesPanel(QWidget):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setWidget(host)
         outer.addWidget(scroll, 1)
-        # The scroll bar takes its width from the right margin, so the fields keep the right edge of the
-        # Selection box above.
-        bar = scroll.verticalScrollBar()
-        bar.rangeChanged.connect(lambda _lo, hi: self._body.setContentsMargins(
-            14, 4, max(0, 14 - bar.sizeHint().width()) if hi > 0 else 14, 14))
+        # The fields keep the right edge of the Selection box above, with or without the scroll bar.
+        keep_panel_edge(scroll, self._body, top=4, bottom=14)
 
         editor.selection_changed.connect(self.refresh)
         editor.changed.connect(self.refresh)

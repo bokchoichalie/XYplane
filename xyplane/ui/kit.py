@@ -37,7 +37,9 @@ ZoomCluster, StatusPill        | status bar zoom group and status pill          
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+import math
+
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QComboBox,
@@ -899,7 +901,8 @@ QLineEdit#KitField:disabled { color: %(disabled)s; background: %(panel)s; }
 _PALETTE = {
     "ink": theme.INK, "text2": theme.TEXT2, "text3": theme.TEXT3, "accent": theme.ACCENT,
     "accent_bg": theme.ACCENT_BG, "panel": theme.PANEL, "work": theme.WORK, "line": theme.LINE,
-    "line2": theme.LINE2, "disabled": theme.DISABLED, "orange": theme.ORANGE, "tip_bg": theme.TIP_BG,
+    "line2": theme.LINE2, "disabled": theme.DISABLED, "orange": theme.ORANGE, "orange_bg": theme.ORANGE_BG,
+    "tip_bg": theme.TIP_BG,
     "tip_border": theme.TIP_BORDER, "user_bg": USER_BUBBLE_BG, "panel_head": theme.PANEL_HEAD,
     "edge": theme.PANEL_EDGE,
 }
@@ -909,7 +912,17 @@ def _qss(template):
     return template % _PALETTE
 
 
+_NEEDED_QSS = """
+QLineEdit#KitField, QLineEdit#KitField:focus { border-color: %(orange)s; background: %(orange_bg)s; }
+"""
+NEEDED_PULSE_MS = 1500
+NEEDED_PULSES = 3
+
+
 class TextField(QLineEdit):
+    """`set_needed(True)` marks a blank field that must be filled in: an orange edge and tint. `pulse()` makes
+    the edge glow a few times and then stay still, so the eye finds the field without a lasting blink."""
+
     def __init__(self, text="", placeholder="", parent=None):
         super().__init__(text, parent)
         self.setObjectName("KitField")
@@ -917,6 +930,60 @@ class TextField(QLineEdit):
         self.setFixedHeight(26)
         self.setStyleSheet(_qss(_FIELD_QSS))
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.needed = False
+        self.glow = 0.0
+        self._pulse = None
+
+    def set_needed(self, on):
+        on = bool(on)
+        if on == self.needed:
+            return
+        self.needed = on
+        self.setStyleSheet(_qss(_FIELD_QSS + (_NEEDED_QSS if on else "")))
+        if not on:
+            self._stop_pulse()
+
+    def pulse(self):
+        if not self.needed:
+            return
+        self._stop_pulse()
+        anim = QVariantAnimation(self)
+        anim.setDuration(NEEDED_PULSE_MS)
+        anim.setStartValue(0.0)
+        anim.setEndValue(1.0)
+        anim.valueChanged.connect(self._set_glow)
+        anim.finished.connect(self._stop_pulse)
+        self._pulse = anim
+        anim.start()
+
+    def pulsing(self):
+        return self._pulse is not None
+
+    def _set_glow(self, t):
+        self.glow = math.sin(NEEDED_PULSES * math.pi * float(t)) ** 2
+        self.update()
+
+    def _stop_pulse(self):
+        anim, self._pulse = self._pulse, None
+        if anim is not None:
+            anim.stop()
+            anim.deleteLater()
+        self.glow = 0.0
+        self.update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self.needed or self.glow <= 0.0:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        color = QColor(theme.ORANGE)
+        width = 1.0 + 2.0 * self.glow
+        color.setAlphaF(0.35 + 0.65 * self.glow)
+        p.setPen(QPen(color, width))
+        p.setBrush(Qt.NoBrush)
+        half = width / 2
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(half, half, -half, -half), 4, 4)
 
 
 class _NumberEdit(QLineEdit):
@@ -1236,6 +1303,39 @@ QLabel#KitLbl[tone="orange"] { color: %(orange)s; font-size: 11px; background: t
 """
 
 
+PANEL_EDGE_PX = 14
+SCROLL_BAR_PX = 8
+_SCROLL_QSS = """
+QScrollBar:vertical { width: %(bar)dpx; background: transparent; margin: 0; border: 0; }
+QScrollBar::handle:vertical { background: %(line2)s; border-radius: %(radius)dpx; min-height: 24px; }
+QScrollBar::handle:vertical:hover, QScrollBar::handle:vertical:pressed { background: %(text3)s; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; border: 0; }
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
+"""
+
+
+def slim_scroll_bar(area):
+    """A thin vertical scroll bar that fits inside the panel margin."""
+    area.verticalScrollBar().setStyleSheet(
+        _SCROLL_QSS % dict(_PALETTE, bar=SCROLL_BAR_PX, radius=SCROLL_BAR_PX // 2))
+
+
+def scroll_gutter(area):
+    """The right margin inside `area` that keeps its content PANEL_EDGE_PX from the panel edge: the scroll bar,
+    while it shows, takes its width out of that margin instead of pushing the content against it."""
+    return PANEL_EDGE_PX - SCROLL_BAR_PX if area.verticalScrollBar().maximum() > 0 else PANEL_EDGE_PX
+
+
+def keep_panel_edge(area, layout, top=0, bottom=0):
+    """Scroll `area` with a slim bar and give `layout` (the scrolled page) the panel edge margins."""
+    slim_scroll_bar(area)
+
+    def fit(*_):
+        layout.setContentsMargins(PANEL_EDGE_PX, top, scroll_gutter(area), bottom)
+    area.verticalScrollBar().rangeChanged.connect(fit)
+    fit()
+
+
 class Lbl(QLabel):
     """An 11 px label. tone is "text2" (default), "text3" or "orange"."""
 
@@ -1271,6 +1371,8 @@ class PropertyRow(QWidget):
         layout.setSpacing(0)
         self.label = Lbl(label)
         self.label.setFixedWidth(name_width)
+        # A name longer than the column takes a second line instead of being cut.
+        self.label.setWordWrap(True)
         self.field = field
         layout.addWidget(self.label)
         layout.addWidget(field, 1)

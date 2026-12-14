@@ -120,7 +120,9 @@
 - 패널 머리글(PROJECT, ANALYSIS, PROPERTIES, LAYOUT, FIGURE OPTIONS)은 `PANEL_HEAD`(#EDF2F8) 바탕 띠에 INK 제목이다. 패널 안 소제목(COLUMN, VALUES, ASPECT RATIO 등)은 같은 글꼴에 TEXT2, 바탕 없음이다. 접힌 머리글은 아래 줄을 긋지 않는다. 다음 요소가 1 px 줄을 맡아 줄이 겹치지 않는다.
 - 패널 경계선은 `PANEL_EDGE`(#8696AC)다. 왼쪽·오른쪽 열은 양옆에 이 테두리를 두르고, 위·아래는 같은 색의 도구 줄 아래 선과 상태 줄 위 선이 맡는다. 패널 사이(ANALYSIS–PROPERTIES, PROJECT–ASSISTANT, LAYOUT–FIGURE OPTIONS–PROPERTIES)도 이 색 1 px 선이다. 머리글 아래 선과 패널 안 구분선은 옅은 LINE이다. 패널 바탕은 흰색(WORK)이다. 오른쪽 세로 분할 손잡이는 접힘 1 px·펼침 5 px이고 줄을 아래쪽에 긋는다. 가운데 줄의 가로 손잡이는 줄을 긋지 않는다.
 - 접기 단추는 그린 꺾쇠다(열림 ∨, 접힘 ＞, 10 px, 1.6 px 선). 글꼴 삼각형은 작아서 두 상태가 비슷해 보인다. ANALYSIS와 PROPERTIES 모두 접힌다. 하나가 접히면 다른 하나가 나머지 높이를 갖고, 둘 다 접히면 머리글 두 줄만 위에 남는다. 보드 작업 공간에서 PROPERTIES를 접으면 그 머리글 아래(그래프 Properties, Copy format 줄)만 숨고 LAYOUT·FIGURE OPTIONS는 남는다.
-- Properties 이름 칸 폭은 북·그래프·Analysis 모두 84 px다. 스크롤 막대가 생기면 오른쪽 여백을 그만큼 줄여 위 칸과 오른쪽 끝을 맞춘다.
+- Properties 이름 칸 폭은 북·그래프·Analysis 모두 84 px다. 이름이 칸보다 길면 자르지 않고 두 줄로 쓴다.
+- 오른쪽 패널(Properties, ANALYSIS)의 내용은 양쪽 가장자리에서 14 px 떨어진다. 세로 스크롤 막대는 8 px 얇은 막대이고 오른쪽 여백 14 px 안에 들어간다. 막대가 생기면 내용의 오른쪽 여백을 6 px로 줄여, 막대가 있든 없든 칸, 단추, 목록 줄의 오른쪽 끝이 한 줄에 맞는다. ANALYSIS의 분석 목록과 폼은 패널 폭 전체를 쓰고 이 여백을 스스로 둔다.
+- ANALYSIS 폼의 체크 박스는 이름 칸을 쓰지 않는다. 상자를 이름 칸 왼쪽 끝에 두고 이름을 상자 옆에 써서, 긴 문장도 잘리지 않는다.
 - 그래프 탭은 탭 줄 바로 밑에 페이지 막대를 항상 둔다. 왼쪽에 서식 복사(Copy format [Style|All], Paste), 오른쪽에 내보내기 형식(PNG, TIF, JPG, PDF, SVG), 해상도(dpi. PDF와 SVG에서는 숨긴다), 출력 픽셀 크기, Copy와 Export 단추를 붙여 둔다. 빈 자리는 두 묶음 사이에 둔다. Export와 오른쪽 가장자리 사이는 Copy와 Export 사이와 같은 6 px다. 편집기 탭 줄은 도구 줄 아래 선에서 5 px 띄운다(옆 손잡이 폭과 같다). 편집기 탭의 아이콘과 이름은 Project 트리 줄과 같게 놓는다. 16 px 아이콘을 대문자 높이의 가운데에 맞추고, 아이콘과 이름 사이는 6 px로 고정한다. 탭 폭은 이름의 굵은 글자 폭에 맞춘다. 탭을 끌어 순서를 바꾸는 동안에는 Qt가 그린다. 페이지 폭과 높이는 Properties(Page)에서만 고친다.
   - 막대가 좁아도 입력 칸은 줄이지 않는다. dpi 칸의 폭은 4자에 맞춘다. 자리가 모자라면 먼저 픽셀 크기 글자를 …로 줄인다. 더 좁으면 형식 단추를 드롭다운으로 바꾸고, 그다음 "Copy format" 글자를 숨기고, 마지막으로 Style, All, Paste를 Format 메뉴 단추 하나로 합친다. 넓어지면 차례로 되돌린다.
   - Copy는 누르는 즉시 그래프를 클립보드에 넣는다. 형식과 해상도는 막대의 설정을 따른다. 단추 글자가 잠시 Copied로 바뀐다.
@@ -346,6 +348,7 @@
     - Evenly Spaced의 Range: All data(기본, 데이터 전체) 또는 From X to X(구간만). 구간은 네 Spacing 모두에 쓴다(Every N points도 구간 안의 점만 묶는다). From X·To X와 그래프 세로선은 From X to X일 때만 보인다. Spacing "Number of points"는 범위를 같은 X 폭의 칸 N개로 나눠 칸마다 한 점을 낸다.
     - 세 기능의 미리보기는 빨간 선 대신 입력 계열의 형식(종류 scatter, line, line+symbol의 기호·선·색)으로 그린다. Method 탭의 `Show original`(기본 켬)이 원본을 고른다. 켜면 원본을 흰 막(75 %)으로 옅게 해 아래에 남기고, 끄면 결과가 대신하는 곳의 원본을 그리지 않는다. 둘 다 All data면 계열 전체, 구간이면 구간 안만 바꾸고 밖은 그대로 둔다. `Show original`은 패널의 보기 설정이라 기록·Undo·Changed 상태에 들어가지 않는다. 입력 계열이 없거나 다른 종류면 빨간 선과 점(6 pt)으로 그린다.
     - 분석 폼의 숫자 칸은 치는 동안 값을 받는다(`NumberField(live=True)`). 범위 안의 숫자가 될 때마다 미리보기가 바뀌고, 글자는 Enter나 칸을 떠날 때만 다시 쓴다.
+    - 필수 칸: 비워 두면 계산이 안 되는 필드는 `Field.need`에 묶음 이름을 단다. 같은 이름의 필드는 하나만 채우면 된다(Distribution의 X와 Cumulative probability). 보이는 필수 칸이 비면 주황 테두리와 옅은 주황 바탕, 자리 글자 "Required"로 표시한다. 그 분석을 처음 볼 때와 Apply가 실패했을 때만 그 칸이 있는 섹션을 열고 테두리를 1.5초에 세 번 밝혔다 멈춘다. 계속 깜빡이게 하지 않는다. 값을 넣으면 표시가 바로 사라진다. 대상: Elastic Modulus의 From X, To X, At X, Offset Yield의 From X, To X, 재료 분석의 Load-displacement 단면적과 표점 거리, Curve Math와 Column Math의 Custom 수식, Distribution.
   - Materials: Elastic Modulus, Offset Yield Strength, Tensile Strength, Toughness.
     - 입력(넷 모두): X 변형률, Y 응력. 단위는 열 단위(`%`, `mm/mm`; `Pa`, `kPa`, `MPa`, `GPa`)를 읽고, 없으면 Method에서 고른다. 하중–변위 데이터는 단면적(mm²)과 표점 길이(mm)로 응력과 변형률로 바꾼다.
     - Elastic Modulus 방법: Fit(구간 안 점들의 최소제곱 직선, 원점 통과 선택), Chord(두 변형률에서 보간한 응력을 잇는 기울기), Tangent(지정점에 가장 가까운 측정점 N개의 직선).
@@ -354,7 +357,7 @@
     - Elastic Modulus 결과: 표(Modulus, 절편, R², 점 수, 기울기 표준오차, 쓴 구간)와 쓴 구간의 직선 곡선. 결과 단위는 GPa(기본) 또는 MPa.
     - Offset Yield Strength: From X–To X 구간의 최소제곱 직선(탄성선)을 Offset(기본 0.2 %)만큼 변형률 쪽으로 옮긴다. 오르는 부분에서 곡선이 그 선 위에서 처음 선 아래로 내려가는 점을 선형 보간해 항복 강도와 그 변형률로 낸다. 만나지 않으면 계산하지 않는다. 결과: 표(항복 강도, 변형률, 탄성계수, R², Offset)와 응력 0부터 항복점까지의 옮긴 선 곡선. 단위 MPa(기본) 또는 GPa.
     - Tensile Strength: 최고 응력, 그 변형률, 마지막 점(파단)의 응력과 변형률. 표만 낸다.
-    - Toughness: 마지막 점까지 곡선 아래 넓이(사다리꼴), MJ/m³. 변형률이 줄어드는 곳이 있으면 계산하지 않는다. 표만 낸다.
+    - Toughness: 마지막 점까지 곡선 아래 넓이(사다리꼴), MJ/m³. 변형률이 줄어드는 곳이 있으면 계산하지 않는다. 기본은 표만 낸다. "Shade the area"를 켜면 입력 곡선을 복사한 열(`<Y>_Area`, `<Y>_AreaX`)을 Area 계열로 그래프에 더해 곡선 아래를 칠한다.
   - 그래프의 X 표시선: 분석 Op가 X 값 필드(`marks`)를 가지면, 그 분석을 고른 동안 보이는 필드를 그래프에 빨간 점선 세로선으로 그린다. 두 선 사이는 옅게 칠한다. Pointer 도구로 선을 좌우로 끈다(커서 SizeHor). 값이 빈 표시선이 있으면 프레임 안을 가로질러 끌어 구간을 정하고(선 하나면 누른 곳), 움직임 없는 클릭은 원래처럼 그래프 요소를 고른다. 끈 값은 폼에 써서 타이핑과 같은 Undo 한 단계로 묶인다. 값은 축 범위의 1/10⁴ 자리로 반올림한다. 화면에만 그리고 내보내기에는 넣지 않는다.
     - 빈 값이 "데이터 전체"인 필드(Data Reduction의 By Group, Evenly Spaced의 From X·To X, `marks_blank="ends"`)는 선을 입력 X의 처음과 끝에 그린다. 가로질러 끌기는 없다. 선을 끌면 움직인 필드만 쓰고 다른 필드는 비워 둔다.
   - 항목 이름과 나눔은 계산 코드를 옮길 때 실제 함수에 맞춰 고친다.

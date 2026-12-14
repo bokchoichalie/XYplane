@@ -35,7 +35,9 @@ class AnalysisError(ValueError):
 
 @dataclass
 class Field:
-    """One parameter. kind: int, float, optfloat (blank means automatic), choice, bool, text, multi."""
+    """One parameter. kind: int, float, optfloat (blank means automatic), choice, bool, text, multi.
+    `need` names a group of fields the analysis cannot run without: while every shown field of the group is
+    blank, the form marks them. Two fields with the same name ask for one of the two."""
 
     key: str
     label: str
@@ -47,6 +49,7 @@ class Field:
     decimals: int = 4
     when: tuple = None
     tip: str = ""
+    need: str = ""
 
 
 @dataclass
@@ -152,6 +155,7 @@ class Curve:
     long_name: str = ""
     comment: str = ""
     plot: bool = True
+    kind: str = "line"
 
 
 @dataclass
@@ -579,9 +583,9 @@ def _report_columns(result):
     return cols
 
 
-def _series_dict(book, sheet, x_ref, ycol, name):
+def _series_dict(book, sheet, x_ref, ycol, name, kind="line"):
     s = {"book": book.name, "sheet": sheet.name, "x": x_ref.name if x_ref else "", "y": ycol.name,
-         "y_id": ycol.id, "kind": "line", "style": {"linewidth": 1.5}, "layer": 0, "name": name}
+         "y_id": ycol.id, "kind": kind, "style": {"linewidth": 1.5}, "layer": 0, "name": name}
     if x_ref is not None:
         s["x_id"] = x_ref.id
     return s
@@ -728,7 +732,7 @@ def write(window, title, source, result, place="columns", sheet_name=None, prefi
                               "name": curve.long_name or curve.name})
                 if graph is not None and show and curve.plot and not any(
                         isinstance(s, dict) and s.get("y_id") == ycol.id for s in graph.settings.get("series", [])):
-                    series.append(_series_dict(book, target, x_ref, ycol, curve.long_name or curve.name))
+                    series.append(_series_dict(book, target, x_ref, ycol, curve.long_name or curve.name, curve.kind))
             if series:
                 graph.settings.setdefault("series", []).extend(series)
         stale = {cid for key, cid in old_cols.items() if key not in new_cols}

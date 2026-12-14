@@ -168,6 +168,25 @@ def test_tensile_strength_and_toughness(window):
     assert item(out, "Toughness (MJ/m³)") == pytest.approx(np.trapezoid(STRESS, STRAIN / 100))
 
 
+def test_toughness_shades_the_area_under_the_curve_only_when_asked(window):
+    g = Graph("G", {"series": [{"book": "Book1", "sheet": "Sheet1", "x": "Strain", "y": "Stress",
+                                "x_id": col(window, "Strain").id, "y_id": col(window, "Stress").id,
+                                "kind": "line", "style": {}}]})
+    window.project.root.children.append(g)
+    src = analysis.graph_source(window.project, g)
+    columns = len(window.sheet.columns)
+    analysis.execute(window, "materials.toughness", src)
+    assert len(g.settings["series"]) == 1 and len(window.sheet.columns) == columns
+    window.undo_stack.undo()
+    analysis.execute(window, "materials.toughness", src, params={"shade": True})
+    area = g.settings["series"][-1]
+    assert area["kind"] == "area" and area["name"] == "Toughness area of Stress"
+    assert np.array_equal(col(window, "Stress_Area").values, STRESS)
+    assert np.array_equal(col(window, "Stress_AreaX").values, STRAIN)
+    window.undo_stack.undo()
+    assert len(g.settings["series"]) == 1 and len(window.sheet.columns) == columns
+
+
 def test_offset_yield_range_drags_on_the_graph(window):
     g = graph.create_graph(window, window.book, window.sheet, [col(window, "Strain"), col(window, "Stress")], "line")
     ed = window.open_item(g)
@@ -314,6 +333,73 @@ def test_evenly_spaced_over_all_data_previews_the_chosen_number_of_points(window
     kept = render._without(ss, render._replacing(scene, ed.overlays)[0])
     shown = np.isfinite(kept.px)
     assert shown.sum() == np.sum((x < 2.0) | (x > 8.0))
+
+
+def needed(panel, key):
+    return panel.fields[key][1]
+
+
+def test_blank_fields_the_analysis_needs_glow_orange_until_filled(window):
+    ed, rec = modulus_on_graph(window)
+    panel = window.analysis_panel
+    assert panel.needed_fields() == ["x1", "x2"]
+    x1 = needed(panel, "x1")
+    # The first look at the form shows the section of the needed fields and makes them glow.
+    assert x1.needed and x1.pulsing() and x1.isVisibleTo(panel) and x1.placeholderText() == "Required"
+    assert not needed(panel, "at").needed
+    panel.fields["method"][1].setCurrentIndex(panel.fields["method"][1].findData("tangent"))
+    assert panel.needed_fields() == ["at"] and needed(panel, "at").needed and not needed(panel, "x1").needed
+    panel.fields["method"][1].setCurrentIndex(panel.fields["method"][1].findData("fit"))
+    drag(ed.view, at_x(ed, 0.05), at_x(ed, 0.15))
+    assert panel.needed_fields() == [] and not needed(panel, "x1").needed and not needed(panel, "x2").needed
+    needed(panel, "x2").setText("")
+    assert panel.needed_fields() == ["x2"]
+    # Apply with a blank needed field fails and makes the field glow again.
+    needed(panel, "x2")._stop_pulse()
+    assert panel.apply() is None
+    assert needed(panel, "x2").needed and needed(panel, "x2").pulsing()
+
+
+def test_load_data_needs_area_and_gauge_length(window):
+    ed, rec = modulus_on_graph(window)
+    panel = window.analysis_panel
+    data = panel.fields["data"][1]
+    data.setCurrentIndex(data.findData("load"))
+    assert set(panel.needed_fields()) == {"x1", "x2", "area", "gauge"}
+    needed(panel, "area").setText("20")
+    assert "area" not in panel.needed_fields() and "gauge" in panel.needed_fields()
+
+
+def test_one_of_two_fields_is_enough(window, qapp):
+    from xyplane.ui.analysis_panel import AnalysisPanel
+    from xyplane.ui.analysis_ops import OPS
+    fields = {f.key: f for f in OPS["stats.dist"].fields}
+    assert fields["x"].need == fields["p"].need != ""
+    window.open_item(window.book)
+    panel = window.analysis_panel
+    analysis.run_command(window, OPS["stats.dist"])
+    assert isinstance(panel, AnalysisPanel) and panel.needed_fields() == []
+    needed(panel, "x").setText("")
+    panel._on_edit()
+    assert panel.needed_fields() == ["x", "p"]
+    needed(panel, "p").setText("0.5")
+    panel._on_edit()
+    assert panel.needed_fields() == []
+
+
+def test_the_glow_fades_to_a_still_mark(qapp):
+    from xyplane.ui import kit
+    field = kit.TextField()
+    field.pulse()
+    assert not field.pulsing()
+    field.set_needed(True)
+    field.pulse()
+    field._set_glow(1 / (2 * kit.NEEDED_PULSES))
+    assert field.glow == pytest.approx(1.0) and field.pulsing()
+    field._pulse.setCurrentTime(kit.NEEDED_PULSE_MS)
+    assert not field.pulsing() and field.glow == 0.0 and field.needed
+    field.set_needed(False)
+    assert not field.needed
 
 
 def test_marks_move_only_with_the_pointer_tool(window):

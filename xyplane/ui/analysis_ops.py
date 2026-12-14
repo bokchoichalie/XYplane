@@ -744,7 +744,12 @@ def _run_toughness(inp, p):
     # 1 MJ/m³ is 1e6 J/m³, the same number as MPa over a strain ratio.
     text = f"Toughness = {r['toughness'] / 1e6:.4g} MJ/m³ up to X {r['break_strain'] / xf:.4g} of {name}"
     items = [("Toughness (MJ/m³)", r["toughness"] / 1e6), ("Strain at Break (X units)", r["break_strain"] / xf)]
-    return Result(_kv(items, "Item", "Value"), note=text)
+    curves = []
+    if p["shade"]:
+        ok = np.isfinite(x) & np.isfinite(y)
+        curves.append(Curve(f"{name}_Area", y[ok], x[ok], f"{name}_AreaX", f"Toughness area of {name}", text,
+                            kind="area"))
+    return Result(_kv(items, "Item", "Value"), curves, text)
 
 
 # More curves
@@ -1138,8 +1143,8 @@ def _run_corr_matrix(inp, p):
 
 # Registry
 
-def _opt(key, label, tip="", when=None):
-    return Field(key, label, "optfloat", None, tip=tip, when=when)
+def _opt(key, label, tip="", when=None, need=""):
+    return Field(key, label, "optfloat", None, tip=tip, when=when, need=need)
 
 
 _ON_GRAPH = "In the units of the X column. On the graph, drag the line, or drag across the graph to set it"
@@ -1157,8 +1162,8 @@ _SS_FIELDS = (
           (("auto", "From column"), ("µm", "µm"), ("mm", "mm"), ("m", "m")), when=("data", ("load",))),
     Field("load_unit", "Load unit", "choice", "auto", (("auto", "From column"), ("N", "N"), ("kN", "kN")),
           when=("data", ("load",))),
-    _opt("area", "Cross-section area (mm²)", "", ("data", ("load",))),
-    _opt("gauge", "Gauge length (mm)", "", ("data", ("load",))),
+    _opt("area", "Cross-section area (mm²)", "", ("data", ("load",)), "area"),
+    _opt("gauge", "Gauge length (mm)", "", ("data", ("load",)), "gauge"),
 )
 _STRENGTH_UNITS = (("MPa", "MPa"), ("GPa", "GPa"))
 
@@ -1269,13 +1274,13 @@ _OPS = (
        (Field("op", "Operation", "choice", "add", _CURVE_OPS),
         _opt("const", "Constant", "Used when there is no reference curve. Blank: 0"),
         Field("common", "Use the common X range", "bool", False),
-        Field("formula", "Formula in y1 and y2", "text", "", when=("op", ("custom",)))),
+        Field("formula", "Formula in y1 and y2", "text", "", when=("op", ("custom",)), need="formula")),
        curves=True, tip="Combine a curve with a constant or a reference curve"),
     Op("curve.column_math", "Column Math", ("Analyze", "Curves"), "ColMath", _run_column_math,
        (Input("a", "Column A", "num"), Input("b", "Column B", "opt")),
        (Field("op", "Operation", "choice", "add", _CURVE_OPS),
         _opt("const", "Constant", "Used when there is no column B. Blank: 0"),
-        Field("formula", "Formula in x1 and x2", "text", "", when=("op", ("custom",)))),
+        Field("formula", "Formula in x1 and x2", "text", "", when=("op", ("custom",)), need="formula")),
        curves=True, tip="Row-by-row arithmetic on columns"),
     Op("curve.trace", "Trace Interpolation", ("Analyze", "Curves"), "Trace", _run_trace,
        (Input("cols", "Columns (X, Y, ...)", "nums"),),
@@ -1344,8 +1349,8 @@ _OPS = (
     Op("stats.dist", "Distribution", ("Statistics", "Descriptive"), "Dist", _run_distribution, (),
        (Field("dist", "Distribution", "choice", "normal", tuple((k, v[0]) for k, v in stats.DISTS.items())),
         Field("params", "Parameters", "text", "", tip="Numbers separated by commas. Blank: defaults"),
-        Field("x", "X", "optfloat", 0.0, tip="Density and cumulative probability at X"),
-        _opt("p", "Cumulative probability", "Gives the X for this probability")),
+        Field("x", "X", "optfloat", 0.0, tip="Density and cumulative probability at X", need="x or p"),
+        _opt("p", "Cumulative probability", "Gives the X for this probability", need="x or p")),
        tables=True, tip="Density, cumulative probability and inverse of a distribution"),
     Op("stats.corr", "Correlation Coefficient", ("Statistics", "Tests"), "CorrCoef", _run_corr_coef,
        (Input("cols", "Columns", "nums"),),
@@ -1530,9 +1535,9 @@ _OPS = (
         Field("method", "Method", "choice", "fit", materials.METHODS,
               tip="Fit: line through the points in the range. Chord: line between two points. Tangent: slope at "
                   "one point"),
-        _opt("x1", "From X", _ON_GRAPH, ("method", ("fit", "chord"))),
-        _opt("x2", "To X", _ON_GRAPH, ("method", ("fit", "chord"))),
-        _opt("at", "At X", _ON_GRAPH, ("method", ("tangent",))),
+        _opt("x1", "From X", _ON_GRAPH, ("method", ("fit", "chord")), "x1"),
+        _opt("x2", "To X", _ON_GRAPH, ("method", ("fit", "chord")), "x2"),
+        _opt("at", "At X", _ON_GRAPH, ("method", ("tangent",)), "at"),
         Field("points", "Points", "int", 5, lo=2, hi=1001, when=("method", ("tangent",)),
               tip="Measured points nearest to At X"),
         Field("origin", "Line through the origin", "bool", False, when=("method", ("fit",))),
@@ -1540,8 +1545,8 @@ _OPS = (
        tables=True, curves=True, marks=("x1", "x2", "at"), tip="Elastic modulus from the slope of a stress-strain curve"),
     Op("materials.yield", "Offset Yield Strength", ("Analyze", "Materials"), "Yield", _run_yield, _SS_INPUTS,
        _SS_FIELDS + (
-        _opt("x1", "From X", _ON_GRAPH + ". The elastic line is fitted over this range"),
-        _opt("x2", "To X", _ON_GRAPH),
+        _opt("x1", "From X", _ON_GRAPH + ". The elastic line is fitted over this range", need="x1"),
+        _opt("x2", "To X", _ON_GRAPH, need="x2"),
         Field("offset", "Offset (%)", "float", 0.2, lo=0.001, hi=10.0, decimals=3, tip="Strain offset in percent"),
         Field("out_unit", "Result unit", "choice", "MPa", _STRENGTH_UNITS)),
        tables=True, curves=True, marks=("x1", "x2"),
@@ -1550,7 +1555,9 @@ _OPS = (
        _SS_FIELDS + (Field("out_unit", "Result unit", "choice", "MPa", _STRENGTH_UNITS),),
        tables=True, tip="Highest stress of the curve, and the strain and stress at its last point"),
     Op("materials.toughness", "Toughness", ("Analyze", "Materials"), "Toughness", _run_toughness, _SS_INPUTS,
-       _SS_FIELDS, tables=True, tip="Area under the whole stress-strain curve, in MJ/m³"),
+       _SS_FIELDS + (Field("shade", "Shade the area", "bool", False,
+                           tip="Add the area under the curve to the graph as a filled series"),),
+       tables=True, curves=True, tip="Area under the whole stress-strain curve, in MJ/m³"),
 )
 
 # The order of the menu items inside each submenu.

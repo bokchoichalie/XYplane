@@ -33,8 +33,8 @@ from xyplane.ui.analysis_core import (
 from xyplane.ui.analysis_ops import OPS
 from xyplane.ui.graph import GraphEditor, hub_for
 from xyplane.ui.kit import (
-    SEMIBOLD, CheckBox, Dropdown, NumberField, PropertyRow, SectionGrid, StackedField, TextField, accent_button,
-    push_button,
+    PANEL_EDGE_PX, SEMIBOLD, CheckBox, Dropdown, NumberField, PropertyRow, SectionGrid, StackedField, TextField,
+    accent_button, keep_panel_edge, push_button, scroll_gutter, slim_scroll_bar,
 )
 from xyplane.ui.properties import ElidedLabel
 
@@ -67,7 +67,9 @@ class _RowDelegate(QStyledItemDelegate):
         p.save()
         p.setRenderHint(QPainter.Antialiasing)
         on = bool(option.state & QStyle.State_Selected)
-        rect = QRectF(option.rect.adjusted(0, 0, 0, -ROW_GAP)).adjusted(0.5, 0.5, -0.5, -0.5)
+        # The list spans the panel, so the rows draw the panel edge margins themselves.
+        right = scroll_gutter(self.parent())
+        rect = QRectF(option.rect.adjusted(PANEL_EDGE_PX, 0, -right, -ROW_GAP)).adjusted(0.5, 0.5, -0.5, -0.5)
         p.setPen(QPen(QColor(theme.ACCENT if on else theme.LINE2), 1))
         p.setBrush(QColor(theme.ACCENT_BG if on else theme.WORK))
         p.drawRoundedRect(rect, 4, 4)
@@ -138,15 +140,15 @@ def make_widget(field):
     elif k == "float":
         w = NumberField(minimum=field.lo, maximum=field.hi, step=_step(field), decimals=field.decimals, live=True)
     elif k == "optfloat":
-        w = TextField(placeholder="Auto")
+        w = TextField(placeholder="Required" if field.need else "Auto")
     elif k == "choice":
         w = Dropdown()
         for value, label in field.choices:
             w.addItem(label, value)
     elif k == "bool":
-        w = CheckBox()
+        w = CheckBox(field.label)
     elif k == "text":
-        w = TextField()
+        w = TextField(placeholder="Required" if field.need else "")
     elif k == "multi":
         w = QListWidget()
         _fill_checks(w, field.choices, [])
@@ -222,6 +224,7 @@ class AnalysisPanel(QWidget):
         self._preview_cost = 0.0
         self.show_original = True
         self.original_box = None
+        self._pulsed = None
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(PREVIEW_DELAY_MS)
@@ -233,8 +236,10 @@ class AnalysisPanel(QWidget):
         self.chips = None
         self.state_label = None
 
+        # The list and the form span the panel: their scroll bars sit in the right margin, and the content keeps
+        # PANEL_EDGE_PX from both edges with or without a bar.
         root = QVBoxLayout(self)
-        root.setContentsMargins(14, 2, 14, 12)
+        root.setContentsMargins(0, 2, 0, 12)
         root.setSpacing(ROW_GAP)
         self.list = QListWidget()
         self.list.setObjectName("AnalysisRows")
@@ -243,12 +248,15 @@ class AnalysisPanel(QWidget):
         self.list.setStyleSheet("QListWidget#AnalysisRows { background: transparent; border: 0; outline: 0; }")
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.list.setFocusPolicy(Qt.NoFocus)
+        slim_scroll_bar(self.list)
+        self.list.verticalScrollBar().rangeChanged.connect(lambda *_: self.list.viewport().update())
         self.list.currentItemChanged.connect(self._on_item)
         root.addWidget(self.list)
         self.hint = QLabel("No analyses yet. Use the Analyze menu.")
         self.hint.setObjectName("EmptyHint")
         self.hint.setAlignment(Qt.AlignCenter)
         self.hint.setWordWrap(True)
+        self.hint.setContentsMargins(PANEL_EDGE_PX, 0, PANEL_EDGE_PX, 0)
         root.addWidget(self.hint, 1)
         self._scroll = QScrollArea()
         self._scroll.setWidgetResizable(True)
@@ -258,9 +266,9 @@ class AnalysisPanel(QWidget):
         # Ignored keeps a wide row from widening the scrolled page past the panel.
         self._host.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self._form = QVBoxLayout(self._host)
-        self._form.setContentsMargins(0, 0, 0, 0)
         self._form.setSpacing(ROW_GAP)
         self._scroll.setWidget(self._host)
+        keep_panel_edge(self._scroll, self._form)
         root.addWidget(self._scroll, 1)
 
         window.undo_stack.indexChanged.connect(self.refresh)
@@ -661,9 +669,13 @@ class AnalysisPanel(QWidget):
 
     @staticmethod
     def _row(label, field):
-        """A name column and a field. A list of checks gets its name above it, where it has the full width."""
+        """A name column and a field. A list of checks gets its name above it, where it has the full width. A check
+        box carries its own text and starts at the name column, so a long sentence is not cut."""
         if isinstance(field, QListWidget):
             return StackedField(label, field)
+        if isinstance(field, CheckBox) and field.text():
+            field.setFixedHeight(ROW_HEIGHT - 2)
+            return field
         field.setMinimumWidth(40)
         return PropertyRow(label, field, name_width=NAME_WIDTH)
 
@@ -805,18 +817,51 @@ class AnalysisPanel(QWidget):
         self._form.addStretch(1)
         self._loading = False
         self._update_visibility()
+        # The form is rebuilt after many changes; only the first look at an analysis draws the eye.
+        if rec["id"] != self._pulsed:
+            self._pulsed = rec["id"]
+            self._update_needed(pulse=True)
+
+    def _shown(self, f):
+        if f.when is None:
+            return True
+        when_key, values = f.when
+        try:
+            return read_widget(*self.fields[when_key]) in values
+        except AnalysisError:
+            return self._param_rows[f.key].isVisibleTo(self._host)
 
     def _update_visibility(self):
         for key, (f, w) in self.fields.items():
             if f.when is None:
                 continue
-            when_key, values = f.when
-            try:
-                show = read_widget(*self.fields[when_key]) in values
-            except AnalysisError:
-                continue
+            show = self._shown(f)
             w.setVisible(show)
             self._param_rows[key].setVisible(show)
+        self._update_needed()
+
+    def needed_fields(self):
+        """Keys of the shown fields the analysis cannot run without that are still blank."""
+        groups = {}
+        for key, (f, w) in self.fields.items():
+            if f.need and isinstance(w, TextField) and self._shown(f):
+                groups.setdefault(f.need, []).append((key, not w.text().strip()))
+        return [key for members in groups.values() if all(blank for _, blank in members) for key, _ in members]
+
+    def _update_needed(self, pulse=False):
+        """Mark the blank fields the analysis needs. `pulse` makes them glow and shows their section."""
+        needed = set(self.needed_fields())
+        for key, (f, w) in self.fields.items():
+            if isinstance(w, TextField):
+                w.set_needed(key in needed)
+        if not pulse or not needed:
+            return
+        for page_index, page in enumerate(self._pages):
+            if any(self._param_rows[key].parent() is page for key in needed):
+                self._show_page(page_index)
+                break
+        for key in needed:
+            self.fields[key][1].pulse()
 
     def _collect(self, op):
         inputs = {}
@@ -923,6 +968,7 @@ class AnalysisPanel(QWidget):
             self.refresh(force=True)
             if self.error is not None:
                 self.error.setText(message)
+            self._update_needed(pulse=True)
             return None
         finally:
             self._busy = False
