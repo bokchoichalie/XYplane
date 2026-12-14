@@ -15,7 +15,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QInputDialog, QLineEdit, QMenu, QVBoxLayout, QWidget
 
 from xyplane import plot, prefs
-from xyplane.model import Graph, legend_text
+from xyplane.model import Book, Graph, legend_text
 from xyplane.plot.render import highlight_series, mark_positions, overlay_axes, tilt_limits, view_3d_numbers
 from xyplane.plot.data import ColumnIndex
 from xyplane.plot.export import pixel_size
@@ -1371,8 +1371,10 @@ def open_picker(window):
     if sel is not None:
         sel = (sel[0], sel[1], list(sel[2]))
     graphs = project_graphs(window)
+    sheets = [(n, s) for n in iter_nodes(window.project.root) if isinstance(n, Book) for s in n.sheets]
     if picker is not None and picker.isVisible():
         picker.set_graphs(graphs)
+        picker.set_sheets(sheets)
         picker.set_selection(sel)
     else:
         def on_pick(ptype):
@@ -1381,9 +1383,12 @@ def open_picker(window):
             if current is None:
                 return None
             book, sheet, columns = current
-            if (not any(book is node for node in iter_nodes(window.project.root))
-                    or not any(sheet is item for item in book.sheets)
-                    or not {c.id for c in columns} <= {c.id for c in sheet.columns}):
+            axes = getattr(columns, "axes", None)
+            sources = ([(b, s, [c for c in (x, y) if c is not None]) for b, s, x, y in axes] if axes
+                       else [(book, sheet, columns)])
+            nodes = list(iter_nodes(window.project.root))
+            if not all(any(b is node for node in nodes) and any(s is item for item in b.sheets)
+                       and {c.id for c in cols} <= {c.id for c in s.columns} for b, s, cols in sources):
                 window.status_message("The source columns changed. Open the Plot picker again.")
                 return None
             target = window.plot_picker.target_graph()
@@ -1397,7 +1402,7 @@ def open_picker(window):
             except ValueError as e:
                 window.status_message(str(e))
                 return None
-        picker = PlotPicker(sel, on_pick, window, graphs=graphs)
+        picker = PlotPicker(sel, on_pick, window, graphs=graphs, sheets=sheets)
         window.plot_picker = picker
     picker.show()
     picker.raise_()

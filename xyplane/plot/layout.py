@@ -179,6 +179,19 @@ def histogram(values, bins=None):
     return (edges[:-1] + edges[1:]) / 2, counts.astype(float)
 
 
+def double_y_settings(pairs):
+    """A new Double Y graph from two (book, sheet, X column or None, Y column): the left axis, then the right.
+    The two sides may come from different sheets and use different X columns; they share the X axis."""
+    series = []
+    for layer, (book, sheet, x, y) in enumerate(pairs):
+        s = {"book": book.name, "sheet": sheet.name, "x": x.name if x is not None else "", "y": y.name,
+             "y_id": y.id, "kind": SERIES_KIND["double-y"], "style": {}, "layer": layer}
+        if x is not None:
+            s["x_id"] = x.id
+        series.append(s)
+    return {"series": series, "layers": [{}, {}], "layout": {"kind": "double-y"}}
+
+
 def layout_settings(book, sheet, columns, kind):
     """The settings of a new graph of a layout kind, from the selected columns."""
     series = st.make_series(book, sheet, columns, SERIES_KIND[kind])

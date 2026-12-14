@@ -164,3 +164,53 @@ def test_many_chips_scroll_and_do_not_widen_the_dialog(qapp):
     assert bar.maximum() > 0 and p.chip_scroll.horizontalScrollBarPolicy() == Qt.ScrollBarAlwaysOff
     assert p.chip_scroll.width() < p.chip_bar.width()
     p.close()
+
+
+# Double Y: the axes under the preview
+
+def double_y_picker(qapp, sheets=None):
+    x = np.arange(6.0)
+    s1 = Sheet("S1", [Column("T", x, role="X"), Column("A", x * 2), Column("B", 10 - x), Column("C", x ** 2)])
+    s2 = Sheet("Run2", [Column("T2", x / 2, role="X"), Column("P", 50 + x)])
+    b1, b2 = Book("One", [s1]), Book("Two", [s2])
+    p = PlotPicker((b1, s1, list(s1.columns)), lambda t: True, sheets=[(b1, s1), (b2, s2)] if sheets is None else sheets)
+    p._hovered(BY_ID["Double_Y"])
+    return p, (b1, s1), (b2, s2)
+
+
+def test_double_y_starts_from_the_chips_with_the_same_x(qapp):
+    p, (b1, s1), _ = double_y_picker(qapp)
+    assert p.axes_box.isVisibleTo(p) and not p.mapping_box.isVisibleTo(p)
+    left, right = p.double_y_axes()
+    assert [c.name for c in left[2:]] == ["T", "A"] and [c.name for c in right[2:]] == ["T", "B"]
+    settings = plot_settings(*p.selection, "double-y")
+    assert [(s["y"], s["x"], s["layer"]) for s in settings["series"]] == [("A", "T", 0), ("B", "T", 1)]
+    assert settings["layout"] == {"kind": "double-y"}
+
+
+def test_double_y_right_axis_from_another_book_with_its_own_x(qapp):
+    p, (b1, s1), (b2, s2) = double_y_picker(qapp)
+    p._set_axis("right", "same", False)
+    p._set_axis("right", "sheet", (b2, s2))
+    settings = plot_settings(*p.selection, "double-y")
+    right = settings["series"][1]
+    assert (right["book"], right["sheet"], right["x"], right["y"], right["layer"]) == ("Two", "Run2", "T2", "P", 1)
+    assert right["x_id"] == s2.columns[0].id
+    p._set_axis("left", "x", None)
+    assert "x_id" not in plot_settings(*p.selection, "double-y")["series"][0]
+    # Turning Same back on puts the right axis on the left sheet and X again.
+    p._set_axis("right", "same", True)
+    assert p.double_y_axes() is None and p.selection is None and not p.plot_button.isEnabled()
+    p._set_axis("right", "y", s1.columns[3])
+    right = p.double_y_axes()[1]
+    assert right[1] is s1 and right[2] is None and right[3].name == "C" and p.plot_button.isEnabled()
+
+
+def test_double_y_without_a_selection_uses_the_first_sheet(qapp):
+    x = np.arange(4.0)
+    s = Sheet("S", [Column("T", x, role="X"), Column("A", x), Column("B", -x)])
+    p = PlotPicker(None, lambda t: True, sheets=[(Book("B", [s]), s)])
+    assert not picker_mod.unavailable_reason(BY_ID["Double_Y"], []) == ""
+    assert p._reason(BY_ID["Double_Y"]) == ""
+    p._hovered(BY_ID["Double_Y"])
+    assert [s["y"] for s in plot_settings(*p.selection, "double-y")["series"]] == ["A", "B"]
