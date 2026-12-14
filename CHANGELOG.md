@@ -2,6 +2,21 @@
 
 All notable changes to XYplane are documented in this file.
 
+## [0.2.0] - 2026-12-14
+
+### Added
+- **Report view for analysis results**: Result sheets open as a report with each table (parameters, statistics, ANOVA, ...) one under the other; `Report | Data` switches to the columns.
+- **Materials analyses**: `Analyze ▸ Materials` Elastic Modulus (Fit, Chord, Tangent), Offset Yield, Tensile Strength and Toughness, with unit-aware strain and stress and X ranges dragged on the graph.
+- **3D graphs**: Rotate 3D tool, turntable views, one axis corner and a floor grid.
+- **All picker plot types draw**: statistics, 3D, special-coordinate and parallel plots, and double-Y, multi-Y, panel, offset and marginal layouts.
+- **Series**: hide a series without removing it, a Series check list in Properties, drop lines, stacking, error bar settings and colour presets; right-click menus for series, axes, legend, frame, page, text and shapes. The legend drags with the Pointer tool.
+- **Note editor**, DOE and Reliability guides, and Assistant keys stored in the Windows Credential Manager.
+
+### Changed
+- **UI rebuilt on a shared kit** to match the design: new page bar, panels, Book column headers with numbered role chips, editor tabs and status bar. Narrow windows dock the side panels.
+- **Project tree**: one project per window (the top row, briefcase icon); books, graphs, boards and notes always sit in folders. `File ▸ New Project` starts a new XYplane window. The working folder is marked with a dot, board numbers no longer shift the rows, and older files are reshaped on open.
+- Multiple regression lists Root MSE in its statistics table. Axis titles stay those of the first series when it is hidden.
+
 ## [0.1.1] - 2026-12-11
 
 ### Added
