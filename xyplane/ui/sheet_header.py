@@ -147,8 +147,10 @@ class SheetTabs(QWidget):
             return
         tab = self._tabs.pop(index)
         self._row.removeWidget(tab)
-        # Without a parent the tab leaves the exclusive group at once.
-        tab.setParent(None)
+        # The tab leaves the exclusive group at once. It keeps its parent: a tab without one can be shown again
+        # by a pending event before it is deleted, and then it opens as a small window.
+        tab.setAutoExclusive(False)
+        tab.hide()
         tab.deleteLater()
 
     def currentIndex(self):

@@ -118,6 +118,11 @@ def main():
 
     app = QApplication(sys.argv)
     crashlog.install_hooks()
+    try:
+        crashlog.enable_native_log()
+        app.aboutToQuit.connect(crashlog.close_native_log)
+    except OSError:
+        pass
     app.setApplicationName(APP_NAME)
     app.setWindowIcon(QIcon(str(ICON_PATH)))
     theme.apply(app)

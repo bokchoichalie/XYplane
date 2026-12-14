@@ -255,7 +255,7 @@ class ChipToggle(ColumnChip):
     def __init__(self, letter, text, role, on, toggleable, parent=None):
         super().__init__(letter, text, role, parent)
         self._on, self._toggleable = on, toggleable
-        self.mark = QLabel("✓" if on else "+")
+        self.mark = QLabel("✓" if on else "+", self)
         self.mark.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.mark.setVisible(toggleable)
         self.layout().addWidget(self.mark)

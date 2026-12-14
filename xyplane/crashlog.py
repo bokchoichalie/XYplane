@@ -1,5 +1,6 @@
 """Crash log writer and global unhandled-exception hooks."""
 
+import faulthandler
 import os
 import platform
 import sys
@@ -60,6 +61,41 @@ def write_crash_log(exc_type, exc_value, exc_tb, *, context=""):
     target.write_text("\n".join(header) + tb_text, encoding="utf-8")
     _prune_old_logs(directory)
     return target
+
+
+_native = {}
+
+
+def enable_native_log():
+    """Write the Python stacks to a crash log when the process dies in native code, where no excepthook runs.
+    Returns the file path. A run that ends normally calls close_native_log, which removes the empty file."""
+    if _native:
+        return _native["path"]
+    directory = logs_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"crash-native-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{os.getpid()}.log"
+    handle = open(path, "w", encoding="utf-8")
+    handle.write(f"XYplane: {__version__}\nPython: {sys.version.splitlines()[0]}\nPlatform: {platform.platform()}\n\n")
+    handle.flush()
+    faulthandler.enable(handle, all_threads=True)
+    _native.update(path=path, handle=handle, size=handle.tell())
+    _prune_old_logs(directory)
+    return path
+
+
+def close_native_log():
+    """Stop the native crash log and delete it when nothing was written after its header."""
+    if not _native:
+        return
+    faulthandler.disable()
+    handle, path, size = _native["handle"], _native["path"], _native["size"]
+    _native.clear()
+    handle.close()
+    try:
+        if path.stat().st_size <= size:
+            path.unlink()
+    except OSError:
+        pass
 
 
 def install_hooks():

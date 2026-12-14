@@ -176,6 +176,27 @@ def test_number_field_unit_sits_inside_the_box():
     assert field._unit.isHidden()
 
 
+def test_number_field_with_a_unit_opens_no_window_while_it_is_built(qapp):
+    """A label shown before it has a parent appears as a small window for a moment."""
+    from PySide6.QtCore import QEvent, QObject
+
+    opened = []
+
+    class Spy(QObject):
+        def eventFilter(self, obj, event):
+            if event.type() == QEvent.Show and isinstance(obj, QWidget) and obj.isWindow():
+                opened.append(obj.objectName())
+            return False
+
+    spy = Spy()
+    qapp.installEventFilter(spy)
+    try:
+        kit.NumberField(1.0, unit="mm")
+    finally:
+        qapp.removeEventFilter(spy)
+    assert opened == []
+
+
 @pytest.mark.parametrize("width", [250, 140, 90, 37])
 def test_section_grid_three_equal_columns(width):
     labels = ["Data", "Plot type", "Error bars", "Symbol", "Line", "Fill", "Title", "Tick labels"]

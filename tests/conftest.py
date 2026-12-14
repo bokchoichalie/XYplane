@@ -21,6 +21,9 @@ def isolated_prefs(tmp_path, monkeypatch):
     monkeypatch.setattr(prefs, "app_settings", _app_settings)
     monkeypatch.setattr(crashlog, "logs_dir", lambda: tmp_path / "logs")
     monkeypatch.setattr(recovery, "recovery_dir", lambda: tmp_path / "recovery")
+    monkeypatch.setattr(recovery, "kept_dir", lambda: tmp_path / "kept")
+    # Test backups use made-up process ids, which may belong to a real process on this machine.
+    monkeypatch.setattr(recovery, "_pid_alive", lambda pid: False)
     # A key saved on the developer's machine would change the Assistant's start state in tests.
     monkeypatch.setattr(credentials, "_load", lambda: None)
     return _app_settings

@@ -37,6 +37,7 @@ NODE_MIME = "application/x-xyplane-node"
 MENU_NAMES = ("File", "Data", "Plot", "Analyze", "Statistics", "DOE", "Reliability", "Help")
 FILE_FILTER = "XYplane project (*.xyp)"
 STATUS_BAR_HEIGHT = 24
+BACKUP_DELAY_MS = 10_000
 QWIDGETSIZE_MAX = 16777215
 BADGE_PX = 16
 BADGE_GAP_PX = 4
@@ -1233,12 +1234,18 @@ class MainWindow(QMainWindow):
         self._autosave_active = False
         self._autosave_timer = QTimer(self)
         self._autosave_timer.timeout.connect(self.save_recovery_backup)
+        # A backup shortly after each change, so a crash loses seconds of work instead of the autosave interval.
+        self._backup_soon = QTimer(self)
+        self._backup_soon.setSingleShot(True)
+        self._backup_soon.setInterval(BACKUP_DELAY_MS)
+        self._backup_soon.timeout.connect(self.save_recovery_backup)
         self._update_check_running = False
 
         self.commands = CommandRegistry(self)
         self.commands.registered.connect(lambda c: self.addAction(self.commands.action(c.id)))
         self.undo_stack = _ProjectUndoStack(self)
         self.undo_stack.cleanChanged.connect(self._on_clean_changed)
+        self.undo_stack.indexChanged.connect(self._schedule_backup)
         self.undo_stack.canUndoChanged.connect(lambda _: self.commands.refresh())
         self.undo_stack.canRedoChanged.connect(lambda _: self.commands.refresh())
         self.data_edit_hooks = []
@@ -1824,6 +1831,8 @@ class MainWindow(QMainWindow):
     def mark_modified(self, modified=True):
         """Mark a change that is not on the undo stack. Changes on the stack mark the window by themselves."""
         self.setWindowModified(modified)
+        if modified:
+            self._schedule_backup()
 
     def new_project(self):
         """Start another XYplane with the starter project. The project of this window stays open."""
@@ -2249,6 +2258,7 @@ class MainWindow(QMainWindow):
             if self._persist_window_state:
                 self.save_window_state()
             self._autosave_timer.stop()
+            self._backup_soon.stop()
             self.clear_recovery_backup()
             self.closing.emit()
             for win in list(self._detached.values()):
@@ -2311,6 +2321,9 @@ class MainWindow(QMainWindow):
                   self.check_for_updates))
         r(Command("help.report", "Report a Problem", "", "", "Open GitHub issues to report a problem",
                   lambda: QDesktopServices.openUrl(QUrl("https://github.com/bokchoichalie/XYplane/issues"))))
+        r(Command("file.recovered", "Open Recovered Folder", "", "",
+                  "Open the folder that keeps the last state of each session that ended without closing",
+                  self.open_recovered_folder))
         r(Command("help.logs", "Open Logs Folder", "", "", "Open the folder where crash logs are saved",
                   self.open_logs_folder))
         r(Command("help.about", "About XYplane", "Help", "", "Show the version",
@@ -2358,6 +2371,12 @@ class MainWindow(QMainWindow):
             self._autosave_timer.start(prefs.autosave_interval_min() * 60_000)
         else:
             self._autosave_timer.stop()
+            self._backup_soon.stop()
+
+    def _schedule_backup(self, *_):
+        # Each change restarts the wait, so a run of edits writes one backup after it ends.
+        if self._autosave_active and prefs.autosave_enabled():
+            self._backup_soon.start()
 
     def save_recovery_backup(self):
         if not self.isWindowModified():
@@ -2388,6 +2407,12 @@ class MainWindow(QMainWindow):
         if not entries:
             return False
         entry = entries[0]
+        # A copy stays whatever the answer, so Discard never loses the last state of a session.
+        try:
+            kept = recovery.keep_copies(entries)
+        except OSError:
+            log.warning("Could not keep a copy of the recovery backups", exc_info=True)
+            kept = []
         box = QMessageBox(
             QMessageBox.Question,
             theme.APP_NAME,
@@ -2396,7 +2421,8 @@ class MainWindow(QMainWindow):
             self,
         )
         source_info = f"\nSource: {entry.source_path}" if entry.source_path else ""
-        box.setInformativeText(f"Project: {entry.title}\nSaved: {entry.saved_at}{source_info}")
+        kept_info = f"\n\nA copy is kept in {kept[0].parent}" if kept else ""
+        box.setInformativeText(f"Project: {entry.title}\nSaved: {entry.saved_at}{source_info}{kept_info}")
         recover_btn = box.addButton("Recover", QMessageBox.AcceptRole)
         discard_btn = box.addButton("Discard", QMessageBox.DestructiveRole)
         later_btn = box.addButton("Later", QMessageBox.RejectRole)
@@ -2411,6 +2437,11 @@ class MainWindow(QMainWindow):
         elif clicked == later_btn:
             pass
         return False
+
+    def open_recovered_folder(self):
+        directory = recovery.kept_dir()
+        directory.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(directory)))
 
     def open_logs_folder(self):
         directory = crashlog.logs_dir()
@@ -2574,6 +2605,7 @@ class MainWindow(QMainWindow):
         self._recent_menu = file_menu.addMenu("Open Recent")
         self._recent_menu.aboutToShow.connect(self._rebuild_recent_menu)
         self._rebuild_recent_menu()
+        self.add_to_menu("File", "file.recovered")
         self.add_to_menu("File", "file.save")
         self.add_to_menu("File", "file.save_as")
         file_menu.addSeparator()

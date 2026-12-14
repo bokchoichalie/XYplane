@@ -34,7 +34,7 @@ class StatusBar(QStatusBar):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setSizeGripEnabled(False)
-        self.pill = kit.StatusPill()
+        self.pill = kit.StatusPill(parent=self)
         self.pill.hide()
         self._message = ""
         self._timer = QTimer(self)

@@ -1228,8 +1228,31 @@ def _draw_markers(p, px, py, marker, size, color, marker_fill="solid", pattern="
             p.restore()
 
 
+THIN_STRIP_PT = 0.05
+THIN_MIN_POINTS = 2000
+
+
+def _thin(px, py, run):
+    """The points of `run` a polyline needs at THIN_STRIP_PT page resolution. Consecutive points in one
+    vertical strip keep only the first, lowest, highest and last, so the drawn line covers the same pixels even
+    at the largest zoom. Dense curves otherwise cost a Python point each and stall the painter with a wide pen."""
+    run = np.asarray(run)
+    if run.size < THIN_MIN_POINTS:
+        return run
+    x, y = px[run], py[run]
+    strip = np.floor(x / THIN_STRIP_PT)
+    starts = np.flatnonzero(np.r_[True, strip[1:] != strip[:-1]])
+    if starts.size * 4 >= run.size:
+        return run
+    group = np.repeat(np.arange(starts.size), np.diff(np.r_[starts, run.size]))
+    order = np.lexsort((y, group))
+    ends = np.r_[starts[1:], run.size] - 1
+    keep = np.concatenate((starts, ends, order[starts], order[ends]))
+    return run[np.unique(keep)]
+
+
 def _polyline(px, py, run):
-    return QPolygonF([QPointF(px[j], py[j]) for j in run])
+    return QPolygonF([QPointF(px[j], py[j]) for j in _thin(px, py, run)])
 
 
 def _draw_series(p, ss):

@@ -989,7 +989,8 @@ class NumberField(QFrame):
         self.edit.editingFinished.connect(self._commit)
         if live:
             self.edit.textEdited.connect(self._typed)
-        self._unit = QLabel(unit)
+        # A parent from the start: a shown label without one opens as a window for a moment.
+        self._unit = QLabel(unit, self)
         self._unit.setObjectName("KitNumberUnit")
         self._unit.setVisible(bool(unit))
         layout = QHBoxLayout(self)

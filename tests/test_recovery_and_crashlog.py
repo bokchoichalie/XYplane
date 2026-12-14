@@ -18,6 +18,9 @@ from xyplane import __version__, crashlog, prefs, recovery
 from xyplane.model import Book, Folder, Project
 from xyplane.ui.mainwindow import MainWindow, iter_nodes
 
+# Taken at import, before the shared fixture replaces it for every test.
+REAL_PID_ALIVE = recovery._pid_alive
+
 
 @pytest.fixture(scope="session")
 def qapp():
@@ -170,6 +173,125 @@ def test_mainwindow_autosave_timer_follows_settings(window, monkeypatch):
     prefs.set_autosave_enabled(False)
     window._refresh_autosave_timer()
     assert not window._autosave_timer.isActive()
+
+
+def test_each_change_writes_a_backup_soon_after(window, monkeypatch):
+    written = []
+    monkeypatch.setattr(window, "save_recovery_backup", lambda: written.append(1))
+    window._backup_soon.timeout.disconnect()
+    window._backup_soon.timeout.connect(window.save_recovery_backup)
+    window.new_item("book")
+    assert not window._backup_soon.isActive()
+    window.start_autosave()
+    window.new_item("book")
+    window.new_item("graph")
+    assert window._backup_soon.isActive() and window._backup_soon.isSingleShot()
+    window._backup_soon.timeout.emit()
+    assert written == [1]
+    # A change kept off the undo stack, such as an analysis record, waits the same short time.
+    window.mark_modified()
+    assert window._backup_soon.isActive()
+    window._backup_soon.stop()
+    prefs.set_autosave_enabled(False)
+    window._refresh_autosave_timer()
+    window.new_item("note")
+    assert not window._backup_soon.isActive()
+
+
+def test_one_typed_value_in_a_never_saved_project_comes_back_after_a_crash(qapp, monkeypatch):
+    from xyplane.app import build_window
+
+    w = build_window()
+    w.start_autosave()
+    assert w.project_path is None
+    editor = w.current_editor()
+    model = editor.view.model()
+    from xyplane.ui.sheet import HEADER_ROWS
+    assert model.setData(model.index(HEADER_ROWS, 1), "3.5")
+    assert w.isWindowModified() and w._backup_soon.isActive()
+    w._backup_soon.timeout.emit()
+    # A crash leaves the backup: the window goes without the clean close that would delete it.
+    w._backup_soon.stop()
+    w._autosave_timer.stop()
+
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: setattr(
+        box, "_test_clicked", next(b for b in box.buttons() if b.text() == "Recover")) or 0)
+    monkeypatch.setattr(QMessageBox, "clickedButton", lambda self: self._test_clicked)
+    again = MainWindow()
+    assert again.check_recovery()
+    book = next(n for n in iter_nodes(again.project.root) if isinstance(n, Book))
+    assert book.sheets[0].columns[1].values[0] == 3.5
+    again.setWindowModified(False)
+    again.close()
+    w.setWindowModified(False)
+    w.close()
+
+
+def test_backups_of_ended_sessions_are_kept_by_name_and_time(qapp, monkeypatch, tmp_path):
+    p = Project(Folder("Project", [Book("Alpha")]))
+    named = recovery.save_backup("session-100-aaaa", p, tmp_path / "Tensile tests.xyp")
+    untitled = recovery.save_backup("session-200-bbbb", p, None)
+    stamp = 1_797_235_200  # local time read back below, so the zone does not matter
+    os.utime(named, (stamp, stamp))
+    os.utime(untitled, (stamp + 61, stamp + 61))
+    when = lambda t: time.strftime("%Y-%m-%d %H-%M-%S", time.localtime(t))
+
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: setattr(
+        box, "_test_clicked", next(b for b in box.buttons() if b.text() == "Discard")) or 0)
+    monkeypatch.setattr(QMessageBox, "clickedButton", lambda self: self._test_clicked)
+    w = MainWindow()
+    assert not w.check_recovery()
+    assert recovery.pending_backups(exclude_session_id=w._session_id) == []
+    kept = sorted(f.name for f in recovery.kept_dir().iterdir())
+    assert kept == sorted([f"Tensile tests {when(stamp)}.xyp", f"{when(stamp + 61)}.xyp"])
+    from xyplane import xypfile
+    again = xypfile.load(recovery.kept_dir() / kept[0])
+    assert any(isinstance(n, Book) and n.name == "Alpha" for n in iter_nodes(again.root))
+
+    # Asking again later adds no second copy.
+    recovery.save_backup("session-200-bbbb", p, None)
+    os.utime(recovery.recovery_dir() / "session-200-bbbb.xyp", (stamp + 61, stamp + 61))
+    w.check_recovery()
+    assert len(list(recovery.kept_dir().iterdir())) == 2
+    w.close()
+
+
+def test_a_running_window_keeps_its_backup_out_of_recovery(monkeypatch):
+    import subprocess
+    monkeypatch.setattr(recovery, "_pid_alive", REAL_PID_ALIVE)
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        p = Project(Folder("Project", [Book("Alpha")]))
+        recovery.save_backup(f"session-{child.pid}-cccc", p, None)
+        assert REAL_PID_ALIVE(child.pid)
+        assert recovery.pending_backups() == []
+    finally:
+        child.kill()
+        child.wait()
+    assert not REAL_PID_ALIVE(child.pid)
+    assert [e.session_id for e in recovery.pending_backups()] == [f"session-{child.pid}-cccc"]
+
+
+def test_open_recovered_folder_command(window, monkeypatch):
+    opened = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url) or True)
+    window.commands.action("file.recovered").trigger()
+    assert opened == [QUrl.fromLocalFile(str(recovery.kept_dir()))] and recovery.kept_dir().is_dir()
+
+
+def test_native_crash_log_is_removed_after_a_normal_run():
+    path = crashlog.enable_native_log()
+    assert path.is_file() and path.name.startswith("crash-native-")
+    crashlog.close_native_log()
+    assert not path.exists()
+
+
+def test_native_crash_log_keeps_what_was_written():
+    import faulthandler
+    path = crashlog.enable_native_log()
+    faulthandler.dump_traceback(crashlog._native["handle"])
+    crashlog.close_native_log()
+    assert "test_native_crash_log_keeps_what_was_written" in path.read_text(encoding="utf-8")
 
 
 def test_recover_backup_and_check_recovery_choices(qapp, monkeypatch):
