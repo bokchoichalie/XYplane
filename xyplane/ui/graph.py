@@ -1383,8 +1383,8 @@ def open_picker(window):
             if current is None:
                 return None
             book, sheet, columns = current
-            axes = getattr(columns, "axes", None)
-            sources = ([(b, s, [c for c in (x, y) if c is not None]) for b, s, x, y in axes] if axes
+            slots = getattr(columns, "slots", None)
+            sources = ([(b, s, [c for c in (x, y) if c is not None]) for b, s, x, y in slots] if slots
                        else [(book, sheet, columns)])
             nodes = list(iter_nodes(window.project.root))
             if not all(any(b is node for node in nodes) and any(s is item for item in b.sheets)

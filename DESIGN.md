@@ -67,7 +67,8 @@
 - 가운데: 탭 작업 영역(Book, 그래프, 보드).
 - 오른쪽: Properties 패널. 고른 객체(선, 기호, 축, 셀 등)의 속성을 바로 고친다. 확인 버튼이 없다. 모달 대화상자는 최소로 둔다.
   - 속성을 섹션으로 나눈다. Selection 목록 밑에 섹션 이름 단추를 모아 둔다. 이 영역은 스크롤되지 않는다. 단추는 모서리를 조금 둥글린 네모(4 px), 글자는 가운데 정렬이다.
-  - 그래프 탭에서는 Selection 드롭다운 바로 아래에 Series 목록을 둔다. 보이는 레이어의 계열마다 체크와 Y 열의 짧은 이름(B, C)을 앞에 두고 그 뒤에 계열 이름을 쓴다(둘이 같으면 짧은 이름만). 체크가 있고, 체크를 끄면 계열을 숨기고 켜면 다시 보인다(Undo 한 단계). 숨긴 계열은 글자를 흐리게 한다. 레이어가 둘 이상이면 계열을 레이어 아래에 묶는다. 목록은 최대 6줄이고 넘치면 목록 안에서 스크롤한다. 계열이 없으면 목록을 숨긴다.
+  - 그래프 탭에서는 Selection 드롭다운 바로 위에 "Shown on graph" 목록을 둔다. 그래프에 무엇이 보이는지가 먼저 오고, 그 아래 Selection이 고칠 대상을 고른다. 보이는 레이어의 계열마다 체크와 Y 열의 짧은 이름(B, C)을 앞에 두고 그 뒤에 계열 이름을 쓴다(둘이 같으면 짧은 이름만). 체크가 있고, 체크를 끄면 계열을 숨기고 켜면 다시 보인다(Undo 한 단계). 숨긴 계열은 글자를 흐리게 한다. 레이어가 둘 이상이면 계열을 레이어 아래에 묶는다. 목록은 최대 6줄이고 넘치면 목록 안에서 스크롤한다. 계열이 없으면 목록을 숨긴다.
+  - 레이어가 둘 이상이면 Selection 목록도 Plot frame, Legend, All series를 맨 위에 두고, 축과 계열을 "Layer n" 제목 아래에 들여 써서 묶는다. 제목은 회색 semibold이고 고를 수 없다. 축 이름의 레이어 번호("X axis 2")는 닫힌 칸에서도 구분되도록 그대로 둔다.
   - 그래프 오른쪽 클릭 메뉴는 누른 대상에 따라 다르다. 모든 항목은 Undo 한 단계다.
     - 계열: Hide Series, Copy Series Style, Paste Series Style.
     - 축: Rescale Axis(이 축만), Rescale All, Show Grid(주 격자, 체크), Hide Axis(축선·눈금·눈금 값을 끔).
@@ -296,9 +297,11 @@
 - 여러 축·패널: `settings["layout"] = {kind, cols, gap_mm, share_x, bins, ratio, x_offset, y_offset}`. 계열은 `layer`로 레이어를 고르고, `layers[n]`은 2D와 같은 축 키를 쓴다. 레이어 n>0의 축 이름은 `y2`, `x3`처럼 레이어 번호 + 1을 붙인다.
   - `layout` 키가 없는 그래프는 전과 똑같이 레이어 0만 그린다.
   - Double Y: 첫 Y는 왼쪽, 나머지는 오른쪽 축(`y2`). 오른쪽 축은 계열 색이다.
-    - Plot 창에서 Double Y를 고르면 미리보기 아래 X/Y 목록 자리에 Left axis(Sheet, X1, Y1)와 Right axis(Sheet, X2, Y2)를 둔다. 처음 값은 칩에서 켠 열(X, 첫 Y, 둘째 Y)이고, 고른 열이 없으면 프로젝트 첫 시트다. 그래서 열을 고르지 않아도 데이터가 있으면 Double Y를 쓸 수 있다.
-    - Right axis는 "Same sheet and X as left axis"가 처음에 켜져 있어 Y2만 고른다. 끄면 다른 북·시트와 다른 X 열(X2)을 고른다. 두 쪽은 가로축 하나를 같이 쓴다. X는 "Row number"도 고를 수 있다.
-    - 고른 값은 `ChosenColumns.axes`로 넘기고 `layout.double_y_settings`가 계열 두 개(layer 0, 1)를 만든다.
+  - Plot 창에서 Double Y, Multiple Y Axes, Panels, Stacked Panels를 고르면 미리보기 아래 X/Y 목록 자리에 축(패널)마다 Sheet, Xn, Yn을 둔다. 제목은 Left axis/Right axis, Y axis n, Panel n이다.
+    - 처음 값은 칩에서 켠 열(X와 Y들)이고, 고른 열이 없으면 숫자 열이 있는 첫 시트다. 축 수는 Double Y는 2, 나머지는 켠 Y 수(최소 개수 이상, 최대 12)다. 그래서 열을 고르지 않아도 데이터가 있으면 이 종류들을 쓸 수 있다.
+    - 둘째 축(패널)부터 "Same sheet and X as …"가 처음에 켜져 있어 Yn만 고른다. 끄면 다른 북·시트와 다른 X 열을 고른다. X는 "Row number"도 고를 수 있다. Double Y와 Multiple Y Axes는 가로축 하나를 같이 쓴다.
+    - Double Y 말고는 Add axis/Add panel, Remove axis/Remove panel로 축 수를 바꾼다. 목록이 길면 그 자리에서 스크롤한다.
+    - 고른 값은 `ChosenColumns.slots`로 넘기고 `layout.slot_settings`가 축(패널)마다 계열 하나(layer n)를 만든다.
   - Multiple Y Axes: Y 열마다 축 하나. 셋째 축부터 오른쪽 바깥에 겹치지 않게 붙이고, 그만큼 페이지를 넓힌다.
   - Panels: 격자(열 수 기본 ceil(√n), 간격 30 mm). 패널마다 X, Y 축이 따로 있다.
   - Stacked Panels: 한 열, 간격 0, X 축 공유. 맨 아래 패널만 X 눈금 숫자와 제목을 둔다.
@@ -427,6 +430,9 @@
 - MCP 서버: 같은 명령 목록을 MCP 도구로 내보낸다. Claude Desktop, Claude Code 같은 외부 AI 프로그램이 열린 XYplane을 조작한다. 외부에서 한 변경도 Undo 한 번 단위로 기록하고, 승인 규칙도 같다.
 ### 데이터 모델과 `.xyp`
 - 프로젝트 트리 항목: 폴더, Book, 그래프, 보드, 메모. 항목마다 고유 id가 있다.
+  - 항목을 트리에서 끌어 폴더(또는 폴더 안 항목) 위에 놓으면 그 폴더 끝으로 옮긴다. 놓을 폴더 행에 테두리를 그린다. 여러 개를 함께 옮길 수 있고, 폴더는 안의 항목과 함께 옮긴다.
+  - 폴더가 아닌 항목은 프로젝트 바로 아래로 옮길 수 없다. 폴더는 자기 자신이나 그 안의 폴더로 옮길 수 없다.
+  - 옮기기는 Undo 한 번으로 원래 폴더의 원래 자리로 돌아간다. 열린 탭은 그대로 둔다.
 - 시트는 트리 항목이 아니다. Book 안에만 있다. 시트와 열에도 고유 id가 있다.
 - 열: 이름, 긴 이름, 단위, 역할, Comments, 식(F(x)), 값. 역할은 X, Y, Z, YErr, Label 중 하나다.
 - 열 값은 숫자(float64) 또는 문자다. 정수를 넣으면 float64로 바꾼다.

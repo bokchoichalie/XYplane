@@ -306,9 +306,11 @@ class _RenameDelegate(QStyledItemDelegate):
 
 
 class _ProjectTree(QTreeWidget):
-    """The project tree. Items can be dragged out; the mime data lists the ids of the dragged nodes."""
+    """The project tree. Items can be dragged out, or onto a folder to move them there; the mime data lists the
+    ids of the dragged nodes."""
 
     delete_requested = Signal()
+    nodes_dropped = Signal(list, object)
     rename_requested = Signal()
     empty_clicked = Signal()
     renamed = Signal(object, str)
@@ -321,7 +323,11 @@ class _ProjectTree(QTreeWidget):
         super().__init__()
         self.setItemDelegate(_RenameDelegate(self))
         self.setDragEnabled(True)
-        self.setDragDropMode(QAbstractItemView.DragOnly)
+        self.setDragDropMode(QAbstractItemView.DragDrop)
+        self.setDefaultDropAction(Qt.MoveAction)
+        # The folder that takes the drop is outlined instead of the line drawn between rows.
+        self.setDropIndicatorShown(False)
+        self._drop_row = None
         # The design pads the list 6 px above and below the rows.
         self.setViewportMargins(0, 6, 0, 6)
         self.items_by_id = {}
@@ -340,6 +346,12 @@ class _ProjectTree(QTreeWidget):
         item = self.itemFromIndex(index)
         node = item.data(0, Qt.UserRole)
         super().drawRow(painter, option, index)
+        if item is not None and item is self._drop_row:
+            painter.save()
+            painter.setPen(QPen(QColor(theme.ACCENT), 1))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawRect(option.rect.adjusted(0, 0, -1, -1))
+            painter.restore()
         # QSS cannot draw a bar on one side of a row.
         if selected:
             painter.fillRect(QRect(0, option.rect.top(), 2, option.rect.height()), QColor(theme.ACCENT))
@@ -511,6 +523,93 @@ class _ProjectTree(QTreeWidget):
 
     def mimeTypes(self):
         return [NODE_MIME]
+
+    # Moving rows into another folder
+
+    def drop_folder(self, pos):
+        """The folder a drop at viewport `pos` goes into: the folder under it, or the folder of the item under
+        it; the project root over the empty part of the tree."""
+        item = self.itemAt(pos)
+        if item is None:
+            root = self.topLevelItem(0)
+            return root.data(0, Qt.UserRole) if root is not None else None
+        node = item.data(0, Qt.UserRole)
+        if isinstance(node, Folder):
+            return node
+        return item.parent().data(0, Qt.UserRole) if item.parent() is not None else None
+
+    def _drop_target(self, event):
+        if event.source() is not self or not dragged_node_ids(event.mimeData()):
+            return None
+        folder = self.drop_folder(event.position().toPoint())
+        if folder is None or not self.can_move(dragged_node_ids(event.mimeData()), folder):
+            return None
+        return folder
+
+    def dragEnterEvent(self, event):
+        if event.source() is self and dragged_node_ids(event.mimeData()):
+            event.setDropAction(Qt.MoveAction)
+            event.accept()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event):
+        # The base class scrolls the list near its edges; the drop itself is decided here.
+        super().dragMoveEvent(event)
+        folder = self._drop_target(event)
+        self._set_drop_row(self._tree_item(folder))
+        if folder is None:
+            event.ignore()
+        else:
+            event.setDropAction(Qt.MoveAction)
+            event.accept()
+
+    def dragLeaveEvent(self, event):
+        self._set_drop_row(None)
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event):
+        folder = self._drop_target(event)
+        self._set_drop_row(None)
+        if folder is None:
+            event.ignore()
+            return
+        event.setDropAction(Qt.MoveAction)
+        event.accept()
+        # Moving the rows inside this drop handler would pull items out from under the running drag.
+        ids = dragged_node_ids(event.mimeData())
+        QTimer.singleShot(0, lambda: self.nodes_dropped.emit(ids, folder))
+
+    def _tree_item(self, node):
+        return self.items_by_id.get(node.id) if node is not None else None
+
+    def _set_drop_row(self, item):
+        if item is not self._drop_row:
+            self._drop_row = item
+            self.viewport().update()
+
+    def can_move(self, ids, folder):
+        """True when the nodes of `ids` may move into `folder`: books, graphs and the other items go into a
+        folder, not the project root; a folder never goes into itself or a folder inside it; and something
+        must change place."""
+        moved = False
+        root = self.topLevelItem(0)
+        for node_id in ids:
+            item = self.items_by_id.get(node_id)
+            if item is None or item is root:
+                return False
+            node = item.data(0, Qt.UserRole)
+            target = self.items_by_id.get(folder.id)
+            if not isinstance(node, Folder) and target is root:
+                return False
+            walk = target
+            while walk is not None:
+                if walk is item:
+                    return False
+                walk = walk.parent()
+            if item.parent() is not target:
+                moved = True
+        return moved
 
 
 def dragged_node_ids(mime):
@@ -1165,6 +1264,29 @@ class AddNodesCommand(QUndoCommand):
 
     def undo(self):
         self._window.remove_nodes(self._nodes)
+
+
+class MoveNodesCommand(QUndoCommand):
+    """Moves nodes into a folder; undo puts each back in its old folder at its old place. Use
+    MainWindow.push_move_nodes."""
+
+    def __init__(self, window, nodes, folder, text):
+        super().__init__(text)
+        self._window = window
+        self._nodes = list(nodes)
+        self._folder = folder
+        self._places = [(n, window.parent_folder(n), window.parent_folder(n).children.index(n)) for n in self._nodes]
+
+    def redo(self):
+        for node in self._nodes:
+            self._window._move_node(node, self._folder)
+        self._window.project_changed.emit(self._window.project)
+
+    def undo(self):
+        # Ascending, so that each index is right once the nodes before it are back.
+        for node, folder, index in sorted(self._places, key=lambda p: p[2]):
+            self._window._move_node(node, folder, index)
+        self._window.project_changed.emit(self._window.project)
 
 
 class RenameNodeCommand(QUndoCommand):
@@ -2048,6 +2170,45 @@ class MainWindow(QMainWindow):
                 out.append(node)
         return out
 
+    def push_move_nodes(self, nodes, folder, text=None):
+        """Move nodes into `folder` as one undo step; their tabs stay open. Nodes inside a moved folder go with
+        it. Returns the nodes that moved."""
+        nodes = [n for n in self.top_level_nodes(nodes) if self.parent_folder(n) is not folder]
+        if not nodes or not self._tree.can_move([n.id for n in nodes], folder):
+            return []
+        if text is None:
+            text = f"Move {nodes[0].name}" if len(nodes) == 1 else f"Move {len(nodes)} items"
+        self.set_overview(False)
+        self.undo_stack.push(MoveNodesCommand(self, nodes, folder, text))
+        return nodes
+
+    def _on_nodes_dropped(self, ids, folder):
+        by_id = {n.id: n for n in iter_nodes(self._project.root)}
+        nodes = [by_id[i] for i in ids if i in by_id]
+        if self.push_move_nodes(nodes, folder):
+            self._set_work_folder(folder)
+            self._select_first(nodes)
+
+    def _move_node(self, node, folder, index=None):
+        """Put `node` and its tree row into `folder` at `index` (None: the end). Open tabs stay. No signal."""
+        old = self.parent_folder(node)
+        old.children[:] = [c for c in old.children if c is not node]
+        item = self._tree_items[node.id]
+        (item.parent() or self._tree.invisibleRootItem()).removeChild(item)
+        target = self._tree_items[folder.id]
+        if index is None:
+            folder.children.append(node)
+            target.addChild(item)
+        else:
+            folder.children.insert(index, node)
+            target.insertChild(index, item)
+        # A row taken out of the tree comes back folded.
+        inside = iter_nodes(node) if isinstance(node, Folder) else ()
+        for row in (item, *(self._tree_items.get(n.id) for n in inside)):
+            if row is not None and isinstance(row.data(0, Qt.UserRole), Folder):
+                row.setExpanded(True)
+        target.setExpanded(True)
+
     def push_remove_nodes(self, nodes, text=None):
         """Delete nodes from the project as one undo step. Undo puts them back where they were and opens their
         tabs again. Nodes inside a deleted folder are left out of `nodes`. Returns the nodes that were deleted."""
@@ -2650,6 +2811,7 @@ class MainWindow(QMainWindow):
         self._tree.delete_requested.connect(self.delete_selected_items)
         self._tree.rename_requested.connect(self.rename_selected_item)
         self._tree.renamed.connect(self.rename_item)
+        self._tree.nodes_dropped.connect(self._on_nodes_dropped)
         self._tree.itemSelectionChanged.connect(self.commands.refresh)
         self._tree.items_by_id = self._tree_items
         for signal in (self._tree.itemExpanded, self._tree.itemCollapsed):

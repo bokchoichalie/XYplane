@@ -636,8 +636,8 @@ def test_picker_tiles_reasons_and_recent(window):
                  "PCA_Scores", "PCA_Loadings", "Biplot", "Scree", "Dendrogram", "Marginal_Plot",
                  "Box", "Violin", "Histogram", "Strip", "Interval_Plot", "Q-Q_Plot", "Control_Chart",
                  "2D_Kernel_Density", "Polar", "Vector",
-                 # Double Y chooses its columns under the preview, from any sheet of the project.
-                 "Double_Y"}
+                 # These choose their columns under the preview, from any sheet of the project.
+                 "Double_Y", "Multiple_Y_Axes", "Panels", "Stacked_Panels"}
     for index, category in enumerate(picker_mod.CATEGORIES, start=1):
         picker.categories.setCurrentRow(index)
         assert all(picker.cell(t.id).tile.isEnabled() == (t.id in available)
@@ -1758,3 +1758,34 @@ def test_page_bar_format_menu_keeps_the_format_and_dpi(window):
     bar.setFixedWidth(1600)
     QApplication.processEvents()
     assert bar.dpi.value() == 600 and bar.format.currentText() == "PDF"
+
+
+def test_selection_groups_axes_and_series_under_their_layer(window):
+    graph = graph_with_series(window, "B", "C")
+    for n, s in enumerate(graph.settings["series"]):
+        s["layer"] = n
+    graph.settings["layers"] = [{}, {}]
+    graph.settings["layout"] = {"kind": "panels"}
+    ed = open_graph(window, graph)
+    props = ed.properties
+    box = props.selection
+    texts = [box.itemText(i) for i in range(box.count())]
+    assert texts[:2] == ["Plot frame", "Legend"] and "All series" in texts
+    one, two = texts.index("Layer 1"), texts.index("Layer 2")
+    assert one < texts.index("X axis") < texts.index("Series 1: B") < two < texts.index("X axis 2") < texts.index(
+        "Series 2: C")
+    # A heading cannot be picked; a row under it selects its own target.
+    assert not box.model().item(two).isEnabled()
+    indent = Qt.UserRole + 1
+    assert box.model().item(texts.index("X axis 2")).data(indent) == 1
+    assert box.model().item(texts.index("Legend")).data(indent) is None
+    box.setCurrentIndex(texts.index("Series 2: C"))
+    assert ed.target == ("series", 1)
+    ed.select(("axis", "x2"))
+    assert box.currentText() == "X axis 2"
+
+
+def test_selection_of_a_one_layer_graph_has_no_layer_headings(window):
+    ed = open_graph(window, graph_with_series(window, "B", "C"))
+    box = ed.properties.selection
+    assert not [box.itemText(i) for i in range(box.count()) if box.itemText(i).startswith("Layer")]

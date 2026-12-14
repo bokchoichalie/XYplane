@@ -11,7 +11,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel
 
 from xyplane import xypfile
-from xyplane.model import Book, Folder, Project
+from xyplane.model import Book, Folder, Graph, Project
 from xyplane.ui import theme
 from xyplane.ui.commands import Command, CommandButton
 from xyplane.ui.mainwindow import STATUS_BAR_HEIGHT, TAB_TOP_GAP, MainWindow, graphs_using_book, iter_nodes, kind_of
@@ -1673,3 +1673,56 @@ def test_link_line_starts_right_of_the_folder_icon_and_open_folders_show_open(qa
     finally:
         w.setWindowModified(False)
         w.close()
+
+# Moving items into another folder by dragging them in the tree
+
+def test_drag_moves_items_into_another_folder_and_undo_puts_them_back(kinds_window):
+    window = kinds_window
+    f1, f2 = Folder("F1"), Folder("F2")
+    window.add_nodes(None, [f1, f2])
+    a, g, c = Book("A"), Graph("G"), Book("C")
+    window.add_nodes(f1, [a, g, c])
+    tab = window.open_item(g)
+    window._on_nodes_dropped([g.id, c.id], f2)
+    assert names_in(f1) == ["A"] and names_in(f2) == ["G", "C"]
+    assert window._tree_items[g.id].parent() is window._tree_items[f2.id]
+    # The open tab stays open and is the same tab.
+    assert window._open[g.id] is tab and window.folder_of(g) is f2 and window.target_folder() is f2
+    window.undo_stack.undo()
+    assert names_in(f1) == ["A", "G", "C"] and names_in(f2) == []
+    assert window._tree_items[f1.id].child(1) is window._tree_items[g.id] and window._open[g.id] is tab
+    window.undo_stack.redo()
+    assert names_in(f2) == ["G", "C"]
+
+
+def test_a_folder_moves_with_its_items_but_never_into_itself(kinds_window):
+    window = kinds_window
+    outer, inner, other = Folder("Outer"), Folder("Inner"), Folder("Other")
+    window.add_nodes(None, [outer, other])
+    window.add_nodes(outer, [inner])
+    book = Book("B")
+    window.add_nodes(inner, [book])
+    tree = window._tree
+    assert not tree.can_move([outer.id], inner) and not tree.can_move([outer.id], outer)
+    assert window.push_move_nodes([outer], inner) == []
+    assert window.push_move_nodes([inner], other) == [inner]
+    assert names_in(other) == ["Inner"] and window._tree_items[book.id].parent() is window._tree_items[inner.id]
+    assert window._tree_items[inner.id].isExpanded()
+    # A folder may go to the top; a book may not, since only folders lie right under the project.
+    root = window.project.root
+    assert tree.can_move([inner.id], root) and not tree.can_move([book.id], root)
+    # Dropping where the items already are changes nothing.
+    assert not tree.can_move([book.id], inner) and window.push_move_nodes([book], inner) == []
+
+
+def test_drop_folder_is_the_folder_under_the_pointer_or_that_of_the_item(kinds_window, qapp):
+    window = kinds_window
+    folder = Folder("F")
+    window.add_nodes(None, [folder])
+    book = Book("B")
+    window.add_nodes(folder, [book])
+    qapp.processEvents()
+    tree = window._tree
+    assert tree.drop_folder(tree.visualItemRect(window._tree_items[folder.id]).center()) is folder
+    assert tree.drop_folder(tree.visualItemRect(window._tree_items[book.id]).center()) is folder
+    assert tree.drop_folder(QPoint(5, tree.viewport().height() - 2)) is window.project.root

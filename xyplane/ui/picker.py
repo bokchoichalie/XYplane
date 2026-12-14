@@ -17,7 +17,7 @@ from xyplane.plot import layout as plot_layout
 from xyplane.plot import settings as st
 from xyplane.plot import kinds, statistical
 from xyplane.ui import theme
-from xyplane.ui.kit import CheckBox, ColumnChip, Dropdown, SegmentedButton
+from xyplane.ui.kit import CheckBox, ColumnChip, Dropdown, SegmentedButton, push_button, slim_scroll_bar
 
 PLOT48_DIR = theme.ROOT / "icons" / "plot48"
 COLUMNS = 5
@@ -183,7 +183,7 @@ def preview_image(book, sheet, columns, kind, size=QSize(300, 225), project=None
     from xyplane.model import Folder, Project
     graph = Graph("preview", plot_settings(book, sheet, columns, kind))
     books = [book]
-    for b, *_ in getattr(columns, "axes", None) or ():
+    for b, *_ in getattr(columns, "slots", None) or ():
         if not any(b is known for known in books):
             books.append(b)
     proj = project or Project(Folder("Project", books))
@@ -207,11 +207,12 @@ class ChosenColumns(list):
     """The columns the picker chips leave on. The Plot click hands `selection` to code that calls
     `plot_settings(book, sheet, columns, kind)`, so the Options travel on the list itself."""
 
-    def __init__(self, columns=(), options=None, axes=None):
+    def __init__(self, columns=(), options=None, slots=None):
         super().__init__(columns)
         self.options = dict(DEFAULT_OPTIONS, **(options or {}))
-        # Double Y: the (book, sheet, X or None, Y) of the left and the right axis, chosen under the preview.
-        self.axes = axes
+        # Double Y, Multiple Y Axes and the panels: one (book, sheet, X or None, Y) per axis or panel, chosen
+        # under the preview.
+        self.slots = slots
 
 
 def _apply_options(series, columns, kind, options):
@@ -242,9 +243,9 @@ def plot_settings(book, sheet, columns, kind):
             settings["legend"] = {"show": False}
         return settings
     if st.is_layout_kind(kind):
-        axes = getattr(columns, "axes", None)
-        if kind == "double-y" and axes:
-            return plot_layout.double_y_settings(axes)
+        slots = getattr(columns, "slots", None)
+        if kind in plot_layout.SLOT_KINDS and slots:
+            return plot_layout.slot_settings(kind, slots)
         return plot_layout.layout_settings(book, sheet, columns, kind)
     if kind not in st.KINDS and any(t.kind == kind for t in PLOT_TYPES):
         # Without this a tile kind that nothing draws yet would plot as Line + Symbol.
@@ -573,9 +574,19 @@ class PlotPicker(QDialog):
         self.axes_box = QWidget()
         self.axes_rows = QVBoxLayout(self.axes_box)
         self.axes_rows.setContentsMargins(0, 0, 0, 0)
-        self.axes_rows.setSpacing(6)
-        self.axes_box.hide()
-        side.addWidget(self.axes_box)
+        self.axes_rows.setSpacing(8)
+        # Many axes or panels do not fit under the preview, so their choices scroll.
+        self.axes_scroll = QScrollArea()
+        self.axes_scroll.setWidgetResizable(True)
+        self.axes_scroll.setFrameShape(QFrame.NoFrame)
+        self.axes_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.axes_scroll.setWidget(self.axes_box)
+        slim_scroll_bar(self.axes_scroll)
+        self.axes_scroll.viewport().setAutoFillBackground(False)
+        self.axes_box.setAutoFillBackground(False)
+        self.axes_scroll.hide()
+        side.addWidget(self.axes_scroll, 1)
+        self.side_stretch = side.count()
         side.addStretch(1)
         body.addWidget(preview_panel)
 
@@ -616,28 +627,29 @@ class PlotPicker(QDialog):
 
     @property
     def selection(self):
-        """(book, sheet, columns) with only the columns whose chips are on, or None. For Double Y the columns
-        also carry the axis choices, and book and sheet are those of the left axis."""
-        if self._double_y():
-            axes = self.double_y_axes()
-            if axes is None:
+        """(book, sheet, columns) with only the columns whose chips are on, or None. For Double Y, Multiple Y
+        Axes and the panels the columns also carry the choice of each axis or panel (`slots`), and book and
+        sheet are those of the first one."""
+        if self._slotted():
+            slots = self.slot_choices()
+            if slots is None:
                 return None
-            book, sheet = axes[0][0], axes[0][1]
-            cols = [c for _, _, x, y in axes for c in (x, y) if c is not None]
-            return book, sheet, ChosenColumns(cols, self._opts, axes=axes)
+            cols = [c for _, _, x, y in slots for c in (x, y) if c is not None]
+            return slots[0][0], slots[0][1], ChosenColumns(cols, self._opts, slots=slots)
         if not self._full:
             return None
         book, sheet, _ = self._full
         return book, sheet, ChosenColumns(self._chosen(), self._opts)
 
-    # Double Y axes
+    # The axes of Double Y and Multiple Y Axes, and the panels: one sheet, X and Y each
 
     def set_sheets(self, sheets):
         self._sheets = list(sheets)
         self._reset_axes()
 
-    def _double_y(self):
-        return self.selected_type is not None and self.selected_type.kind == "double-y" and bool(self._sheets)
+    def _slotted(self):
+        return (self.selected_type is not None and self.selected_type.kind in plot_layout.SLOT_KINDS
+                and bool(self._sheets))
 
     def _reset_axes(self):
         self._axes = None
@@ -647,78 +659,111 @@ class PlotPicker(QDialog):
     def _numeric(sheet):
         return [c for c in sheet.columns if c.is_numeric]
 
-    def _side_default(self, sheet, skip=()):
-        """(X, Y) to start a side with: the first X column, and the first Y column not in `skip`."""
+    @staticmethod
+    def _slot_titles(kind, count):
+        if kind == "double-y":
+            return ["Left axis", "Right axis"]
+        word = "Y axis" if kind == "multi-y" else "Panel"
+        return [f"{word} {n}" for n in range(1, count + 1)]
+
+    def _next_y(self, sheet, used, x=None):
+        """The first Y column of `sheet` (any numeric column but X when it has none) not in `used`."""
         nums = self._numeric(sheet)
-        x = next((c for c in nums if c.role == "X"), None)
-        ys = [c for c in nums if c.role == "Y"] or [c for c in nums if c is not x]
-        y = next((c for c in ys if not any(c is s for s in skip)), None)
-        return x, y
+        ys = [c for c in nums if c.role == "Y"] or [c for c in nums if c is not x and c.role != "X"]
+        return next((c for c in ys if not any(c is u for u in used)), None)
 
     def _ensure_axes(self):
-        if self._axes is not None or not self._sheets:
+        kind = self.selected_type.kind if self.selected_type is not None else None
+        if not self._sheets or kind not in plot_layout.SLOT_KINDS:
+            return
+        if self._axes is not None and self._axes["kind"] == kind:
             return
         if self._full:
             book, sheet, _ = self._full
             chosen = [c for c in self._chosen() if c.is_numeric]
         else:
-            book, sheet = self._sheets[0]
+            book, sheet = next(((b, s) for b, s in self._sheets if self._numeric(s)), self._sheets[0])
             chosen = []
-        x, first = self._side_default(sheet)
         xs = [c for c in chosen if c.role == "X"]
+        x = xs[0] if xs else next((c for c in self._numeric(sheet) if c.role == "X"), None)
         ys = [c for c in chosen if c.role == "Y"]
-        x = xs[0] if xs else x
-        y1 = ys[0] if ys else first
-        y2 = ys[1] if len(ys) > 1 else self._side_default(sheet, skip=(y1,))[1]
-        self._axes = {"same": True, "left": [book, sheet, x, y1], "right": [book, sheet, x, y2]}
+        least = plot_layout.MIN_Y_COLUMNS[kind]
+        count = least if kind == "double-y" else min(max(least, len(ys)), plot_layout.MAX_LAYERS)
+        used = list(ys[:count])
+        while len(used) < count:
+            used.append(self._next_y(sheet, used, x))
+        self._axes = {"kind": kind, "slots": [{"book": book, "sheet": sheet, "x": x, "y": y, "same": n > 0}
+                                              for n, y in enumerate(used)]}
+        self._axes_built = False
 
-    def double_y_axes(self):
-        """[(book, sheet, X or None, Y) of the left axis, of the right axis], or None while a Y is missing."""
+    def slot_choices(self):
+        """One (book, sheet, X or None, Y) per axis or panel, or None while a Y is missing."""
         self._ensure_axes()
         if self._axes is None:
             return None
-        left = tuple(self._axes["left"])
-        right = self._axes["right"]
-        right = (left[0], left[1], left[2], right[3]) if self._axes["same"] else tuple(right)
-        if left[3] is None or right[3] is None:
-            return None
-        if self._axes["same"] and not any(right[3] is c for c in left[1].columns):
-            return None
-        return [left, right]
+        first = self._axes["slots"][0]
+        out = []
+        for slot in self._axes["slots"]:
+            src = first if slot["same"] else slot
+            y = slot["y"]
+            if y is None or not any(y is c for c in src["sheet"].columns):
+                return None
+            out.append((src["book"], src["sheet"], src["x"], y))
+        return out
 
     def _reason(self, ptype):
-        if ptype.kind == "double-y" and self._sheets:
-            self._ensure_axes()
-            return "" if self._axes is not None else "The project has no numeric columns."
+        if ptype.kind in plot_layout.SLOT_KINDS and self._sheets:
+            return "" if any(self._numeric(s) for _, s in self._sheets) else "The project has no numeric columns."
         return unavailable_reason(ptype, self._columns())
 
-    def _set_axis(self, side, part, value):
-        a = self._axes
+    def _set_slot(self, n, part, value):
+        slots = self._axes["slots"]
+        slot = slots[n]
         if part == "same":
-            a["same"] = bool(value)
-            if value:
-                a["right"][0], a["right"][1], a["right"][2] = a["left"][0], a["left"][1], a["left"][2]
+            slot["same"] = bool(value)
+            if not value:
+                slot.update(book=slots[0]["book"], sheet=slots[0]["sheet"], x=slots[0]["x"])
         elif part == "sheet":
             book, sheet = value
-            x, y = self._side_default(sheet, skip=(a["left"][3],) if side == "right" else ())
-            a[side] = [book, sheet, x, y]
-            if side == "left" and a["same"]:
-                a["right"] = [book, sheet, x, self._side_default(sheet, skip=(y,))[1]]
+            x = next((c for c in self._numeric(sheet) if c.role == "X"), None)
+            slot.update(book=book, sheet=sheet, x=x, y=self._next_y(sheet, [], x))
+            if n == 0:
+                # The axes that follow the first one take Y columns of its new sheet.
+                used = [slot["y"]]
+                for other in slots[1:]:
+                    if other["same"]:
+                        other["y"] = self._next_y(sheet, used, x)
+                        used.append(other["y"])
+        elif part == "add":
+            first = slots[0]
+            used = [s["y"] for s in slots]
+            slots.append({"book": first["book"], "sheet": first["sheet"], "x": first["x"],
+                          "y": self._next_y(first["sheet"], used, first["x"]), "same": True})
+        elif part == "remove":
+            slots.pop()
         else:
-            a[side][2 if part == "x" else 3] = value
+            slot["x" if part == "x" else "y"] = value
+        self._after_slot_change()
+
+    def _after_slot_change(self):
         self._refresh_axes(rebuild=True)
-        if self.selected_type is not None:
-            ok = not self._reason(self.selected_type) and self.double_y_axes() is not None
-            self.plot_button.setEnabled(ok)
-            if ok:
-                self._draw_preview(self.selected_type)
-            else:
-                self.preview.setText("Choose a Y column for each axis.")
+        if self.selected_type is None:
+            return
+        ok = not self._reason(self.selected_type) and self.slot_choices() is not None
+        self.plot_button.setEnabled(ok)
+        if ok:
+            self._draw_preview(self.selected_type)
+        else:
+            self.preview.setText("Choose a Y column for each axis." if self.selected_type.kind in ("double-y", "multi-y")
+                                 else "Choose a Y column for each panel.")
 
     def _refresh_axes(self, rebuild=False):
-        on = self._double_y() and self._axes is not None
-        self.axes_box.setVisible(on)
+        self._ensure_axes()
+        on = self._slotted() and self._axes is not None
+        self.axes_scroll.setVisible(on)
         self.mapping_box.setVisible(not on)
+        # The axis list takes the free height of the panel; the X/Y list leaves it empty below.
+        self.axes_scroll.parentWidget().layout().setStretch(self.side_stretch, 0 if on else 1)
         if not on or (self._axes_built and not rebuild):
             return
         while self.axes_rows.count():
@@ -727,13 +772,35 @@ class PlotPicker(QDialog):
             if widget is not None:
                 widget.hide()
                 widget.deleteLater()
-        a = self._axes
-        self.axes_rows.addWidget(self._axis_group("Left axis", "left", ("Sheet", "X1", "Y1")))
-        right = self._axis_group("Right axis", "right", ("Sheet", "X2", "Y2"), same=a["same"])
-        self.axes_rows.addWidget(right)
+        kind, slots = self._axes["kind"], self._axes["slots"]
+        titles = self._slot_titles(kind, len(slots))
+        for n, slot in enumerate(slots):
+            self.axes_rows.addWidget(self._slot_group(n, titles[n], titles[0]))
+        if kind != "double-y":
+            buttons = QWidget()
+            row = QHBoxLayout(buttons)
+            row.setContentsMargins(0, 2, 0, 0)
+            row.setSpacing(6)
+            word = "axis" if kind == "multi-y" else "panel"
+            add = push_button(f"Add {word}")
+            add.setEnabled(len(slots) < plot_layout.MAX_LAYERS)
+            add.clicked.connect(lambda: self._set_slot(0, "add", None))
+            remove = push_button(f"Remove {word}")
+            remove.setEnabled(len(slots) > plot_layout.MIN_Y_COLUMNS[kind])
+            remove.clicked.connect(lambda: self._set_slot(len(self._axes["slots"]) - 1, "remove", None))
+            row.addWidget(add)
+            row.addWidget(remove)
+            row.addStretch(1)
+            self.axes_rows.addWidget(buttons)
+        self.axes_rows.addStretch(1)
+        # The rows keep their height; the list scrolls instead of squeezing them under a short preview panel.
+        self.axes_rows.activate()
+        self.axes_box.setMinimumHeight(self.axes_rows.sizeHint().height())
         self._axes_built = True
 
-    def _axis_group(self, title, side, labels, same=None):
+    def _slot_group(self, n, title, first_title):
+        slot = self._axes["slots"][n]
+        first = self._axes["slots"][0]
         box = QWidget()
         grid = QGridLayout(box)
         grid.setContentsMargins(0, 0, 0, 0)
@@ -745,51 +812,51 @@ class PlotPicker(QDialog):
         head.setObjectName("PickerGroup")
         grid.addWidget(head, 0, 0, 1, 2)
         row = 1
-        book, sheet, x, y = self._axes[side]
-        if same is not None:
-            check = CheckBox("Same sheet and X as left axis")
+        same = n > 0 and slot["same"]
+        if n > 0:
+            name = first_title if first_title.startswith("Y ") else first_title[0].lower() + first_title[1:]
+            check = CheckBox(f"Same sheet and X as {name}")
             check.setChecked(same)
-            check.toggled.connect(lambda on: self._set_axis(side, "same", on))
+            check.toggled.connect(lambda on: self._set_slot(n, "same", on))
             grid.addWidget(check, row, 0, 1, 2)
             row += 1
-        hidden = bool(same)
+        src = first if same else slot
+        sheet = src["sheet"]
+        nums = self._numeric(sheet)
+        letter = {c.id: k for k, c in enumerate(sheet.columns)}
+
+        def name_of(c):
+            return f"{column_letter(letter.get(c.id, 0))} · {c.name}"
 
         def add(label, combo):
             nonlocal row
-            if hidden and label != labels[2]:
-                return
             name = QLabel(label)
             name.setObjectName("PickerLabel")
             grid.addWidget(name, row, 0)
             grid.addWidget(combo, row, 1)
             row += 1
 
-        sheets = Dropdown()
-        for b, s in self._sheets:
-            sheets.addItem(f"{b.name} / {s.name}", (b, s))
-        sheets.setCurrentIndex(next((n for n, (b, s) in enumerate(self._sheets) if s is sheet), 0))
-        sheets.currentIndexChanged.connect(lambda n: self._set_axis(side, "sheet", self._sheets[n]))
-        add(labels[0], sheets)
-        nums = self._numeric(self._axes["left"][1] if hidden else sheet)
-        letter = {c.id: n for n, c in enumerate((self._axes["left"][1] if hidden else sheet).columns)}
-
-        def name_of(c):
-            return f"{column_letter(letter.get(c.id, 0))} · {c.name}"
-        xs = Dropdown()
-        xs.addItem("Row number", None)
-        for c in nums:
-            xs.addItem(name_of(c), c)
-        xs.setCurrentIndex(next((n + 1 for n, c in enumerate(nums) if c is x), 0))
-        xs.currentIndexChanged.connect(lambda n: self._set_axis(side, "x", xs.itemData(n)))
-        add(labels[1], xs)
+        if not same:
+            sheets = Dropdown()
+            for b, s in self._sheets:
+                sheets.addItem(f"{b.name} / {s.name}", (b, s))
+            sheets.setCurrentIndex(next((k for k, (b, s) in enumerate(self._sheets) if s is sheet), 0))
+            sheets.currentIndexChanged.connect(lambda k: self._set_slot(n, "sheet", self._sheets[k]))
+            add("Sheet", sheets)
+            xs = Dropdown()
+            xs.addItem("Row number", None)
+            for c in nums:
+                xs.addItem(name_of(c), c)
+            xs.setCurrentIndex(next((k + 1 for k, c in enumerate(nums) if c is slot["x"]), 0))
+            xs.currentIndexChanged.connect(lambda k: self._set_slot(n, "x", xs.itemData(k)))
+            add(f"X{n + 1}", xs)
         ys = Dropdown()
         for c in nums:
             ys.addItem(name_of(c), c)
-        ys.setCurrentIndex(next((n for n, c in enumerate(nums) if c is y), -1))
-        ys.currentIndexChanged.connect(lambda n: self._set_axis(side, "y", ys.itemData(n)))
-        add(labels[2], ys)
+        ys.setCurrentIndex(next((k for k, c in enumerate(nums) if c is slot["y"]), -1))
+        ys.currentIndexChanged.connect(lambda k: self._set_slot(n, "y", ys.itemData(k)))
+        add(f"Y{n + 1}", ys)
         return box
-
     def _chosen(self):
         return [c for c in self._chip_cols if self._chip_on.get(c.id)]
 

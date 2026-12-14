@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QApplication
 
 from xyplane.model import Book, Column, Sheet
 from xyplane.ui import picker as picker_mod
-from xyplane.ui.kit import SegmentedButton
+from xyplane.ui.kit import KitButton, SegmentedButton
 from xyplane.ui.picker import BY_ID, ChipToggle, PlotPicker, plot_settings
 
 
@@ -166,22 +166,22 @@ def test_many_chips_scroll_and_do_not_widen_the_dialog(qapp):
     p.close()
 
 
-# Double Y: the axes under the preview
+# Double Y, Multiple Y Axes and the panels: one sheet, X and Y per axis or panel, under the preview
 
-def double_y_picker(qapp, sheets=None):
+def slot_picker(qapp, type_id="Double_Y"):
     x = np.arange(6.0)
     s1 = Sheet("S1", [Column("T", x, role="X"), Column("A", x * 2), Column("B", 10 - x), Column("C", x ** 2)])
     s2 = Sheet("Run2", [Column("T2", x / 2, role="X"), Column("P", 50 + x)])
     b1, b2 = Book("One", [s1]), Book("Two", [s2])
-    p = PlotPicker((b1, s1, list(s1.columns)), lambda t: True, sheets=[(b1, s1), (b2, s2)] if sheets is None else sheets)
-    p._hovered(BY_ID["Double_Y"])
+    p = PlotPicker((b1, s1, list(s1.columns[:3])), lambda t: True, sheets=[(b1, s1), (b2, s2)])
+    p._hovered(BY_ID[type_id])
     return p, (b1, s1), (b2, s2)
 
 
 def test_double_y_starts_from_the_chips_with_the_same_x(qapp):
-    p, (b1, s1), _ = double_y_picker(qapp)
-    assert p.axes_box.isVisibleTo(p) and not p.mapping_box.isVisibleTo(p)
-    left, right = p.double_y_axes()
+    p, (b1, s1), _ = slot_picker(qapp)
+    assert p.axes_scroll.isVisibleTo(p) and not p.mapping_box.isVisibleTo(p)
+    left, right = p.slot_choices()
     assert [c.name for c in left[2:]] == ["T", "A"] and [c.name for c in right[2:]] == ["T", "B"]
     settings = plot_settings(*p.selection, "double-y")
     assert [(s["y"], s["x"], s["layer"]) for s in settings["series"]] == [("A", "T", 0), ("B", "T", 1)]
@@ -189,20 +189,20 @@ def test_double_y_starts_from_the_chips_with_the_same_x(qapp):
 
 
 def test_double_y_right_axis_from_another_book_with_its_own_x(qapp):
-    p, (b1, s1), (b2, s2) = double_y_picker(qapp)
-    p._set_axis("right", "same", False)
-    p._set_axis("right", "sheet", (b2, s2))
+    p, (b1, s1), (b2, s2) = slot_picker(qapp)
+    p._set_slot(1, "same", False)
+    p._set_slot(1, "sheet", (b2, s2))
     settings = plot_settings(*p.selection, "double-y")
     right = settings["series"][1]
     assert (right["book"], right["sheet"], right["x"], right["y"], right["layer"]) == ("Two", "Run2", "T2", "P", 1)
     assert right["x_id"] == s2.columns[0].id
-    p._set_axis("left", "x", None)
+    p._set_slot(0, "x", None)
     assert "x_id" not in plot_settings(*p.selection, "double-y")["series"][0]
-    # Turning Same back on puts the right axis on the left sheet and X again.
-    p._set_axis("right", "same", True)
-    assert p.double_y_axes() is None and p.selection is None and not p.plot_button.isEnabled()
-    p._set_axis("right", "y", s1.columns[3])
-    right = p.double_y_axes()[1]
+    # Turning Same back on puts the right axis on the left sheet and X: its Y from the other sheet no longer fits.
+    p._set_slot(1, "same", True)
+    assert p.slot_choices() is None and p.selection is None and not p.plot_button.isEnabled()
+    p._set_slot(1, "y", s1.columns[3])
+    right = p.slot_choices()[1]
     assert right[1] is s1 and right[2] is None and right[3].name == "C" and p.plot_button.isEnabled()
 
 
@@ -210,7 +210,45 @@ def test_double_y_without_a_selection_uses_the_first_sheet(qapp):
     x = np.arange(4.0)
     s = Sheet("S", [Column("T", x, role="X"), Column("A", x), Column("B", -x)])
     p = PlotPicker(None, lambda t: True, sheets=[(Book("B", [s]), s)])
-    assert not picker_mod.unavailable_reason(BY_ID["Double_Y"], []) == ""
+    assert picker_mod.unavailable_reason(BY_ID["Double_Y"], []) != ""
     assert p._reason(BY_ID["Double_Y"]) == ""
     p._hovered(BY_ID["Double_Y"])
     assert [s["y"] for s in plot_settings(*p.selection, "double-y")["series"]] == ["A", "B"]
+
+
+def test_multiple_y_axes_add_an_axis_from_another_sheet(qapp):
+    p, (b1, s1), (b2, s2) = slot_picker(qapp, "Multiple_Y_Axes")
+    # Two Y columns are on, but the layout needs three axes, so the third takes the next free Y.
+    assert [s[3].name for s in p.slot_choices()] == ["A", "B", "C"]
+    p._set_slot(0, "add", None)
+    # The sheet has no Y column left for a fourth axis until it takes another sheet.
+    assert p.slot_choices() is None and not p.plot_button.isEnabled()
+    p._set_slot(3, "same", False)
+    p._set_slot(3, "sheet", (b2, s2))
+    settings = plot_settings(*p.selection, "multi-y")
+    assert [(s["sheet"], s["x"], s["y"], s["layer"]) for s in settings["series"]] == [
+        ("S1", "T", "A", 0), ("S1", "T", "B", 1), ("S1", "T", "C", 2), ("Run2", "T2", "P", 3)]
+    assert len(settings["layers"]) == 4 and settings["layers"][3]["y_tick_dir"] == "out"
+    assert settings["page"]["width_mm"] > 0
+    p._set_slot(3, "remove", None)
+    assert len(plot_settings(*p.selection, "multi-y")["series"]) == 3
+
+
+@pytest.mark.parametrize("type_id, kind", [("Panels", "panels"), ("Stacked_Panels", "stacked-panels")])
+def test_panels_take_each_panel_from_its_own_sheet(qapp, type_id, kind):
+    p, (b1, s1), (b2, s2) = slot_picker(qapp, type_id)
+    assert [s[3].name for s in p.slot_choices()] == ["A", "B"]
+    p._set_slot(1, "same", False)
+    p._set_slot(1, "sheet", (b2, s2))
+    settings = plot_settings(*p.selection, kind)
+    assert [(s["book"], s["x"], s["y"], s["layer"]) for s in settings["series"]] == [
+        ("One", "T", "A", 0), ("Two", "T2", "P", 1)]
+    assert settings["layout"]["kind"] == kind and settings["legend"] == {"show": False}
+
+
+def test_add_and_remove_stop_at_the_limits(qapp):
+    p, _, _ = slot_picker(qapp, "Panels")
+    buttons = {b.text(): b for b in p.axes_box.findChildren(KitButton) if b.isVisibleTo(p)}
+    assert buttons["Add panel"].isEnabled() and not buttons["Remove panel"].isEnabled()
+    p, _, _ = slot_picker(qapp, "Double_Y")
+    assert not [b for b in p.axes_box.findChildren(KitButton) if b.isVisibleTo(p)]

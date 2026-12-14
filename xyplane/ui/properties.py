@@ -16,7 +16,7 @@ from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout, QMenu, QPushButton, QScrollArea, QSizePolicy,
-    QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QWidgetAction,
+    QStyledItemDelegate, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QWidgetAction,
 )
 
 from xyplane.plot import layout as plot_layout
@@ -771,7 +771,7 @@ class SeriesList(QTreeWidget):
     def __init__(self, editor):
         super().__init__()
         self.editor = editor
-        self.setAccessibleName("Series")
+        self.setAccessibleName("Shown on graph")
         self.setColumnCount(2)
         self.setHeaderHidden(True)
         self.setSelectionMode(QAbstractItemView.NoSelection)
@@ -820,6 +820,35 @@ class SeriesList(QTreeWidget):
             self.editor.set_series_hidden(index, item.checkState(0) == Qt.Unchecked)
 
 
+_INDENT_ROLE = Qt.UserRole + 1
+
+
+class _GroupedListDelegate(QStyledItemDelegate):
+    """Draws the Selection list rows: a layer heading in semibold gray, the rows under it indented. The style
+    sheet of the list sets the row font, so the text is drawn here instead of through the item roles."""
+
+    INDENT = 12
+    PAD = 8
+
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        option.text = ""
+
+    def paint(self, painter, option, index):
+        super().paint(painter, option, index)
+        heading = not (index.flags() & Qt.ItemIsEnabled)
+        font = QFont(option.font)
+        # The closed box shows the pick in semibold; in the open list only the headings are.
+        font.setWeight(SEMIBOLD if heading else QFont.Normal)
+        rect = option.rect.adjusted(self.PAD + self.INDENT * int(index.data(_INDENT_ROLE) or 0), 0, -self.PAD, 0)
+        painter.save()
+        painter.setFont(font)
+        painter.setPen(QColor(theme.TEXT2 if heading else theme.INK))
+        text = QFontMetrics(font).elidedText(str(index.data() or ""), Qt.ElideRight, rect.width())
+        painter.drawText(rect, Qt.AlignVCenter | Qt.AlignLeft, text)
+        painter.restore()
+
+
 class PropertiesPanel(QWidget):
     """The widget shown in the PROPERTIES panel for one graph tab."""
 
@@ -831,6 +860,7 @@ class PropertiesPanel(QWidget):
         self._last_section = {}
         self._point_n = 1
         self._targets = []
+        self._rows = []
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -847,11 +877,13 @@ class PropertiesPanel(QWidget):
         font = QFont(self.selection.font())
         font.setWeight(SEMIBOLD)
         self.selection.setFont(font)
+        self.selection.setItemDelegate(_GroupedListDelegate(self.selection))
         self.selection.currentIndexChanged.connect(self._on_selection_picked)
-        top_layout.addWidget(StackedField("Selection", self.selection))
+        # What the graph shows comes first; Selection below picks what the sections edit.
         self.series_list = SeriesList(editor)
-        self.series_field = StackedField("Series", self.series_list)
+        self.series_field = StackedField("Shown on graph", self.series_list)
         top_layout.addWidget(self.series_field)
+        top_layout.addWidget(StackedField("Selection", self.selection))
         self.path = ElidedLabel(color=theme.TEXT2, px=11)
         top_layout.addWidget(self.path)
         self.chips = SectionGrid()
@@ -880,21 +912,53 @@ class PropertiesPanel(QWidget):
     # Selection and sections
 
     def _on_selection_picked(self, index):
-        if index >= 0:
-            self.editor.select(self._targets[index][1])
+        target = self._rows[index] if 0 <= index < len(self._rows) else None
+        if target is not None:
+            self.editor.select(self._targets[target][1])
+
+    def _selection_rows(self, targets):
+        """[(text, target number or None for a layer heading)]. With several layers the axes and series sit
+        under a heading per layer, as in the list above; the frame, legend and All series come first."""
+        layer_of = {}
+        for n, (_, t) in enumerate(targets):
+            if t[0] == "axis":
+                layer_of[n] = st.split_axis(t[1])[0]
+            elif t[0] == "series":
+                layer_of[n] = self._layer_of_series(self.editor.graph.settings["series"][t[1]])
+        layers = sorted(set(layer_of.values()))
+        if len(layers) < 2:
+            return [(label, n) for n, (label, _) in enumerate(targets)]
+        rows = [(label, n) for n, (label, t) in enumerate(targets) if t[0] in ("frame", "legend", "all_series")]
+        for layer in layers:
+            rows.append((f"Layer {layer + 1}", None))
+            rows += [(targets[n][0], n) for n in layer_of if layer_of[n] == layer]
+        rows += [(label, n) for n, (label, t) in enumerate(targets)
+                 if n not in layer_of and t[0] not in ("frame", "legend", "all_series")]
+        return rows
 
     def refresh(self, *_):
         ed = self.editor
         targets = ed.targets()
         if targets != self._targets:
             self._targets = targets
+            self._rows = [n for _, n in self._selection_rows(targets)]
             self.selection.blockSignals(True)
             self.selection.clear()
-            for label, _ in targets:
+            under = False
+            for row, (label, target) in enumerate(self._selection_rows(targets)):
                 self.selection.addItem(label)
+                item = self.selection.model().item(row)
+                if target is None:
+                    item.setFlags(Qt.NoItemFlags)
+                    under = True
+                elif under and self._targets[target][1][0] in ("axis", "series"):
+                    item.setData(1, _INDENT_ROLE)
+                else:
+                    under = False
             self.selection.blockSignals(False)
         self._load_series_list(targets)
-        i = next((n for n, (_, t) in enumerate(self._targets) if t == ed.target), -1)
+        current = next((n for n, (_, t) in enumerate(self._targets) if t == ed.target), None)
+        i = self._rows.index(current) if current is not None and current in self._rows else -1
         if i != self.selection.currentIndex():
             self.selection.blockSignals(True)
             self.selection.setCurrentIndex(i)

@@ -179,17 +179,21 @@ def histogram(values, bins=None):
     return (edges[:-1] + edges[1:]) / 2, counts.astype(float)
 
 
-def double_y_settings(pairs):
-    """A new Double Y graph from two (book, sheet, X column or None, Y column): the left axis, then the right.
-    The two sides may come from different sheets and use different X columns; they share the X axis."""
+# The layout kinds whose layers each get one series, chosen per layer in the Plot picker.
+SLOT_KINDS = ("double-y", "multi-y", "panels", "stacked-panels")
+
+
+def slot_settings(kind, slots):
+    """A new graph of a SLOT_KINDS layout from one (book, sheet, X column or None, Y column) per layer: the axes
+    of Double Y and Multiple Y Axes, or the panels. Each may come from its own sheet and use its own X column."""
     series = []
-    for layer, (book, sheet, x, y) in enumerate(pairs):
+    for layer, (book, sheet, x, y) in enumerate(slots[:MAX_LAYERS]):
         s = {"book": book.name, "sheet": sheet.name, "x": x.name if x is not None else "", "y": y.name,
-             "y_id": y.id, "kind": SERIES_KIND["double-y"], "style": {}, "layer": layer}
+             "y_id": y.id, "kind": SERIES_KIND[kind], "style": {}, "layer": layer}
         if x is not None:
             s["x_id"] = x.id
         series.append(s)
-    return {"series": series, "layers": [{}, {}], "layout": {"kind": "double-y"}}
+    return _finish(series, kind)
 
 
 def layout_settings(book, sheet, columns, kind):
@@ -205,6 +209,10 @@ def layout_settings(book, sheet, columns, kind):
             s["layer"] = 0 if k == 0 else 1
         elif kind in ("multi-y", "panels", "stacked-panels"):
             s["layer"] = min(k, MAX_LAYERS - 1)
+    return _finish(series, kind)
+
+
+def _finish(series, kind):
     count = layer_count({"series": series}, {"kind": kind})
     layers = [{} for _ in range(count)]
     settings = {"series": series, "layers": layers, "layout": {"kind": kind}}
@@ -227,7 +235,6 @@ def layout_settings(book, sheet, columns, kind):
     if applied:
         settings["layout"]["applied"] = applied
     return settings
-
 
 def _undo_applied(settings, applied):
     """Take back the values the layout set, unless the user has changed them since."""
