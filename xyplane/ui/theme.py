@@ -21,6 +21,7 @@ PANEL = "#F8FAFD"
 PANEL_HEAD = "#EDF2F8"
 PANEL_EDGE = "#8696AC"  # the frame of the side columns and the line between two side panels
 META_BG = "#EAF5F7"
+SELECT_BG = "#C8E8EE"  # selected sheet cells: darker than META_BG, so a selection shows on the Title to F(x)= rows
 WORK = "#FFFFFF"
 LINE = "#DDE6F0"
 LINE2 = "#CBD8E6"
@@ -113,6 +114,10 @@ QMenuBar {
     background: transparent;
     spacing: 2px;
 }
+QWidget#MenuRow QMenuBar {
+    /* The bar lays its items from the top; this puts them in the middle of the 30 px row above its 1 px rule. */
+    padding-top: 3px;
+}
 QMenuBar::item {
     background: transparent;
     padding: 4px 10px;
@@ -164,7 +169,9 @@ QToolBar {
     background: %(work)s;
     border: 0;
     border-bottom: 1px solid %(edge)s;
-    padding: 0 8px;
+    /* Qt takes the largest padding of a tool bar for all four sides, so the 8 px side gap is set as contents
+       margins in code; padding here would push the buttons down. */
+    padding: 0;
     spacing: 2px;
 }
 QToolBar::separator {
@@ -251,6 +258,9 @@ QTreeWidget {
 }
 QTreeWidget::item {
     height: 24px;
+}
+QTreeWidget#ProjectTree::item {
+    padding-left: 8px;
 }
 QTreeWidget::item:hover {
     background: %(panel)s;

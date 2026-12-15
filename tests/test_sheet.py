@@ -362,6 +362,24 @@ def test_sheet_tabs_add_rename_delete_undo(editor, window):
     assert not editor.delete_sheet(0)
 
 
+def test_sheet_tab_fits_its_bold_name_and_keeps_its_width(editor, window):
+    from PySide6.QtGui import QFontMetrics
+
+    assert editor.add_sheet()
+    QApplication.processEvents()
+    for index in (0, 1):
+        editor.tabs.setCurrentIndex(index)
+        QApplication.processEvents()
+        tab = editor.tabs._tabs[index]
+        assert tab.isChecked()
+        room = tab.width() - 2 * tab.look.pad - 2
+        assert QFontMetrics(tab._text_font()).horizontalAdvance(tab.text()) <= room
+    widths = [t.width() for t in editor.tabs._tabs]
+    editor.tabs.setCurrentIndex(0)
+    QApplication.processEvents()
+    assert [t.width() for t in editor.tabs._tabs] == widths
+
+
 def test_statistics_in_status_bar(editor, window):
     select(editor, data_row(0), 1, data_row(4), 1)
     stats = editor.selection_stats()

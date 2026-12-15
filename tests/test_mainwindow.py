@@ -6,7 +6,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QSize, Qt
-from PySide6.QtGui import QFontMetrics, QUndoCommand
+from PySide6.QtGui import QColor, QFontMetrics, QUndoCommand
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel
 
@@ -108,6 +108,45 @@ def test_editor_tab_icon_and_name_sit_like_a_project_row(window, qapp):
         # The tab is wide enough for the whole name in either weight.
         assert QFontMetrics(font).horizontalAdvance(bar.tabText(index)) <= room
     assert bar.tabText(0) == "Book 1"
+
+
+def test_current_editor_tab_line_has_a_straight_lower_edge(window, qapp):
+    theme.apply(qapp)
+    window.register_editor("book", lambda item, win: QLabel(item.name))
+    window.new_item("book")
+    window.show()
+    QApplication.processEvents()
+    bar = window._active_tabs.tabBar()
+    rect = bar.tabRect(bar.currentIndex())
+    image = bar.grab().toImage()
+    accent, work = QColor(theme.ACCENT).name(), QColor(theme.WORK).name()
+    # The row under the line is paper right up to the side borders, and the line is full under the round ends.
+    below = rect.top() + bar.TOP_LINE
+    assert {image.pixelColor(x, below).name() for x in range(rect.left() + 1, rect.right())} == {work}
+    assert image.pixelColor(rect.left() + 2, below - 1).name() == accent
+    assert image.pixelColor(rect.right() - 2, below - 1).name() == accent
+
+
+def test_menu_items_and_tool_buttons_sit_in_the_middle_of_their_rows(window, qapp):
+    from PySide6.QtWidgets import QMenuBar, QToolButton
+
+    theme.apply(qapp)
+    window.show()
+    QApplication.processEvents()
+    row = window.menuWidget()
+    bar = row.findChild(QMenuBar)
+    # Each row ends in a 1 px rule; the items are centered in the space above it.
+    room = row.height() - 1
+    for action in bar.actions():
+        item = bar.actionGeometry(action).translated(bar.mapTo(row, QPoint(0, 0)))
+        assert abs(item.top() - (room - item.bottom() - 1)) <= 1
+    tools = window._toolbar
+    room = tools.height() - 1
+    buttons = [b for b in tools.findChildren(QToolButton) if b.isVisible() and b.height() > 20]
+    assert buttons
+    for button in buttons:
+        top = button.mapTo(tools, QPoint(0, 0)).y()
+        assert abs(top - (room - top - button.height())) <= 1
 
 
 def test_editor_tabs_keep_a_gap_below_the_toolbar(window):
@@ -1648,7 +1687,7 @@ def test_new_items_go_into_the_working_folder_which_is_marked(qapp):
         w.close()
 
 
-def test_link_line_starts_right_of_the_folder_icon_and_open_folders_show_open(qapp):
+def test_link_line_runs_left_of_the_item_icons_and_open_folders_show_open(qapp):
     from xyplane.model import Graph
 
     w, book = data_window()
@@ -1664,10 +1703,11 @@ def test_link_line_starts_right_of_the_folder_icon_and_open_folders_show_open(qa
         assert folder_item.icon(0).cacheKey() != theme.icon("Folder").cacheKey()
         rows = [w._tree_items[n.id] for n in raw.children]
         x = tree.link_x(rows)
-        assert x == tree.icon_rect(folder_item).center().x() + 2.5
-        assert x < min(tree.icon_rect(r).left() for r in rows) - 4
-        # The project row at the top has no folder icon to start from: the line uses the left margin.
-        assert tree.link_x([tree.topLevelItem(0), rows[1]]) == tree.LINK_X
+        # An item icon starts under the middle of its folder icon; the line sits between them and an arrow.
+        folder_icon, item_icon = tree.icon_rect(folder_item), tree.icon_rect(rows[0])
+        assert tree.indentation() == 8 and item_icon.left() == folder_icon.left() + folder_icon.width() // 2
+        assert x == item_icon.left() - 4.5 and x > tree.arrow_right(rows[0])
+        assert x > folder_icon.left() and tree.arrow_right(tree.topLevelItem(0)) >= 8
         folder_item.setExpanded(False)
         assert folder_item.icon(0).cacheKey() == w._tree_icon(raw).cacheKey()
     finally:

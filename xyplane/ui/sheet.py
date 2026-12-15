@@ -14,7 +14,7 @@ import numpy as np
 from PySide6.QtCore import (
     QAbstractTableModel, QEvent, QItemSelection, QItemSelectionModel, QModelIndex, QPoint, QRect, Qt, QTimer, Signal,
 )
-from PySide6.QtGui import QColor, QFont, QGuiApplication, QKeySequence, QPainter, QPen, QUndoCommand
+from PySide6.QtGui import QBrush, QColor, QFont, QGuiApplication, QKeySequence, QPainter, QPen, QUndoCommand
 from PySide6.QtWidgets import (
     QAbstractItemDelegate, QAbstractItemView, QApplication, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QMenu,
     QMessageBox, QPushButton, QStyle, QStyledItemDelegate, QStyleOption, QStyleOptionViewItem, QTableView,
@@ -251,10 +251,7 @@ class SheetModel(QAbstractTableModel):
         if role in (Qt.DisplayRole, Qt.EditRole):
             return self.editor.cell_text(row, col, edit=role == Qt.EditRole)
         if role == Qt.BackgroundRole:
-            # The current column is tinted from top to bottom, so the eye follows it down the sheet. The rows that
-            # describe a column (Title to F(x)=) have their own tint, apart from the data.
-            if col == self.editor.current_column():
-                return QColor(theme.ORANGE_BG)
+            # The rows that describe a column (Title to F(x)=) have their own tint, apart from the data.
             return QColor(theme.META_BG) if row < HEADER_ROWS else None
         if role == Qt.ForegroundRole:
             if row == 3 and c.id in self.editor.errors:
@@ -314,7 +311,18 @@ class SheetModel(QAbstractTableModel):
             self.headerDataChanged.emit(Qt.Horizontal, 0, cols - 1)
 
 
-class _UnitDelegate(QStyledItemDelegate):
+class _CellDelegate(QStyledItemDelegate):
+    """Paints a selected cell as a flat fill. The style draws a selected or hovered item as a framed box inside the
+    grid lines, which doubles the line between two cells."""
+
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        if option.state & QStyle.State_Selected:
+            option.backgroundBrush = QBrush(QColor(theme.SELECT_BG))
+        option.state &= ~(QStyle.State_Selected | QStyle.State_HasFocus | QStyle.State_MouseOver)
+
+
+class _UnitDelegate(_CellDelegate):
     @staticmethod
     def button_rect(rect):
         return rect.adjusted(rect.width() - min(20, rect.width() // 3), 0, 0, 0)
@@ -324,7 +332,8 @@ class _UnitDelegate(QStyledItemDelegate):
         button = self.button_rect(cell.rect)
         cell.rect.setRight(button.left() - 1)
         super().paint(painter, cell, index)
-        background = option.palette.highlight() if option.state & QStyle.State_Selected else index.data(Qt.BackgroundRole)
+        selected = option.state & QStyle.State_Selected
+        background = QColor(theme.SELECT_BG) if selected else index.data(Qt.BackgroundRole)
         painter.fillRect(button, background if background is not None else QColor(theme.WORK))
         painter.setPen(QColor(theme.LINE))
         painter.drawLine(button.topLeft(), button.bottomLeft())
@@ -358,6 +367,7 @@ class _SheetView(QTableView):
         self.horizontalHeader().setFixedHeight(HEADER_HEIGHT)
         self.verticalHeader().setDefaultSectionSize(ROW_HEIGHT)
         self.verticalHeader().setSectionResizeMode(QHeaderView.Fixed)
+        self.setItemDelegate(_CellDelegate(self))
         if frozen:
             self.setItemDelegateForRow(UNIT_ROW, _UnitDelegate(self))
         else:

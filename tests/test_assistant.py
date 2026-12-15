@@ -232,9 +232,11 @@ def test_local_scatter_and_linear_fit_use_one_undo_and_persist(chat, monkeypatch
         QTest.qWait(10)
         if chat.job is None:
             break
-    plotted = next(n for n in items(window) if isinstance(n, Graph))
-    data, curve = plotted.settings["series"]
+    plotted, result = (n for n in items(window) if isinstance(n, Graph))
+    (data,) = plotted.settings["series"]
     assert (data["kind"], data["x"], data["y"]) == ("scatter", "Time", "Signal")
+    assert result.settings["series"][0] == data
+    curve = result.settings["series"][1]
     assert curve["y"] == "Signal_Fit"
     parameters = {c.name: c.values.tolist() for c in book.sheets[-1].columns}
     assert parameters["Value"][parameters["Parameter"].index("Slope")] == pytest.approx(2)
@@ -242,13 +244,13 @@ def test_local_scatter_and_linear_fit_use_one_undo_and_persist(chat, monkeypatch
     assert window.current_editor().sheet is book.sheets[-1]
     result_sheet_id = book.sheets[-1].id
     window.undo_stack.undo()
-    assert plotted not in items(window) and len(book.sheets) == 1
+    assert plotted not in items(window) and result not in items(window) and len(book.sheets) == 1
     window.undo_stack.redo()
     path = tmp_path / "scatter-fit.xyp"
     assert window.save_project(path) and window.open_project(path)
-    saved_book, saved_graph = items(window)
+    saved_book, saved_graph, saved_result = items(window)
     assert saved_book.sheets[-1].id == result_sheet_id
-    assert saved_graph.settings["series"][1]["y_id"] == curve["y_id"]
+    assert saved_result.settings["series"][1]["y_id"] == curve["y_id"]
 
 
 @pytest.mark.parametrize("question,calls", [
@@ -440,11 +442,13 @@ def test_linear_fit_requires_a_series_on_multi_series_graph(chat, location):
     graph._graph_editor(window).select(("series", 1))
     chat.origin = chat.context()
     assert chat.propose([{"command": "analysis.apply_linear_fit"}])["status"] == "completed"
-    assert len(book.sheets) == 2 and plotted.settings["series"][-1]["y"] == "Other_Fit"
+    result = analysis.result_graph(window.project, plotted.settings["analyses"][0])
+    assert len(book.sheets) == 2 and result.settings["series"][-1]["y"] == "Other_Fit"
+    assert len(plotted.settings["series"]) == 2
     window.commands.action("edit.undo").trigger()
-    assert len(book.sheets) == 1 and len(plotted.settings["series"]) == 2
+    assert len(book.sheets) == 1 and result not in items(window)
     window.commands.action("edit.redo").trigger()
-    assert len(book.sheets) == 2 and plotted.settings["series"][-1]["y"] == "Other_Fit"
+    assert len(book.sheets) == 2 and result.settings["series"][-1]["y"] == "Other_Fit"
 
 
 def test_async_request_runs_detached_graph_edits_in_one_undo(chat, monkeypatch):

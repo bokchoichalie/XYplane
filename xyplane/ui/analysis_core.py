@@ -613,6 +613,34 @@ def _plot_graph(window, book, sheet, spec):
     return Graph(window.next_name(spec.get("name") or "Graph"), settings)
 
 
+def _result_copy(window, graph, record, series):
+    """The result graph of an analysis of `graph`: a copy of it, without its analyses, plus the result curves."""
+    settings = copy.deepcopy(graph.settings)
+    settings.pop("analyses", None)
+    settings.setdefault("series", []).extend(copy.deepcopy(series))
+    name = f"{graph.name} · {(record or {}).get('name') or 'Result'}"
+    used, stack = set(), [window.project.root]
+    while stack:
+        for node in stack.pop().children:
+            used.add(node.name)
+            if isinstance(node, Folder):
+                stack.append(node)
+    if name in used:
+        name = window.next_name(name)
+    return Graph(name, settings)
+
+
+def _update_result_copy(child, series, show, out, old_ids):
+    """Bring the result curves of the result graph up to date. The other series and every style stay."""
+    have = child.settings.setdefault("series", [])
+    new_ids = {s["y_id"] for s in series}
+    have[:] = [s for s in have if not (isinstance(s, dict) and s.get("y_id") in old_ids - new_ids)]
+    present = {s.get("y_id") for s in have if isinstance(s, dict)}
+    if show:
+        have.extend(copy.deepcopy(s) for s in series if s["y_id"] not in present)
+    return out
+
+
 def result_graph(project, record):
     """The result graph from an earlier Apply, if it is still in the project."""
     graph_id = ((record or {}).get("outputs") or {}).get("graph")
@@ -643,6 +671,10 @@ def write(window, title, source, result, place="columns", sheet_name=None, prefi
         raise AnalysisError(f"Unknown output place: {place!r}")
     book, sheet, graph = source.book, source.sheet, source.graph
     existing = result_graph(window.project, record) if graph is None else None
+    # An analysis of a graph leaves that graph as it is: its curves go to a copy, the result graph, under it.
+    child = result_graph(window.project, record) if graph is not None else None
+    child_series = []
+    old_ids = {c.get("y") for c in ((record or {}).get("outputs") or {}).get("curves") or []}
     want_plot = plot is not None and graph is None and bool(result.tables)
     replace_plot = want_plot and existing is not None
     previous_sheet_id = ((record or {}).get("outputs") or {}).get("sheet")
@@ -730,11 +762,9 @@ def write(window, title, source, result, place="columns", sheet_name=None, prefi
                 ycol = put(f"y{i}", curve.y, "Y", curve.name, long_name=curve.long_name, comments=curve.comment)
                 shown.append({"y": ycol.id, "x": x_ref.id if x_ref is not None else None, "plot": bool(curve.plot),
                               "name": curve.long_name or curve.name})
-                if graph is not None and show and curve.plot and not any(
-                        isinstance(s, dict) and s.get("y_id") == ycol.id for s in graph.settings.get("series", [])):
-                    series.append(_series_dict(book, target, x_ref, ycol, curve.long_name or curve.name, curve.kind))
-            if series:
-                graph.settings.setdefault("series", []).extend(series)
+                if graph is not None and show and curve.plot:
+                    child_series.append(
+                        _series_dict(book, target, x_ref, ycol, curve.long_name or curve.name, curve.kind))
         stale = {cid for key, cid in old_cols.items() if key not in new_cols}
         if stale:
             for s in book.sheets:
@@ -743,6 +773,9 @@ def write(window, title, source, result, place="columns", sheet_name=None, prefi
                 graph.settings["series"] = [s for s in graph.settings.get("series", [])
                                             if not (isinstance(s, dict) and s.get("y_id") in stale)]
         node = _plot_graph(window, book, new_sheet, plot) if want_plot and new_sheet is not None else None
+        if child is None and child_series:
+            node = _result_copy(window, graph, record, child_series)
+            series.extend(child_series)
         if replace_plot:
             # Keep the graph object and its layout when changing the statistical inputs or distribution.
             settings = node.settings
@@ -775,34 +808,48 @@ def write(window, title, source, result, place="columns", sheet_name=None, prefi
         return Outcome(new_sheet, added, series, graph, node)
 
     stack = window.undo_stack
-    if want_plot:
+    grouped = want_plot or graph is not None
+    if grouped:
         stack.beginMacro(title)
     try:
         out = commit(window, title, book, existing if replace_plot else graph, change, follow)
         if out.plot is not None:
-            window.push_add_nodes([out.plot], f"Plot {out.plot.name}")
+            folder = window.parent_folder(graph) if graph is not None else None
+            window.push_add_nodes([out.plot], f"Plot {out.plot.name}", folder=folder)
+        elif child is not None:
+            commit(window, title, book, child,
+                   lambda: _update_result_copy(child, child_series, show, out, old_ids), follow=False)
     finally:
-        if want_plot:
+        if grouped:
             stack.endMacro()
-    if follow and out.plot is not None:
+    if follow and out.plot is not None and graph is None:
         window.open_item(out.plot)
-    elif follow and graph is not None and out.sheet is not None and out.sheet.id != previous_sheet_id:
+        return out
+    if follow and out.plot is not None:
+        window.open_item(out.plot, after=graph)
+    if follow and graph is not None and out.sheet is not None and out.sheet.id != previous_sheet_id:
         editor = window.open_item(book, after=graph)
         if isinstance(editor, SheetEditor):
             editor.sheet_index = book.sheets.index(out.sheet)
             editor.after_restore()
+    elif follow and out.plot is not None:
+        # The analysed graph stays in front, so its ANALYSIS panel keeps the analysis for the next change.
+        window.open_item(graph)
     return out
 
 
 def set_show(window, owner, record_id, show, form=None):
-    """Add the result curves of an applied analysis to its graph, or take them off, as one undo step. The result
-    columns stay. `form` (the record fields of the panel form) is stored in the same step."""
+    """Add the result curves of an applied analysis to its result graph (made when missing), or take them off, as
+    one undo step. The result columns stay. `form` (the record fields of the panel form) is stored in the same
+    step."""
     if not isinstance(owner, Graph):
         raise AnalysisError("Only an analysis of a graph shows its result on the graph.")
     record = find_record(owner, record_id)
     book, _ = find_sheet(window.project, record.get("sheet")) if record else (None, None)
     if book is None:
         raise AnalysisError("The sheet of the analysis no longer exists.")
+    child = result_graph(window.project, record)
+    made = []
 
     def change():
         live = find_record(owner, record_id)
@@ -811,18 +858,33 @@ def set_show(window, owner, record_id, show, form=None):
         live["show"] = bool(show)
         shown = ((live.get("outputs") or {}).get("curves")) or []
         holder = {c.id: (s, c) for s in book.sheets for c in s.columns}
-        series = owner.settings.setdefault("series", [])
-        ids = {item["y"] for item in shown}
-        if show:
-            have = {s.get("y_id") for s in series if isinstance(s, dict)}
-            for item in shown:
-                if not item["plot"] or item["y"] in have or item["y"] not in holder:
-                    continue
+        wanted = []
+        for item in shown:
+            if item["plot"] and item["y"] in holder:
                 target, ycol = holder[item["y"]]
                 x_ref = holder[item["x"]][1] if item.get("x") in holder else None
-                series.append(_series_dict(book, target, x_ref, ycol, item["name"]))
-        else:
+                wanted.append(_series_dict(book, target, x_ref, ycol, item["name"]))
+        if not show:
+            # Results applied by earlier versions sit on the analysed graph itself.
+            ids = {item["y"] for item in shown}
+            series = owner.settings.setdefault("series", [])
             series[:] = [s for s in series if not (isinstance(s, dict) and s.get("y_id") in ids)]
+        elif child is None and wanted:
+            node = _result_copy(window, owner, live, wanted)
+            live.setdefault("outputs", {})["graph"] = node.id
+            made.append(node)
+        return wanted
 
-    return commit(window, "Show analysis on graph" if show else "Hide analysis from graph", book, owner, change,
-                  follow=False)
+    text = "Show analysis on graph" if show else "Hide analysis from graph"
+    ids = {item["y"] for item in ((record.get("outputs") or {}).get("curves")) or []}
+    window.undo_stack.beginMacro(text)
+    try:
+        wanted = commit(window, text, book, owner, change, follow=False)
+        if made:
+            window.push_add_nodes(made, text, folder=window.parent_folder(owner))
+        elif child is not None:
+            commit(window, text, book, child,
+                   lambda: _update_result_copy(child, wanted if show else [], show, None, ids), follow=False)
+    finally:
+        window.undo_stack.endMacro()
+    return made[0] if made else child

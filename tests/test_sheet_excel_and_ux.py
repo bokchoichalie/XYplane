@@ -8,7 +8,7 @@ import pytest
 from PySide6.QtCore import QItemSelectionModel, QPoint, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QMenu
+from PySide6.QtWidgets import QApplication, QMenu, QStyle, QStyleOptionViewItem
 
 from xyplane.model import Book, Column, Folder, Graph, Project, Sheet
 from xyplane.ui import board, graph, sheet as sheet_mod
@@ -39,10 +39,18 @@ def test_sheet_model_header_is_the_letter_and_the_role_is_kept_for_the_chip(qapp
         title = ed.model.index(0, 0)
         assert ed.model.data(title, Qt.DisplayRole) == "Time" and ed.model.data(title, Qt.EditRole) == ""
         assert ed.model.data(title, Qt.ForegroundRole) is not None
-        # The Title to F(x)= rows have their own tint; data rows have none (outside the current column).
+        # The Title to F(x)= rows have their own tint; data rows have none, in the current column too.
         from xyplane.ui import theme
+        ed.view.setCurrentIndex(ed.model.index(4, 1))
         assert ed.model.data(ed.model.index(3, 1), Qt.BackgroundRole) == QColor(theme.META_BG)
         assert ed.model.data(ed.model.index(4, 1), Qt.BackgroundRole) is None
+        assert ed.model.data(ed.model.index(9, 1), Qt.BackgroundRole) is None
+        # A selected cell is a flat fill: the style's framed item box is not drawn.
+        option = QStyleOptionViewItem()
+        option.state = QStyle.State_Selected | QStyle.State_HasFocus | QStyle.State_Enabled
+        ed.view.itemDelegate().initStyleOption(option, ed.model.index(4, 1))
+        assert not option.state & (QStyle.State_Selected | QStyle.State_HasFocus)
+        assert option.backgroundBrush.color() == QColor(theme.SELECT_BG)
         cols[0].long_name = "Elapsed time"
         assert ed.model.data(title, Qt.DisplayRole) == "Elapsed time" and ed.model.data(title, Qt.ForegroundRole) is None
     finally:

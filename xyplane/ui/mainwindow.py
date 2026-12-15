@@ -6,12 +6,12 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from PySide6.QtCore import (
-    QEvent, QMimeData, QObject, QPoint, QPointF, QProcess, QRect, QRunnable, QSize, Qt, QThreadPool, QTimer, QUrl,
+    QEvent, QMimeData, QObject, QPoint, QPointF, QProcess, QRect, QRectF, QRunnable, QSize, Qt, QThreadPool, QTimer, QUrl,
     Signal,
 )
 from PySide6.QtGui import (
     QColor, QCursor, QDesktopServices, QDrag, QFont, QFontMetrics, QGuiApplication, QIcon, QMouseEvent,
-    QPainter, QPen,
+    QPainter, QPainterPath, QPen,
     QPixmap, QUndoCommand, QUndoStack,
 )
 from PySide6.QtWidgets import (
@@ -41,6 +41,7 @@ BACKUP_DELAY_MS = 10_000
 QWIDGETSIZE_MAX = 16777215
 BADGE_PX = 16
 BADGE_GAP_PX = 4
+TREE_INDENT_PX = 8
 OVERVIEW_ON_BG = theme.OVERVIEW_ON_BG
 OVERVIEW_ON_BORDER = theme.OVERVIEW_ON_BORDER
 
@@ -104,6 +105,26 @@ def iter_nodes(folder):
         yield child
         if isinstance(child, Folder):
             yield from iter_nodes(child)
+
+
+def result_parents(root):
+    """{id of a result graph: the graph whose analysis made it}, for result graphs still in the project."""
+    graphs = {n.id: n for n in iter_nodes(root) if isinstance(n, Graph)}
+    parents = {}
+    for graph in graphs.values():
+        for record in graph.settings.get("analyses", []):
+            child = (record.get("outputs") or {}).get("graph")
+            if child in graphs and child != graph.id:
+                parents.setdefault(child, graph)
+    # A loop can only come from a hand-edited file; its graphs stay in their folder.
+    for child in list(parents):
+        seen, walk = {child}, parents.get(child)
+        while walk is not None and walk.id not in seen:
+            seen.add(walk.id)
+            walk = parents.get(walk.id)
+        if walk is not None:
+            parents.pop(child, None)
+    return parents
 
 
 def draw_badge(p, rect, badge):
@@ -297,6 +318,13 @@ class _RenameDelegate(QStyledItemDelegate):
         tree = self.parent()
         tree.renamed.emit(tree.itemFromIndex(index).data(0, Qt.UserRole), editor.text())
 
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        tree = self.parent()
+        item = tree.itemFromIndex(index)
+        if not getattr(tree, "_measuring", False) and tree.arrow_after_name(item):
+            option.text = tree.shown_name(item)
+
     def eventFilter(self, editor, event):
         # Opening an item can move window activation for a moment; the name field stays open through it and
         # gets the focus back with the window.
@@ -315,12 +343,16 @@ class _ProjectTree(QTreeWidget):
     empty_clicked = Signal()
     renamed = Signal(object, str)
 
-    LINK_X = 6.5
+    LINK_GAP = 4.5
     WORK_DOT = 3
     BRANCH_GAP = 7
+    NAME_ARROW_GAP = 8
+    NAME_ARROW_WIDTH = 8
 
     def __init__(self):
         super().__init__()
+        # The rows start 8 px in, so the fold arrow of the top row fits left of its icon with the narrow indent.
+        self.setObjectName("ProjectTree")
         self.setItemDelegate(_RenameDelegate(self))
         self.setDragEnabled(True)
         self.setDragDropMode(QAbstractItemView.DragDrop)
@@ -355,6 +387,9 @@ class _ProjectTree(QTreeWidget):
         # QSS cannot draw a bar on one side of a row.
         if selected:
             painter.fillRect(QRect(0, option.rect.top(), 2, option.rect.height()), QColor(theme.ACCENT))
+        if self.arrow_after_name(item):
+            arrow = self.name_arrow_rect(item)
+            self._draw_arrow(painter, item, arrow.right(), option.rect.center().y() + 0.5)
         badge = self.badges.get(node.id) if node is not None else None
         if badge is not None:
             # A graph row has no arrow, so its number square takes the free indent left of the icon.
@@ -373,12 +408,15 @@ class _ProjectTree(QTreeWidget):
 
     def drawBranches(self, painter, rect, index):
         # The style centers the arrow in the indent; drawn at the right of it, the gap to the icon matches the gap
-        # from the icon to the name.
+        # from the icon to the name. A graph keeps that indent for its board badge: its arrow follows the name.
         item = self.itemFromIndex(index)
-        if item is None or item.childCount() == 0:
+        if item is None or item.childCount() == 0 or self.arrow_after_name(item):
             return
-        x = self.arrow_right(item)
-        y = rect.center().y() + 0.5
+        self._draw_arrow(painter, item, self.arrow_right(item), rect.center().y() + 0.5)
+
+    @staticmethod
+    def _draw_arrow(painter, item, x, y):
+        """The fold arrow whose right end is at `x`."""
         if item.isExpanded():
             points = [QPointF(x - 8, y - 2), QPointF(x, y - 2), QPointF(x - 4, y + 2.5)]
         else:
@@ -392,6 +430,55 @@ class _ProjectTree(QTreeWidget):
 
     def arrow_right(self, item):
         return self.icon_rect(item).left() - self.BRANCH_GAP
+
+    @staticmethod
+    def arrow_after_name(item):
+        return item is not None and item.childCount() > 0 and isinstance(item.data(0, Qt.UserRole), Graph)
+
+    def shown_name(self, item):
+        """The name as the row shows it: a graph with result graphs cuts its name short enough to leave room for
+        the arrow after it."""
+        text = item.text(0)
+        if not self.arrow_after_name(item):
+            return text
+        # The delegate asks for this name while the text rect is measured; the rect does not depend on it.
+        self._measuring = True
+        try:
+            area = self.text_rect(item)
+        finally:
+            self._measuring = False
+        width = area.width() - self.NAME_ARROW_GAP - self.NAME_ARROW_WIDTH
+        return self.fontMetrics().elidedText(text, Qt.ElideRight, max(width, 0))
+
+    def name_arrow_rect(self, item):
+        """Where the arrow after the name of a graph with result graphs sits, in viewport coordinates."""
+        text = self.text_rect(item)
+        left = text.left() + self.fontMetrics().horizontalAdvance(self.shown_name(item)) + self.NAME_ARROW_GAP
+        return QRect(left, text.center().y() - 6, self.NAME_ARROW_WIDTH, 12)
+
+    def mousePressEvent(self, event):
+        item = self.itemAt(event.position().toPoint())
+        if item is None:
+            self.empty_clicked.emit()
+        if (item is not None and item.childCount() and not self.arrow_after_name(item)
+                and event.button() == Qt.LeftButton
+                and self.arrow_right(item) - 11 <= event.position().x() <= self.arrow_right(item) + 3):
+            # The row padding puts the drawn arrow past the strip Qt takes as the branch, so its press is caught
+            # here.
+            item.setExpanded(not item.isExpanded())
+            event.accept()
+            return
+        if self.arrow_after_name(item) and event.button() == Qt.LeftButton:
+            pos = event.position().toPoint()
+            if self.name_arrow_rect(item).adjusted(-4, -6, 4, 6).contains(pos):
+                item.setExpanded(not item.isExpanded())
+                event.accept()
+                return
+            if pos.x() < self.icon_rect(item).left():
+                # The indent of a graph row holds no arrow, so a press there picks the row as a press on its icon.
+                event = QMouseEvent(event.type(), QPointF(self.icon_rect(item).center().x(), event.position().y()),
+                                    event.globalPosition(), event.button(), event.buttons(), event.modifiers())
+        super().mousePressEvent(event)
 
     def viewportEvent(self, event):
         if event.type() == QEvent.ToolTip:
@@ -418,13 +505,10 @@ class _ProjectTree(QTreeWidget):
         return self.style().subElementRect(QStyle.SE_ItemViewItemDecoration, option, self)
 
     def link_x(self, rows):
-        """The x of the link line: just right of the icon center of the folder over the outermost row, or the
-        left margin for a row at the top."""
+        """The x of the link line: left of the icon of the outermost row, between that icon and the fold arrow of
+        a folder at its depth."""
         outer = min(rows, key=self._depth)
-        parent = outer.parent()
-        if parent is None:
-            return self.LINK_X
-        return self.icon_rect(parent).center().x() + 2.5
+        return self.icon_rect(outer).left() - self.LINK_GAP
 
     @staticmethod
     def _depth(item):
@@ -471,11 +555,6 @@ class _ProjectTree(QTreeWidget):
                 p.drawLine(QPointF(x, y), QPointF(r.left() - 1, y))
         p.end()
 
-    def mousePressEvent(self, event):
-        if self.itemAt(event.position().toPoint()) is None:
-            self.empty_clicked.emit()
-        super().mousePressEvent(event)
-
     def mouseDoubleClickEvent(self, event):
         # One click already opens an item, so a double click renames it where it stands. Folders still open and
         # close with their arrow. The top row is the project, which takes the name of its file.
@@ -483,6 +562,15 @@ class _ProjectTree(QTreeWidget):
         if (item is None or event.button() != Qt.LeftButton or item.data(0, Qt.UserRole) is None
                 or item.parent() is None):
             super().mouseDoubleClickEvent(event)
+            return
+        on_folder_arrow = (item.childCount() and not self.arrow_after_name(item)
+                           and self.arrow_right(item) - 11 <= event.position().x() <= self.arrow_right(item) + 3)
+        if on_folder_arrow or self.arrow_after_name(item) and self.name_arrow_rect(item).adjusted(
+                -4, -6, 4, 6).contains(event.position().toPoint()):
+            # Two quick clicks on the arrow fold and unfold; they are not a rename.
+            item.setExpanded(not item.isExpanded())
+            self._skip_release = True
+            event.accept()
             return
         self.start_rename(item)
         self._skip_release = True
@@ -533,10 +621,15 @@ class _ProjectTree(QTreeWidget):
         if item is None:
             root = self.topLevelItem(0)
             return root.data(0, Qt.UserRole) if root is not None else None
-        node = item.data(0, Qt.UserRole)
-        if isinstance(node, Folder):
-            return node
-        return item.parent().data(0, Qt.UserRole) if item.parent() is not None else None
+        return self.folder_item_of(item).data(0, Qt.UserRole) if self.folder_item_of(item) is not None else None
+
+    @staticmethod
+    def folder_item_of(item):
+        """The row of the folder that holds `item` (the item itself for a folder); a result graph row sits under
+        a graph row, inside the same folder."""
+        while item is not None and not isinstance(item.data(0, Qt.UserRole), Folder):
+            item = item.parent()
+        return item
 
     def _drop_target(self, event):
         if event.source() is not self or not dragged_node_ids(event.mimeData()):
@@ -599,6 +692,16 @@ class _ProjectTree(QTreeWidget):
             if item is None or item is root:
                 return False
             node = item.data(0, Qt.UserRole)
+            if isinstance(item.parent().data(0, Qt.UserRole) if item.parent() else None, Graph):
+                # A result graph goes only with the graph it sits under.
+                above = item.parent()
+                while above is not None and isinstance(above.data(0, Qt.UserRole), Graph):
+                    if above.data(0, Qt.UserRole).id in ids:
+                        break
+                    above = above.parent()
+                if above is None or not isinstance(above.data(0, Qt.UserRole), Graph):
+                    return False
+                continue
             target = self.items_by_id.get(folder.id)
             if not isinstance(node, Folder) and target is root:
                 return False
@@ -711,6 +814,9 @@ class _TabBar(QTabBar):
         if self._moving:
             return
         p = QPainter(self)
+        current = self.currentIndex()
+        if current >= 0 and self.tabRect(current).intersects(event.rect()):
+            self._paint_top_line(p, self.tabRect(current))
         for index in range(self.count()):
             if not self.tabRect(index).intersects(event.rect()):
                 continue
@@ -721,6 +827,26 @@ class _TabBar(QTabBar):
             p.setPen(QColor(theme.INK if index == self.currentIndex() else theme.TEXT2))
             p.drawText(x, baseline, QFontMetrics(font).elidedText(self.tabText(index), Qt.ElideRight, room))
         p.end()
+
+    TOP_LINE = 3
+    RADIUS = 4
+
+    def _paint_top_line(self, p, rect):
+        """Redraw the current tab's top line. The style follows the round corners with the line's lower edge too,
+        so the line bends down at both ends; here only its outer edge is round."""
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing)
+        outline = QPainterPath()
+        outline.addRoundedRect(QRectF(rect.left(), rect.top(), rect.width(), self.RADIUS * 3), self.RADIUS, self.RADIUS)
+        p.setClipPath(outline)
+        left, top, width = rect.left(), rect.top(), rect.width()
+        below = self.RADIUS + 2 - self.TOP_LINE
+        # Each band ends on pixels of its own color, so no seam shows at a fractional scale.
+        p.fillRect(QRectF(left, top, width, self.TOP_LINE), QColor(theme.ACCENT))
+        p.fillRect(QRectF(left + 1, top + self.TOP_LINE, width - 2, below), QColor(theme.WORK))
+        p.fillRect(QRectF(left, top + self.TOP_LINE, 1, below), QColor(theme.ACCENT))
+        p.fillRect(QRectF(left + width - 1, top + self.TOP_LINE, 1, below), QColor(theme.ACCENT))
+        p.restore()
 
     def mousePressEvent(self, event):
         self._press = event.position().toPoint() if event.button() == Qt.LeftButton else None
@@ -870,8 +996,8 @@ class ProjectPanel(_Panel):
         self.tree = _ProjectTree()
         self.tree.setHeaderHidden(True)
         self.tree.setIconSize(QSize(16, 16))
-        # Wide enough that the link line has room between a folder's icon and the icons of its items.
-        self.tree.setIndentation(20)
+        # An item's icon starts under the middle of its folder's icon.
+        self.tree.setIndentation(TREE_INDENT_PX)
         self.tree.setEditTriggers(QTreeWidget.NoEditTriggers)
         self.tree.setSelectionMode(QTreeWidget.ExtendedSelection)
         self.body.addWidget(self.tree)
@@ -1019,12 +1145,12 @@ class AnalysisPanel(_Panel):
     collapsed_changed = Signal(bool)
 
     def __init__(self, parent=None):
-        super().__init__("Analysis", parent, margins=(14, 8), foldable=True)
+        super().__init__("Analysis & Statistics", parent, margins=(14, 8), foldable=True)
         self._toggle = self.header.fold
-        self._toggle.setAccessibleName("Show or hide Analysis")
-        self._toggle.set_tip("Show or hide Analysis")
+        self._toggle.setAccessibleName("Show or hide Analysis & Statistics")
+        self._toggle.set_tip("Show or hide Analysis & Statistics")
         self.header.toggled.connect(lambda open: self.set_collapsed(not open))
-        self._empty = QLabel("No analyses yet. Use the Analyze menu.")
+        self._empty = QLabel("No analyses yet. Use the Analyze or Statistics menu.")
         self._empty.setObjectName("EmptyHint")
         self._empty.setAlignment(Qt.AlignCenter)
         self._empty.setWordWrap(True)
@@ -1903,6 +2029,7 @@ class MainWindow(QMainWindow):
         tools.setFloatable(False)
         tools.setIconSize(QSize(24, 24))
         tools.setFixedHeight(44)
+        tools.setContentsMargins(8, 0, 8, 1)
         win.addToolBar(Qt.TopToolBarArea, tools)
         back = kit.tool_text_button("Return to main window", "Detach_Tab")
         back.setObjectName("ReturnToMain")
@@ -2050,9 +2177,7 @@ class MainWindow(QMainWindow):
 
     def folder_of(self, node):
         """The folder that holds `node`, or the root."""
-        item = self._tree_items.get(node.id)
-        parent = item.parent() if item is not None else None
-        return self._project.root if parent is None else parent.data(0, Qt.UserRole)
+        return self.parent_folder(node) or self._project.root
 
     def _on_tree_current_changed(self, current, _previous):
         if current is None:
@@ -2105,6 +2230,7 @@ class MainWindow(QMainWindow):
         root.setFlags(root.flags() & ~Qt.ItemIsDragEnabled)
         self._add_children(root, self._project.root)
         root.setExpanded(True)
+        self._nest_result_graphs()
 
     def project_title(self):
         return self._path.stem if self._path else "Untitled"
@@ -2173,7 +2299,15 @@ class MainWindow(QMainWindow):
     def push_move_nodes(self, nodes, folder, text=None):
         """Move nodes into `folder` as one undo step; their tabs stay open. Nodes inside a moved folder go with
         it. Returns the nodes that moved."""
-        nodes = [n for n in self.top_level_nodes(nodes) if self.parent_folder(n) is not folder]
+        # A result graph moves with the graph it sits under, never on its own.
+        parents = result_parents(self._project.root)
+        nodes = [n for n in self.top_level_nodes(nodes) if n.id not in parents]
+        moving = {n.id for n in nodes}
+        for node in iter_nodes(self._project.root):
+            if node.id in parents and parents[node.id].id in moving:
+                moving.add(node.id)
+                nodes.append(node)
+        nodes = [n for n in nodes if self.parent_folder(n) is not folder]
         if not nodes or not self._tree.can_move([n.id for n in nodes], folder):
             return []
         if text is None:
@@ -2201,7 +2335,7 @@ class MainWindow(QMainWindow):
             target.addChild(item)
         else:
             folder.children.insert(index, node)
-            target.insertChild(index, item)
+            target.insertChild(min(index, target.childCount()), item)
         # A row taken out of the tree comes back folded.
         inside = iter_nodes(node) if isinstance(node, Folder) else ()
         for row in (item, *(self._tree_items.get(n.id) for n in inside)):
@@ -2786,6 +2920,8 @@ class MainWindow(QMainWindow):
         self._toolbar.setFloatable(False)
         self._toolbar.setIconSize(QSize(24, 24))
         self._toolbar.setFixedHeight(44)
+        # The side gap of the bar; the bottom 1 px is its rule, so the buttons sit in the middle above it.
+        self._toolbar.setContentsMargins(8, 0, 8, 1)
         self.addToolBar(Qt.TopToolBarArea, self._toolbar)
         for command_id in ("file.new", "file.open", "file.save"):
             self.add_to_toolbar(command_id)
@@ -2819,7 +2955,10 @@ class MainWindow(QMainWindow):
         self._tree.currentItemChanged.connect(self._on_tree_current_changed)
         self._tree.empty_clicked.connect(lambda: self._set_work_folder(self._project.root))
         self._tree.itemSelectionChanged.connect(self._update_tree_marks)
+        self.project_changed.connect(self._nest_result_graphs)
         self.project_changed.connect(self._update_tree_marks)
+        # Applying or removing an analysis changes which graph a result graph sits under, without a tree change.
+        self.undo_stack.indexChanged.connect(lambda *_: (self._nest_result_graphs(), self._update_tree_marks()))
         self._tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self._tree.customContextMenuRequested.connect(self._tree_menu)
         self._assistant = AssistantPanel()
@@ -3017,6 +3156,62 @@ class MainWindow(QMainWindow):
                 self._add_children(item, node)
                 item.setExpanded(True)
 
+    def _nest_result_graphs(self, *_):
+        """Show each result graph under the graph whose analysis made it, and every other item under its folder.
+        Only the tree rows move; the folders keep their items."""
+        if not hasattr(self, "_tree"):
+            return
+        parents = result_parents(self._project.root)
+        wanted = {}
+
+        def walk(folder):
+            for node in folder.children:
+                holder = parents.get(node.id, folder)
+                wanted.setdefault(holder.id, []).append(node.id)
+                if isinstance(node, Folder):
+                    walk(node)
+
+        walk(self._project.root)
+        items = self._tree_items
+        changed = []
+        for item in items.values():
+            node = item.data(0, Qt.UserRole)
+            if not isinstance(node, (Folder, Graph)):
+                continue
+            have = [item.child(i).data(0, Qt.UserRole).id for i in range(item.childCount())]
+            want = [i for i in wanted.get(node.id, []) if i in items]
+            if have != want:
+                changed.append((item, want))
+        if not changed:
+            return
+        # Rows taken out of the tree come back folded, and the current row would move to another one.
+        expanded = {i for i, item in items.items() if item.isExpanded()}
+        current = self._tree.currentItem()
+        selected = [item.data(0, Qt.UserRole).id for item in self._tree.selectedItems()]
+        self._tree.blockSignals(True)
+        try:
+            for item, _ in changed:
+                item.takeChildren()
+            for item, want in changed:
+                rows = [items[i] for i in want]
+                for row in rows:
+                    if row.parent() is not None:
+                        row.parent().removeChild(row)
+                item.addChildren(rows)
+                if isinstance(item.data(0, Qt.UserRole), Graph) and rows:
+                    expanded.add(item.data(0, Qt.UserRole).id)
+            for i in expanded:
+                if i in items:
+                    items[i].setExpanded(True)
+            if current is not None:
+                self._tree.setCurrentItem(current)
+            for i in selected:
+                if i in items:
+                    items[i].setSelected(True)
+        finally:
+            self._tree.blockSignals(False)
+        self._tree.viewport().update()
+
     def _add_tree_item(self, parent_item, node, index=None):
         item = QTreeWidgetItem([node.name])
         item.setIcon(0, self._tree_icon(node))
@@ -3028,7 +3223,8 @@ class MainWindow(QMainWindow):
         elif index is None:
             parent_item.addChild(item)
         else:
-            parent_item.insertChild(index, item)
+            # Result graphs shown under their graph leave fewer rows than the folder has items.
+            parent_item.insertChild(min(index, parent_item.childCount()), item)
         self._tree_items[node.id] = item
         return item
 
@@ -3062,11 +3258,12 @@ class MainWindow(QMainWindow):
         selected = self._selected_tree_nodes()
         selected_ids = {n.id for n in selected}
         links = []
+        parents = result_parents(self._project.root)
         for node in selected:
             if isinstance(node, Book):
                 linked = graphs_using_book(self._project, node)
             elif isinstance(node, Graph):
-                linked = books_used_by_graph(self._project, node)
+                linked = books_used_by_graph(self._project, node) + self._result_family(node, parents)
             else:
                 continue
             ids = [n.id for n in linked if n.id not in selected_ids]
@@ -3085,6 +3282,26 @@ class MainWindow(QMainWindow):
                 area.setTabIcon(area.indexOf(editor), theme.icon(self._icon_name(node)))
         work = self.target_folder()
         self._tree.set_marks(None if work is self._project.root else work.id, links)
+
+    def _result_family(self, graph, parents):
+        """The graphs an analysis chain joins to `graph`: the graphs whose analyses led to it, and the result
+        graphs made from it and from them."""
+        family, walk = [], parents.get(graph.id)
+        while walk is not None and walk not in family:
+            family.append(walk)
+            walk = parents.get(walk.id)
+        children = {}
+        for child_id, parent in parents.items():
+            children.setdefault(parent.id, []).append(child_id)
+        nodes = {n.id: n for n in iter_nodes(self._project.root)}
+        stack = list(children.get(graph.id, []))
+        while stack:
+            node = nodes.get(stack.pop())
+            if node is not None and node not in family and node is not graph:
+                family.append(node)
+                stack.extend(children.get(node.id, []))
+        ids = {n.id for n in family}
+        return [n for n in nodes.values() if n.id in ids]
 
     def next_name(self, label):
         return self._unique_name(label, {n.name for n in iter_nodes(self._project.root)})

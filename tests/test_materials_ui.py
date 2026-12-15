@@ -128,7 +128,8 @@ def test_undo_removes_the_result_and_the_project_keeps_the_record(window, tmp_pa
     window.project.root.children.append(g)
     src = analysis.graph_source(window.project, g)
     out = analysis.execute(window, "materials.modulus", src, params={"x1": 0.05, "x2": 0.15})
-    assert any(s.get("name", "").startswith("Fit modulus line") for s in g.settings["series"])
+    assert len(g.settings["series"]) == 1
+    assert any(s.get("name", "").startswith("Fit modulus line") for s in out.plot.settings["series"])
     record = g.settings["analyses"][0]
     assert record["op"] == "materials.modulus" and record["params"]["x1"] == 0.05
     path = tmp_path / "m.xyp"
@@ -168,18 +169,19 @@ def test_tensile_strength_and_toughness(window):
     assert item(out, "Toughness (MJ/m³)") == pytest.approx(np.trapezoid(STRESS, STRAIN / 100))
 
 
-def test_toughness_shades_the_area_under_the_curve_only_when_asked(window):
+def test_toughness_shades_the_area_under_the_curve_unless_turned_off(window):
     g = Graph("G", {"series": [{"book": "Book1", "sheet": "Sheet1", "x": "Strain", "y": "Stress",
                                 "x_id": col(window, "Strain").id, "y_id": col(window, "Stress").id,
                                 "kind": "line", "style": {}}]})
     window.project.root.children.append(g)
     src = analysis.graph_source(window.project, g)
     columns = len(window.sheet.columns)
-    analysis.execute(window, "materials.toughness", src)
-    assert len(g.settings["series"]) == 1 and len(window.sheet.columns) == columns
+    out = analysis.execute(window, "materials.toughness", src, params={"shade": False})
+    assert out.plot is None and len(window.sheet.columns) == columns
     window.undo_stack.undo()
-    analysis.execute(window, "materials.toughness", src, params={"shade": True})
-    area = g.settings["series"][-1]
+    out = analysis.execute(window, "materials.toughness", src)
+    assert len(g.settings["series"]) == 1
+    area = out.plot.settings["series"][-1]
     assert area["kind"] == "area" and area["name"] == "Toughness area of Stress"
     assert np.array_equal(col(window, "Stress_Area").values, STRESS)
     assert np.array_equal(col(window, "Stress_AreaX").values, STRAIN)

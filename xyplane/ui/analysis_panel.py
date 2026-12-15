@@ -15,15 +15,15 @@ import logging
 import time
 
 import numpy as np
-from PySide6.QtCore import QRectF, QSize, QTimer, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
+from PySide6.QtCore import QTimer, Qt
+from PySide6.QtGui import QColor, QFont, QFontMetrics
 from shiboken6 import isValid
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QScrollArea, QSizePolicy, QStyle,
-    QStyledItemDelegate, QVBoxLayout, QWidget,
+    QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QScrollArea, QSizePolicy, QStyledItemDelegate,
+    QVBoxLayout, QWidget,
 )
 
-from xyplane.model import Book, Graph
+from xyplane.model import Book, Folder, Graph
 from xyplane.plot.data import ColumnIndex
 from xyplane.ui import theme
 from xyplane.ui.analysis_core import (
@@ -34,7 +34,7 @@ from xyplane.ui.analysis_ops import OPS
 from xyplane.ui.graph import GraphEditor, hub_for
 from xyplane.ui.kit import (
     PANEL_EDGE_PX, SEMIBOLD, CheckBox, Dropdown, NumberField, PropertyRow, SectionGrid, StackedField, TextField,
-    accent_button, keep_panel_edge, push_button, scroll_gutter, slim_scroll_bar,
+    accent_button, keep_panel_edge, push_button,
 )
 from xyplane.ui.properties import ElidedLabel
 
@@ -57,40 +57,34 @@ NAME_ROLE = Qt.UserRole + 1
 STATE_ROLE = Qt.UserRole + 2
 
 
-class _RowDelegate(QStyledItemDelegate):
-    """One analysis as a 28 px box: its name on the left, its state on the right."""
+class _PickDelegate(QStyledItemDelegate):
+    """A row of the open Analysis list: the name on the left, its state in small gray on the right. The closed box
+    shows the name alone, in semibold, like the Selection box of Properties."""
 
-    def sizeHint(self, option, index):
-        return QSize(option.rect.width(), ROW_HEIGHT + ROW_GAP)
+    PAD = 8
+
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        option.text = ""
 
     def paint(self, p, option, index):
-        p.save()
-        p.setRenderHint(QPainter.Antialiasing)
-        on = bool(option.state & QStyle.State_Selected)
-        # The list spans the panel, so the rows draw the panel edge margins themselves.
-        right = scroll_gutter(self.parent())
-        rect = QRectF(option.rect.adjusted(PANEL_EDGE_PX, 0, -right, -ROW_GAP)).adjusted(0.5, 0.5, -0.5, -0.5)
-        p.setPen(QPen(QColor(theme.ACCENT if on else theme.LINE2), 1))
-        p.setBrush(QColor(theme.ACCENT_BG if on else theme.WORK))
-        p.drawRoundedRect(rect, 4, 4)
-        inner = rect.adjusted(8, 0, -8, 0)
-        base = QFont(option.font)
-        small = QFont(base)
+        super().paint(p, option, index)
+        rect = option.rect.adjusted(self.PAD, 0, -self.PAD, 0)
+        small = QFont(option.font)
         small.setPixelSize(11)
         small.setWeight(QFont.Weight.Normal)
         state = index.data(STATE_ROLE) or ""
+        p.save()
         p.setFont(small)
         p.setPen(QColor(theme.TEXT2))
-        p.drawText(inner, Qt.AlignVCenter | Qt.AlignRight, state)
-        state_w = QFontMetrics(small).horizontalAdvance(state)
-        big = QFont(base)
-        big.setPixelSize(12)
-        big.setWeight(SEMIBOLD if on else QFont.Weight.Normal)
-        p.setFont(big)
+        p.drawText(rect, Qt.AlignVCenter | Qt.AlignRight, state)
+        font = QFont(option.font)
+        font.setWeight(QFont.Weight.Normal)
+        p.setFont(font)
         p.setPen(QColor(theme.INK))
-        room = max(0, inner.width() - state_w - 8)
-        p.drawText(inner, Qt.AlignVCenter | Qt.AlignLeft,
-                   QFontMetrics(big).elidedText(index.data(NAME_ROLE) or "", Qt.ElideRight, int(room)))
+        room = max(0, rect.width() - QFontMetrics(small).horizontalAdvance(state) - self.PAD)
+        p.drawText(rect, Qt.AlignVCenter | Qt.AlignLeft,
+                   QFontMetrics(font).elidedText(index.data(NAME_ROLE) or "", Qt.ElideRight, room))
         p.restore()
 
 
@@ -209,7 +203,7 @@ class AnalysisPanel(QWidget):
         self._window, self._apply, self._status = window, apply, status
         self._home = host if host is not None else window
         self._disposed = False
-        self.owner = None
+        self.view = None
         self._draft = None
         self.current = None
         self._loading = False
@@ -236,23 +230,28 @@ class AnalysisPanel(QWidget):
         self.chips = None
         self.state_label = None
 
-        # The list and the form span the panel: their scroll bars sit in the right margin, and the content keeps
-        # PANEL_EDGE_PX from both edges with or without a bar.
+        # The form spans the panel: its scroll bar sits in the right margin, and the content keeps PANEL_EDGE_PX from
+        # both edges with or without a bar.
         root = QVBoxLayout(self)
-        root.setContentsMargins(0, 2, 0, 12)
+        root.setContentsMargins(0, 0, 0, 12)
         root.setSpacing(ROW_GAP)
-        self.list = QListWidget()
-        self.list.setObjectName("AnalysisRows")
-        self.list.setItemDelegate(_RowDelegate(self.list))
-        self.list.setFrameShape(QFrame.NoFrame)
-        self.list.setStyleSheet("QListWidget#AnalysisRows { background: transparent; border: 0; outline: 0; }")
-        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.list.setFocusPolicy(Qt.NoFocus)
-        slim_scroll_bar(self.list)
-        self.list.verticalScrollBar().rangeChanged.connect(lambda *_: self.list.viewport().update())
-        self.list.currentItemChanged.connect(self._on_item)
-        root.addWidget(self.list)
-        self.hint = QLabel("No analyses yet. Use the Analyze menu.")
+        # The analyses are picked in one box at the top, set off by a rule, as Selection is in Properties.
+        self.top = QFrame()
+        self.top.setObjectName("AnalysisTop")
+        self.top.setStyleSheet(f"QFrame#AnalysisTop {{ border: 0; border-bottom: 1px solid {theme.LINE}; }}")
+        top_layout = QVBoxLayout(self.top)
+        top_layout.setContentsMargins(PANEL_EDGE_PX, 8, PANEL_EDGE_PX, 10)
+        self.picker = Dropdown()
+        self.picker.setAccessibleName("Analysis")
+        font = QFont(self.picker.font())
+        font.setWeight(SEMIBOLD)
+        self.picker.setFont(font)
+        self.picker.setItemDelegate(_PickDelegate(self.picker))
+        self.picker.currentIndexChanged.connect(self._on_pick)
+        # The panel title already names the box, so it has no label of its own.
+        top_layout.addWidget(self.picker)
+        root.addWidget(self.top)
+        self.hint = QLabel("No analyses yet. Use the Analyze or Statistics menu.")
         self.hint.setObjectName("EmptyHint")
         self.hint.setAlignment(Qt.AlignCenter)
         self.hint.setWordWrap(True)
@@ -307,7 +306,40 @@ class AnalysisPanel(QWidget):
         self._overlay_editor = None
         if editor is not None and isValid(editor):
             editor.set_overlays([])
-        self.owner = None
+        self.view = None
+
+    # The panel lists the analyses of `view`, the item of its tab. A result graph also lists, first, the analysis of
+    # the graph that made it, so its settings can change from the result. `owner` holds the analysis now chosen.
+
+    @property
+    def owner(self):
+        return self._owner_for(self.current)
+
+    @owner.setter
+    def owner(self, value):
+        self.view = value
+
+    def source(self):
+        """(graph, record) of the analysis that made the result graph `view`, or None."""
+        view = self.view
+        if not isinstance(view, Graph):
+            return None
+        stack = [self._window.project.root]
+        while stack:
+            for node in stack.pop().children:
+                if isinstance(node, Folder):
+                    stack.append(node)
+                elif isinstance(node, Graph) and node is not view:
+                    for rec in node.settings.get("analyses", []):
+                        if (rec.get("outputs") or {}).get("graph") == view.id:
+                            return node, rec
+        return None
+
+    def _owner_for(self, record_id):
+        source = self.source() if record_id else None
+        if source is not None and source[1]["id"] == record_id:
+            return source[0]
+        return self.view
 
     def _routed(self, owner=_ANY_OWNER):
         """The panel that shows `owner`. A command reaches the panel of the main window only, so it goes to the
@@ -329,10 +361,10 @@ class AnalysisPanel(QWidget):
         self.set_owner(owner_of(self._home.own_editor()))
 
     def set_owner(self, owner):
-        if owner is not self.owner:
+        if owner is not self.view:
             if owner is not self._draft:
                 self._draft = None
-            self.owner = owner
+            self.view = owner
             self.current = None
         self._home.set_analysis_widget(self if owner is not None else None)
         self.refresh()
@@ -340,11 +372,14 @@ class AnalysisPanel(QWidget):
     # Records
 
     def records(self):
-        return records(self.owner) if self.owner is not None else []
+        own = records(self.view) if self.view is not None else []
+        source = self.source()
+        return ([source[1]] if source is not None else []) + own
 
     def record(self, record_id=None):
         record_id = record_id or self.current
-        return find_record(self.owner, record_id) if self.owner is not None and record_id else None
+        owner = self._owner_for(record_id)
+        return find_record(owner, record_id) if owner is not None and record_id else None
 
     def status(self, record):
         return self._status(self._window.project, record, ColumnIndex(self._window.project))
@@ -359,10 +394,11 @@ class AnalysisPanel(QWidget):
         target = self._routed(owner)
         if target is not self:
             return target.show_record(owner, record_id)
-        if owner is not self.owner:
+        source = self.source()
+        if owner is not self.view and not (source is not None and source[0] is owner and source[1]["id"] == record_id):
             if owner is not self._draft:
                 self._draft = None
-            self.owner = owner
+            self.view = owner
         self.current = record_id
         self._home.set_analysis_widget(self if owner is not None else None)
         self.refresh(force=True)
@@ -378,15 +414,15 @@ class AnalysisPanel(QWidget):
         self.show_record(self._draft, record["id"])
 
     def _series_signature(self):
-        if not isinstance(self.owner, Graph):
+        if not isinstance(self.view, Graph):
             return ()
         return tuple(
-            s.get("y_id") for s in self.owner.settings.get("series", [])
+            s.get("y_id") for s in self.view.settings.get("series", [])
             if isinstance(s, dict)
         )
 
     def _on_graph_changed(self, graph=None):
-        if graph is not None and graph is not self.owner:
+        if graph is not None and graph is not self.view and graph is not self.owner:
             return
         if self._busy:
             self._update_states()
@@ -409,7 +445,7 @@ class AnalysisPanel(QWidget):
         )
         series_sig = self._series_signature()
         sig = (
-            self.owner.id if self.owner is not None else None,
+            self.view.id if self.view is not None else None,
             self._draft is not None,
             self.current,
             statuses,
@@ -440,26 +476,28 @@ class AnalysisPanel(QWidget):
         self._last_recs = copy.deepcopy(recs)
         self._last_series_sig = series_sig
         self._loading = True
-        self.list.clear()
-        for rec, state_text in zip(recs, statuses):
-            item = QListWidgetItem()
-            item.setData(Qt.UserRole, rec["id"])
-            self._set_row_text(item, rec.get("name", ""), state_text)
-            self.list.addItem(item)
+        self.picker.clear()
+        source = self.source()
+        for row, (rec, state_text) in enumerate(zip(recs, statuses)):
+            name = rec.get("name", "")
+            self.picker.addItem(name, rec["id"])
+            if source is not None and rec is source[1]:
+                self.picker.setItemText(row, f"{name} (from {source[0].name})")
+                self.picker.setItemData(row, f"The analysis of {source[0].name} that made this graph", Qt.ToolTipRole)
+            self._set_row_state(row, state_text)
             if rec["id"] == self.current:
-                self.list.setCurrentItem(item)
+                self.picker.setCurrentIndex(row)
         self._loading = False
-        self.list.setFixedHeight(max(min(len(recs), 4) * (ROW_HEIGHT + ROW_GAP) - ROW_GAP, 0))
         self.hint.setVisible(not recs)
-        self.list.setVisible(bool(recs))
+        self.top.setVisible(bool(recs))
         self._scroll.setVisible(bool(recs))
         self._build_form()
         self._schedule_overlays()
 
-    def _on_item(self, item, _previous=None):
-        if self._loading or item is None:
+    def _on_pick(self, row):
+        if self._loading or row < 0:
             return
-        self.current = item.data(Qt.UserRole)
+        self.current = self.picker.itemData(row)
         self._build_form()
         self._schedule_overlays()
 
@@ -467,7 +505,7 @@ class AnalysisPanel(QWidget):
 
     def _graph_editor(self):
         editor = self._home.own_editor()
-        if isinstance(editor, GraphEditor) and self.owner is not None and editor.graph is self.owner:
+        if isinstance(editor, GraphEditor) and self.view is not None and editor.graph is self.view:
             return editor
         return None
 
@@ -534,7 +572,7 @@ class AnalysisPanel(QWidget):
     def _input_series(self, rec):
         """The index of the graph series drawn from the Y input of the record, or None."""
         y_id = (rec.get("inputs") or {}).get("y")
-        series = (getattr(self.owner, "settings", None) or {}).get("series", [])
+        series = (getattr(self.view, "settings", None) or {}).get("series", [])
         return next((i for i, s in enumerate(series) if isinstance(s, dict) and y_id and s.get("y_id") == y_id), None)
 
     def _x_ends(self, op, rec):
@@ -572,7 +610,7 @@ class AnalysisPanel(QWidget):
 
     def _chosen_overlays(self, rec):
         written = set(((rec.get("outputs") or {}).get("cols") or {}).values())
-        series = self.owner.settings.get("series", [])
+        series = self.view.settings.get("series", [])
         return [{"series": i, "width": CHOSEN_WIDTH_PT} for i, s in enumerate(series)
                 if isinstance(s, dict) and s.get("y_id") in written]
 
@@ -600,7 +638,7 @@ class AnalysisPanel(QWidget):
         x_col = chosen.get("x")
         # On a Double Y or panel graph the curve must use the axes of the series it was calculated from.
         y_id = getattr(chosen.get("y"), "id", None)
-        series = (getattr(self.owner, "settings", None) or {}).get("series", [])
+        series = (getattr(self.view, "settings", None) or {}).get("series", [])
         source = next((i for i, s in enumerate(series) if isinstance(s, dict) and y_id and s.get("y_id") == y_id),
                       None)
         out = []
@@ -626,22 +664,21 @@ class AnalysisPanel(QWidget):
     def _update_states(self):
         index = ColumnIndex(self._window.project)
         self._loading = True
-        for i in range(self.list.count()):
-            item = self.list.item(i)
-            rec = self.record(item.data(Qt.UserRole))
+        for row in range(self.picker.count()):
+            rec = self.record(self.picker.itemData(row))
             if rec is not None:
-                self._set_row_text(item, rec.get("name", ""), self._status(self._window.project, rec, index))
+                self._set_row_state(row, self._status(self._window.project, rec, index))
         self._loading = False
         current = self.record()
         if self.state_label is not None and current is not None:
             self.state_label.setText(self.status(current))
 
-    @staticmethod
-    def _set_row_text(item, name, state):
-        # The text stays "name  ·  state" for readers of the list; the row paints name and state apart.
-        item.setText(f"{name}  ·  {state}")
-        item.setData(NAME_ROLE, name)
-        item.setData(STATE_ROLE, state)
+    def _set_row_state(self, row, state):
+        # The open list paints the name and the state apart; the accessible text keeps both.
+        name = self.picker.itemText(row)
+        self.picker.setItemData(row, name, NAME_ROLE)
+        self.picker.setItemData(row, state, STATE_ROLE)
+        self.picker.setItemData(row, f"{name}  ·  {state}", Qt.AccessibleTextRole)
 
     # Form
 

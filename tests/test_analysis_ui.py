@@ -7,6 +7,7 @@ import copy
 
 import numpy as np
 import pytest
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QImage
 from PySide6.QtWidgets import QApplication
 
@@ -18,6 +19,7 @@ from xyplane import xypfile
 from xyplane.ui import analysis, graph, sheet, theme
 from xyplane.ui import analysis_panel as analysis_panel_mod
 from xyplane.ui import board as board_ui
+from xyplane.ui.kit import SEMIBOLD
 from xyplane.ui.mainwindow import MainWindow, iter_nodes
 
 X = np.arange(1.0, 11.0)
@@ -197,28 +199,33 @@ def test_smooth_note_names_the_method(window):
     assert column(window.sheet, "B_Smooth").comments == "5 pts SG smooth of B"
 
 
-def test_graph_source_adds_series(window):
+def test_graph_source_makes_a_result_graph_and_leaves_the_graph_alone(window):
     sh = window.sheet
     g = graph.create_graph(window, window.book, sh, [column(sh, "A"), column(sh, "D")], "line+symbol")
     assert len(g.settings["series"]) == 1
     src = analysis.source_from_window(window)
     assert src.graph is g and src.y is column(sh, "D") and src.x is column(sh, "A")
     out = analysis.execute(window, "fit.nl", src, params={"model": "ExpDec1"})
-    series = g.settings["series"]
-    assert len(series) == 2 and out.series == series[1:]
+    assert len(g.settings["series"]) == 1
+    child = out.plot
+    assert child is analysis.result_graph(window.project, g.settings["analyses"][0])
+    assert child.name.startswith(f"{g.name} · ") and window.parent_folder(child) is window.parent_folder(g)
+    series = child.settings["series"]
+    assert len(series) == 2 and series[0] == g.settings["series"][0] and out.series == series[1:]
+    assert "analyses" not in child.settings
     fit = resolve_series(ColumnIndex(window.project), series[1])
     assert fit.ycol is column(sh, "D_Fit") and fit.xcol is column(sh, "D_FitX")
     assert fit.y.max() == pytest.approx(DECAY.max(), rel=0.05)
-    names = [name for name, _ in window.open_item(g).targets()]
+    names = [name for name, _ in window.open_item(child).targets()]
     assert any("Series 2" in n for n in names)
     assert value_of(out.sheet, "Parameter", "t1", "Value") == pytest.approx(4.0, rel=1e-3)
 
 
 def test_same_x_curve_series_uses_the_input_x(window):
     sh = window.sheet
-    g = graph.create_graph(window, window.book, sh, [column(sh, "A"), column(sh, "B")], "line")
-    analysis.execute(window, "signal.smooth", analysis.source_from_window(window))
-    s = g.settings["series"][1]
+    graph.create_graph(window, window.book, sh, [column(sh, "A"), column(sh, "B")], "line")
+    out = analysis.execute(window, "signal.smooth", analysis.source_from_window(window))
+    s = out.plot.settings["series"][1]
     assert s["x_id"] == column(sh, "A").id and s["y"] == "B_Smooth"
 
 
@@ -226,15 +233,19 @@ def test_undo_and_redo_restore_book_and_graph(window):
     sh = window.sheet
     g = graph.create_graph(window, window.book, sh, [column(sh, "A"), column(sh, "D")], "line")
     stack = window.undo_stack
-    analysis.execute(window, "fit.nl", analysis.source_from_window(window), params={"model": "ExpDec1"})
-    assert len(window.book.sheets) == 2 and len(sh.columns) == 7 and len(g.settings["series"]) == 2
+    count = stack.count()
+    out = analysis.execute(window, "fit.nl", analysis.source_from_window(window), params={"model": "ExpDec1"})
+    child = out.plot
+    assert len(window.book.sheets) == 2 and len(sh.columns) == 7 and len(g.settings["series"]) == 1
+    assert child in list(iter_nodes(window.project.root)) and stack.count() == count + 1
     stack.undo()
     assert [s.name for s in window.book.sheets] == ["Sheet1"]
     assert [c.name for c in sh.columns] == ["A", "B", "C", "D", "G"]
-    assert len(g.settings["series"]) == 1
+    assert child not in list(iter_nodes(window.project.root)) and "analyses" not in g.settings
     stack.redo()
     assert [s.name for s in window.book.sheets] == ["Sheet1", f"{g.name} · Nonlinear Fit 1"]
-    assert len(sh.columns) == 7 and len(g.settings["series"]) == 2
+    assert len(sh.columns) == 7 and len(g.settings["series"]) == 1
+    assert child in list(iter_nodes(window.project.root)) and len(child.settings["series"]) == 2
 
 
 def test_open_sheet_editor_follows_the_result(window):
@@ -260,6 +271,11 @@ def test_failure_changes_nothing(window):
 
 # The ANALYSIS panel
 
+def row_text(panel, row):
+    """'name  ·  state' of one analysis of the Analysis box."""
+    return panel.picker.itemData(row, Qt.AccessibleTextRole)
+
+
 def decay_graph(window):
     sh = window.sheet
     return graph.create_graph(window, window.book, sh, [column(sh, "A"), column(sh, "D")], "line")
@@ -269,11 +285,11 @@ def test_menu_command_adds_a_preview_and_opens_the_panel(window):
     g = decay_graph(window)
     panel = window.analysis_panel
     assert not window.analysis_expanded
-    assert panel.hint.text() == "No analyses yet. Use the Analyze menu." and not panel.hint.isHidden()
+    assert panel.hint.text() == "No analyses yet. Use the Analyze or Statistics menu." and not panel.hint.isHidden()
     rec = analysis.run_command(window, analysis.OPS["fit.nl"])
     assert window.analysis_expanded and window._analysis.widget is panel
     assert panel.owner is g and panel.current == rec["id"] and panel.hint.isHidden()
-    assert panel.list.item(0).text() == "Nonlinear Fit 1  \u00b7  Preview"
+    assert row_text(panel, 0) == "Nonlinear Fit 1  \u00b7  Preview"
     assert len(window.book.sheets) == 1 and len(g.settings["series"]) == 1
     assert set(panel.inputs) == {"x", "y"} and set(panel.fields) == {"model", "npts"}
     assert rec["inputs"] == {"x": column(window.sheet, "A").id, "y": column(window.sheet, "D").id}
@@ -293,9 +309,12 @@ def test_apply_writes_and_revert_restores_the_applied_form(window):
     out = panel.apply()
     rec = panel.record()
     sh = window.sheet
-    assert panel.status(rec) == "Applied" and panel.list.item(0).text().endswith("Applied")
+    assert panel.status(rec) == "Applied" and row_text(panel, 0).endswith("Applied")
     assert column(sh, "D_Smooth").comments == "9 pts SG smooth of D"
-    assert len(g.settings["series"]) == 2 and out.series == g.settings["series"][1:]
+    child = analysis.result_graph(window.project, rec)
+    assert len(g.settings["series"]) == 1 and out.series == child.settings["series"][1:]
+    assert window.current_editor().graph is g
+    child.settings["series"][1]["style"] = {"linewidth": 4.0, "color": "#123456"}
     assert not panel.place.isEnabled()
     panel.fields["npts"][1].setValue(7)
     assert panel.status(panel.record()) == "Changed"
@@ -305,7 +324,10 @@ def test_apply_writes_and_revert_restores_the_applied_form(window):
     panel.fields["npts"][1].setValue(7)
     panel.apply()
     assert column(sh, "D_Smooth").id == smooth_id and column(sh, "D_Smooth").comments == "7 pts SG smooth of D"
-    assert len(g.settings["series"]) == 2 and len(sh.columns) == 6
+    assert len(g.settings["series"]) == 1 and len(sh.columns) == 6
+    # Applying again updates the same result graph and keeps the style given to it there.
+    assert analysis.result_graph(window.project, panel.record()) is child and len(child.settings["series"]) == 2
+    assert child.settings["series"][1]["style"]["color"] == "#123456"
     assert list(column(sh, "D_Smooth").values) == pytest.approx(calc_analysis.smooth(X, DECAY, "sg", 7, 2, "none", False, 50.0))
     window.undo_stack.undo()
     assert column(sh, "D_Smooth").comments == "9 pts SG smooth of D"
@@ -345,7 +367,8 @@ def test_input_edit_recalculates_the_result_in_one_undo_step(window):
     new = column(sh, "D_Smooth").values.copy()
     assert column(sh, "D_Smooth").id == smooth_id and not np.allclose(new, old)
     assert list(new) == pytest.approx(smooth_of(sh, "D"))
-    assert len(g.settings["series"]) == 2
+    assert len(g.settings["series"]) == 1
+    assert len(analysis.result_graph(window.project, rec).settings["series"]) == 2
     stack.undo()
     assert stack.index() == count
     assert column(sh, "D").values[2] == pytest.approx(DECAY[2])
@@ -532,9 +555,9 @@ def test_panel_follows_the_current_tab(window):
     g = decay_graph(window)
     panel = window.analysis_panel
     analysis.execute(window, "signal.smooth", analysis.source_from_window(window))
-    assert panel.owner is g and panel.list.count() == 1 and window._analysis.widget is panel
+    assert panel.owner is g and panel.picker.count() == 1 and window._analysis.widget is panel
     window.open_item(window.book)
-    assert panel.owner is window.book and panel.list.count() == 0 and not panel.hint.isHidden()
+    assert panel.owner is window.book and panel.picker.count() == 0 and not panel.hint.isHidden()
     analysis.execute(window, "stats.describe", analysis.source_from_window(window))
     assert [r["name"] for r in panel.records()] == ["Descriptive Statistics 1"]
     window.open_item(g)
@@ -580,7 +603,7 @@ def test_overlay_goes_away_on_apply_revert_remove_and_tab_change(window):
     analysis.run_command(window, analysis.OPS["signal.smooth"])
     assert preview_curves(ed)
     panel.apply()
-    assert preview_curves(ed) == [] and len(g.settings["series"]) == 2
+    assert preview_curves(ed) == [] and len(g.settings["series"]) == 1
     panel.fields["npts"][1].setValue(7)
     assert len(preview_curves(ed)) == 1
     panel.revert()
@@ -595,18 +618,29 @@ def test_overlay_goes_away_on_apply_revert_remove_and_tab_change(window):
     assert ed.overlays == []
 
 
-def test_chosen_analysis_curve_is_drawn_at_3_pt(window):
+def test_each_applied_analysis_gets_its_own_result_graph(window):
     g = decay_graph(window)
-    ed = graph_editor(window)
     rec = analysis.run_command(window, analysis.OPS["signal.smooth"])
     window.analysis_panel.apply()
     other = analysis.run_command(window, analysis.OPS["signal.smooth"])
     window.analysis_panel.apply()
-    ids = [s["y_id"] for s in g.settings["series"]]
+    first, second = (analysis.result_graph(window.project, r) for r in g.settings["analyses"])
+    assert first is not second and len(g.settings["series"]) == 1
+    assert [s["y"] for s in first.settings["series"]] == ["D", "D_Smooth"]
+    assert [s["y"] for s in second.settings["series"]] == ["D", "D_Smooth2"]
+    assert (first.name, second.name) == (f"{g.name} · {rec['name']}", f"{g.name} · {other['name']}")
+
+
+def test_chosen_analysis_curve_is_drawn_at_3_pt(window):
+    # Results applied by earlier versions sit on the analysed graph; choosing their analysis marks them.
+    g = decay_graph(window)
+    ed = graph_editor(window)
+    rec = analysis.run_command(window, analysis.OPS["signal.smooth"])
+    window.analysis_panel.apply()
+    child = analysis.result_graph(window.project, g.settings["analyses"][0])
+    g.settings["series"].append(copy.deepcopy(child.settings["series"][1]))
     window.analysis_panel.select(rec["id"])
     assert ed.overlays == [{"series": 1, "width": 3.0}]
-    window.analysis_panel.select(other["id"])
-    assert ed.overlays == [{"series": 2, "width": 3.0}] and len(ids) == 3
 
 
 def test_export_and_copy_have_no_overlay(window, tmp_path):
@@ -637,6 +671,8 @@ def test_show_on_graph_off_writes_columns_only(window):
     panel.apply()
     assert len(g.settings["series"]) == 1 and "D_Smooth" in [c.name for c in window.sheet.columns]
     assert panel.status(panel.record()) == "Applied"
+    assert analysis.result_graph(window.project, panel.record()) is None
+    assert sum(isinstance(n, Graph) for n in iter_nodes(window.project.root)) == 1
 
 
 def test_analysis_list_survives_the_xyp_file(window, tmp_path):
@@ -647,7 +683,7 @@ def test_analysis_list_survives_the_xyp_file(window, tmp_path):
     path = tmp_path / "project.xyp"
     xypfile.save(window.project, path)
     project = xypfile.load(path)
-    g2 = next(n for n in iter_nodes(project.root) if isinstance(n, Graph))
+    g2 = next(n for n in iter_nodes(project.root) if isinstance(n, Graph) and n.id == g.id)
     w2 = MainWindow(project)
     try:
         sheet.install(w2)
@@ -657,14 +693,16 @@ def test_analysis_list_survives_the_xyp_file(window, tmp_path):
         panel = w2.analysis_panel
         assert [r["name"] for r in panel.records()] == ["Nonlinear Fit 1", "Smooth 1"]
         assert [panel.status(r) for r in panel.records()] == ["Applied", "Preview"]
-        assert panel.list.count() == 2
+        assert panel.picker.count() == 2
         sh2 = next(n for n in iter_nodes(project.root) if isinstance(n, Book)).sheets[0]
         next(c for c in sh2.columns if c.name == "D").values = DECAY * 1.5
         panel.refresh()
-        assert panel.list.item(0).text() == "Nonlinear Fit 1  \u00b7  Changed"
+        assert row_text(panel, 0) == "Nonlinear Fit 1  \u00b7  Changed"
         panel.select(panel.records()[0]["id"])
         assert panel.apply() is not None
-        assert len(g2.settings["series"]) == 2
+        child = analysis.result_graph(project, panel.records()[0])
+        assert len(g2.settings["series"]) == 1 and len(child.settings["series"]) == 2
+        assert sum(isinstance(n, Graph) for n in iter_nodes(project.root)) == 2
         fit = next(c for c in sh2.columns if c.name == "D_Fit")
         assert fit.values.max() == pytest.approx(DECAY.max() * 1.5, rel=0.05)
         assert panel.status(panel.records()[0]) == "Applied"
@@ -690,7 +728,7 @@ def test_book_analysis_survives_the_xyp_file(window, tmp_path):
         assert panel.owner is book2 and [panel.status(r) for r in panel.records()] == ["Applied"]
         next(c for c in book2.sheets[0].columns if c.name == "B").values = Y * 2
         panel.refresh()
-        assert panel.list.item(0).text() == "Smooth 1  ·  Changed"
+        assert row_text(panel, 0) == "Smooth 1  ·  Changed"
         assert panel.apply() is not None and panel.status(panel.record()) == "Applied"
     finally:
         w2.setWindowModified(False)
@@ -711,6 +749,25 @@ def test_every_form_opens_with_its_defaults(window):
     assert len(panel.records()) == len(analysis.OPS)
 
 
+def test_analyses_are_picked_in_a_box_set_off_from_the_panel_title(window):
+    decay_graph(window)
+    window.show()
+    window.expand_analysis(True)
+    panel = window.analysis_panel
+    assert panel.top.isHidden() and not panel.hint.isHidden()
+    analysis.run_command(window, analysis.OPS["signal.smooth"])
+    first = panel.current
+    analysis.run_command(window, analysis.OPS["signal.smooth"])
+    QApplication.processEvents()
+    assert not panel.top.isHidden() and panel.picker.count() == 2
+    assert panel.picker.currentText() == "Smooth 2" and panel.picker.font().weight() == SEMIBOLD
+    # The box sits 8 px under the panel title with no label of its own, and a rule sets it off from the form.
+    assert panel.picker.mapTo(panel, QPoint(0, 0)).y() == 8
+    assert panel._scroll.geometry().top() >= panel.top.geometry().bottom()
+    panel.picker.setCurrentIndex(0)
+    assert panel.current == first and panel.state_label.text() == "Preview"
+
+
 def test_form_is_laid_out_as_rows_chips_and_one_section(window):
     decay_graph(window)
     window.show()
@@ -724,11 +781,10 @@ def test_form_is_laid_out_as_rows_chips_and_one_section(window):
     panel.fields["npts"][1].setValue(9)
     assert panel.chips.current_label() == "Method"  # an edit keeps the chosen section
     assert panel.state_label.text() == "Preview"
-    item = panel.list.item(0)
-    assert item.data(analysis_panel_mod.NAME_ROLE) == "Smooth 1" and item.data(analysis_panel_mod.STATE_ROLE) == "Preview"
-    assert panel.list.height() == analysis_panel_mod.ROW_HEIGHT
+    assert panel.picker.itemData(0, analysis_panel_mod.NAME_ROLE) == "Smooth 1"
+    assert panel.picker.itemData(0, analysis_panel_mod.STATE_ROLE) == "Preview"
     assert panel.apply() is not None
-    assert panel.state_label.text() == "Applied" and panel.list.item(0).text().endswith("Applied")
+    assert panel.state_label.text() == "Applied" and row_text(panel, 0).endswith("Applied")
     widths = {b.width() for b in panel.chips.buttons()}
     assert max(widths) - min(widths) <= 1
     QApplication.processEvents()
@@ -769,7 +825,7 @@ def test_deleted_input_column_is_reported(window):
     panel = window.analysis_panel
     window.sheet.columns.remove(column(window.sheet, "A"))
     panel.refresh()
-    assert panel.list.item(0).text().endswith("Input missing")
+    assert row_text(panel, 0).endswith("Input missing")
     assert panel.apply() is None and "no longer exists" in panel.error.text()
 
 
@@ -877,7 +933,7 @@ def test_graph_analysis_record_undoes_with_other_graph_edits(window):
     stack.redo()
     stack.redo()
     assert names(g) == ["Nonlinear Fit 1"] and g.settings["title"] == "T1"
-    assert window.analysis_panel.list.count() == 1
+    assert window.analysis_panel.picker.count() == 1
 
 
 def test_remove_and_edit_are_undo_steps(window):
@@ -891,9 +947,9 @@ def test_remove_and_edit_are_undo_steps(window):
     panel.fields["npts"][1].setValue(9)
     assert stack.count() == count + 1 and g.settings["analyses"][0]["params"]["npts"] == 9
     panel.remove()
-    assert names(g) == [] and panel.list.count() == 0
+    assert names(g) == [] and panel.picker.count() == 0
     stack.undo()
-    assert g.settings["analyses"][0]["params"]["npts"] == 9 and panel.list.count() == 1
+    assert g.settings["analyses"][0]["params"]["npts"] == 9 and panel.picker.count() == 1
     stack.undo()
     assert g.settings["analyses"][0]["params"]["npts"] == 5
     assert panel.fields["npts"][1].value() == 5
@@ -929,9 +985,9 @@ def test_book_analysis_records_undo(window):
     panel.fields["npts"][1].setValue(9)
     assert stack.count() == count + 1 and window.book.meta["analyses"][0]["params"]["npts"] == 9
     panel.remove()
-    assert window.book.meta["analyses"] == [] and panel.list.count() == 0
+    assert window.book.meta["analyses"] == [] and panel.picker.count() == 0
     stack.undo()
-    assert window.book.meta["analyses"][0]["params"]["npts"] == 9 and panel.list.count() == 1
+    assert window.book.meta["analyses"][0]["params"]["npts"] == 9 and panel.picker.count() == 1
     stack.undo()
     assert window.book.meta["analyses"][0]["params"]["npts"] == 5
     stack.undo()
@@ -1424,21 +1480,152 @@ def test_show_on_graph_toggle_is_one_undo_step(window):
     panel, stack = window.analysis_panel, window.undo_stack
     analysis.run_command(window, analysis.OPS["signal.smooth"])
     panel.apply()
-    assert len(g.settings["series"]) == 2
+    child = analysis.result_graph(window.project, panel.record())
+    assert len(child.settings["series"]) == 2
     count = stack.count()
     panel.show_box.setChecked(False)
-    assert len(g.settings["series"]) == 1 and stack.count() == count + 1
+    assert len(child.settings["series"]) == 1 and stack.count() == count + 1
+    assert child in list(iter_nodes(window.project.root)) and len(g.settings["series"]) == 1
     assert "D_Smooth" in [c.name for c in window.sheet.columns]
     assert panel.record()["show"] is False and panel.status(panel.record()) == "Applied"
     panel.show_box.setChecked(True)
-    assert len(g.settings["series"]) == 2 and stack.count() == count + 2
-    assert g.settings["series"][1]["y"] == "D_Smooth"
+    assert len(child.settings["series"]) == 2 and stack.count() == count + 2
+    assert child.settings["series"][1]["y"] == "D_Smooth"
     stack.undo()
-    assert len(g.settings["series"]) == 1 and panel.record()["show"] is False
+    assert len(child.settings["series"]) == 1 and panel.record()["show"] is False
     stack.undo()
-    assert len(g.settings["series"]) == 2 and panel.record()["show"] is True
+    assert len(child.settings["series"]) == 2 and panel.record()["show"] is True
     stack.redo()
-    assert len(g.settings["series"]) == 1
+    assert len(child.settings["series"]) == 1 and len(g.settings["series"]) == 1
+
+
+def test_show_on_graph_after_an_apply_without_it_makes_the_result_graph(window):
+    g = decay_graph(window)
+    panel, stack = window.analysis_panel, window.undo_stack
+    analysis.run_command(window, analysis.OPS["signal.smooth"])
+    panel.show_box.setChecked(False)
+    panel.apply()
+    assert analysis.result_graph(window.project, panel.record()) is None
+    count = stack.count()
+    panel.show_box.setChecked(True)
+    child = analysis.result_graph(window.project, panel.record())
+    assert child is not None and [s["y"] for s in child.settings["series"]] == ["D", "D_Smooth"]
+    assert stack.count() == count + 1 and len(g.settings["series"]) == 1
+    stack.undo()
+    assert child not in list(iter_nodes(window.project.root))
+    assert analysis.result_graph(window.project, panel.record()) is None
+
+
+def test_result_graph_panel_shows_and_changes_the_analysis_that_made_it(window):
+    g = decay_graph(window)
+    panel = window.analysis_panel
+    analysis.run_command(window, analysis.OPS["signal.smooth"])
+    panel.apply()
+    rec = panel.record()
+    child = analysis.result_graph(window.project, rec)
+    ed = window.open_item(child)
+    assert panel.view is child and panel.owner is g and panel.record() is rec
+    assert panel.picker.itemData(0, analysis_panel_mod.NAME_ROLE) == f"{rec['name']} (from {g.name})"
+    assert ed.overlays == [{"series": 1, "width": 3.0}]
+    panel.fields["npts"][1].setValue(9)
+    assert preview_curves(ed) and panel.status(panel.record()) == "Changed"
+    panel.apply()
+    rec = panel.record()
+    assert window.current_editor() is ed and len(g.settings["series"]) == 1
+    assert column(window.sheet, "D_Smooth").comments == "9 pts SG smooth of D"
+    assert analysis.result_graph(window.project, rec) is child and len(child.settings["series"]) == 2
+    # An analysis of the result graph itself comes after the one that made it.
+    own = analysis.run_command(window, analysis.OPS["signal.smooth"])
+    assert [r["id"] for r in panel.records()] == [rec["id"], own["id"]] and panel.owner is child
+    assert own in child.settings["analyses"] and len(g.settings["analyses"]) == 1
+    panel.select(rec["id"])
+    panel.remove()
+    assert [r["id"] for r in panel.records()] == [own["id"]] and not g.settings.get("analyses")
+
+
+def _tree_parent(window, node):
+    parent = window._tree_items[node.id].parent()
+    return parent.data(0, Qt.UserRole) if parent is not None else None
+
+
+def test_result_graph_sits_under_its_graph_in_the_tree(window):
+    g = decay_graph(window)
+    panel, stack = window.analysis_panel, window.undo_stack
+    analysis.run_command(window, analysis.OPS["signal.smooth"])
+    panel.apply()
+    child = analysis.result_graph(window.project, panel.record())
+    folder = window.parent_folder(g)
+    assert window.parent_folder(child) is folder and _tree_parent(window, child) is g
+    assert window._tree_items[g.id].isExpanded() and window.folder_of(child) is folder
+    assert window._tree.drop_folder(window._tree.visualItemRect(window._tree_items[child.id]).center()) is folder
+    panel.remove()
+    assert _tree_parent(window, child) is folder and child in list(iter_nodes(window.project.root))
+    stack.undo()
+    assert _tree_parent(window, child) is g
+    window.push_remove_nodes([g])
+    assert _tree_parent(window, child) is folder
+    stack.undo()
+    assert _tree_parent(window, child) is g
+
+
+def test_tree_links_a_result_graph_to_its_books_and_graphs(window):
+    g = decay_graph(window)
+    analysis.execute(window, "signal.smooth", analysis.source_from_window(window))
+    child = analysis.result_graph(window.project, g.settings["analyses"][0])
+    window.open_item(child)
+    window.open_item(g)
+    analysis.execute(window, "signal.smooth", analysis.source_from_window(window))
+    other = analysis.result_graph(window.project, g.settings["analyses"][1])
+    tree = window._tree
+    tree.setCurrentItem(window._tree_items[child.id])
+    assert tree.links == [(child.id, [window.book.id, g.id])]
+    tree.setCurrentItem(window._tree_items[g.id])
+    assert tree.links == [(g.id, [window.book.id, child.id, other.id])]
+
+
+def test_graph_fold_arrow_sits_after_the_name(window):
+    from PySide6.QtTest import QTest
+    g = decay_graph(window)
+    analysis.execute(window, "signal.smooth", analysis.source_from_window(window))
+    window.show()
+    QApplication.processEvents()
+    tree, item = window._tree, window._tree_items[g.id]
+    assert tree.arrow_after_name(item) and item.isExpanded()
+    arrow = tree.name_arrow_rect(item)
+    name = tree.text_rect(item)
+    assert arrow.left() == name.left() + tree.fontMetrics().horizontalAdvance(g.name) + tree.NAME_ARROW_GAP
+    QTest.mouseClick(tree.viewport(), Qt.LeftButton, pos=arrow.center())
+    assert not item.isExpanded()
+    QTest.mouseDClick(tree.viewport(), Qt.LeftButton, pos=arrow.center())
+    assert tree.state() != tree.State.EditingState
+    folded = item.isExpanded()
+    QTest.mouseClick(tree.viewport(), Qt.LeftButton, pos=tree.icon_rect(item).center() - QPoint(14, 0))
+    assert tree.currentItem() is item and item.isExpanded() == folded
+    item.setText(0, "A long graph name that does not fit in the tree")
+    assert tree.shown_name(item).endswith("…") and tree.name_arrow_rect(item).right() <= name.right()
+
+
+def test_result_graph_moves_with_its_graph_and_not_alone(window):
+    g = decay_graph(window)
+    analysis.execute(window, "signal.smooth", analysis.source_from_window(window))
+    child = analysis.result_graph(window.project, g.settings["analyses"][0])
+    other = Folder("Other")
+    window.push_add_nodes([other], "Add folder", folder=window.project.root)
+    assert not window._tree.can_move([child.id], other)
+    assert window.push_move_nodes([child], other) == []
+    assert window._tree.can_move([g.id, child.id], other)
+    window.push_move_nodes([g], other)
+    assert window.parent_folder(g) is other and window.parent_folder(child) is other
+    assert _tree_parent(window, child) is g
+    window.undo_stack.undo()
+    assert window.parent_folder(child) is window.parent_folder(g) is not other and _tree_parent(window, child) is g
+
+
+def test_table_only_analysis_of_a_graph_makes_no_result_graph(window):
+    g = decay_graph(window)
+    out = analysis.execute(window, "stats.describe", analysis.source_from_window(window))
+    assert out.plot is None and out.sheet is not None
+    assert [n for n in iter_nodes(window.project.root) if isinstance(n, Graph)] == [g]
 
 
 def test_overlay_preview_is_skipped_for_ops_without_curves(window, monkeypatch):
@@ -1539,7 +1726,7 @@ def test_detached_graph_has_its_own_analysis_panel(window):
     assert win.analysis.widget is panel and win.analysis.collapsed
     rec = analysis.run_command(window, analysis.OPS["fit.nl"])
     assert not window.analysis_expanded and not win.analysis.collapsed
-    assert panel.current == rec["id"] and panel.list.count() == 1
+    assert panel.current == rec["id"] and panel.picker.count() == 1
     assert [o for o in editor.overlays if "series" not in o]
     # The form of the detached panel works on the detached editor.
     panel.apply_button.click()

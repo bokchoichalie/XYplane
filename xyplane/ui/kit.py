@@ -181,7 +181,12 @@ class KitButton(TipButton):
 
     def _content_width(self):
         look = self._look
-        width = QFontMetrics(self._text_font()).horizontalAdvance(self.text()) if self.text() else 0
+        # A checkable button is sized for the wider of its two weights, so choosing it neither clips its text
+        # nor changes its width.
+        weights = {look.weight, look.on_weight} if self.isCheckable() and look.on_weight is not None else {
+            self._weight()}
+        width = max(QFontMetrics(_font(self.font(), look.px, w)).horizontalAdvance(self.text())
+                    for w in weights) if self.text() else 0
         if self._has_icon():
             width += look.icon + (look.gap if self.text() else 0)
         return width

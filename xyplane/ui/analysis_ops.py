@@ -1555,7 +1555,7 @@ _OPS = (
        _SS_FIELDS + (Field("out_unit", "Result unit", "choice", "MPa", _STRENGTH_UNITS),),
        tables=True, tip="Highest stress of the curve, and the strain and stress at its last point"),
     Op("materials.toughness", "Toughness", ("Analyze", "Materials"), "Toughness", _run_toughness, _SS_INPUTS,
-       _SS_FIELDS + (Field("shade", "Shade the area", "bool", False,
+       _SS_FIELDS + (Field("shade", "Shade the area", "bool", True,
                            tip="Add the area under the curve to the graph as a filled series"),),
        tables=True, curves=True, tip="Area under the whole stress-strain curve, in MJ/m³"),
 )
