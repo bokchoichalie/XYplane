@@ -2,6 +2,23 @@
 
 All notable changes to XYplane are documented in this file.
 
+## [0.3.1] - 2026-12-15
+
+### Added
+- **Result graphs**: an analysis of a graph leaves the graph unchanged and makes a result graph with the original curves and the result. It sits under its graph in the project tree and moves with it. Its Analysis & Statistics panel shows the analysis that made it.
+- Link lines in the project tree also join a graph to the graphs made from it.
+
+### Changed
+- The analysis panel is titled **Analysis & Statistics** and picks analyses in one box, like Properties Selection.
+- Toughness shades the area under the curve by default; turn **Shade the area** off for the table only.
+- Project tree indent is 8 px; a graph's fold arrow sits after its name.
+- Selected book cells are a flat fill, and clicking a cell no longer tints the whole column.
+
+### Fixed
+- Sheet tab names no longer cut off when the tab is chosen.
+- The top line of the current tab stays straight to both ends.
+- Menus and toolbar icons sit in the middle of their rows.
+
 ## [0.3.0] - 2026-12-15
 
 ### Added

@@ -4,7 +4,7 @@
 
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](LICENSE)
 [![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6.svg)](https://github.com/bokchoichalie/XYplane/releases)
-[![Release: v0.3.0](https://img.shields.io/badge/Release-v0.3.0-0992AA.svg)](https://github.com/bokchoichalie/XYplane/releases)
+[![Release: v0.3.1](https://img.shields.io/badge/Release-v0.3.1-0992AA.svg)](https://github.com/bokchoichalie/XYplane/releases)
 [![CI](https://github.com/bokchoichalie/XYplane/actions/workflows/ci.yml/badge.svg)](https://github.com/bokchoichalie/XYplane/actions/workflows/ci.yml)
 
 XYplane is a Windows desktop program for publication-ready scientific graphing and data analysis, built with Python and Qt (PySide6).
@@ -21,9 +21,9 @@ Project website & guide: **https://bokchoichalie.github.io/XYplane/**
 
 Download the latest release from [GitHub Releases](https://github.com/bokchoichalie/XYplane/releases):
 
-- **Windows Installer (`XYplane-0.3.0-Setup.exe`, recommended)**: Choose install folder, create Start Menu / Desktop shortcuts, associate `.xyp` project files for double-click opening, and uninstall cleanly via Windows Apps & Features.
-- **Portable Archive (`XYplane-0.3.0-win64.zip`)**: Extract and run `XYplane.exe` with no installation required.
-- **Checksums (`SHA256SUMS.txt`)**: Verify file integrity with `(Get-FileHash .\XYplane-0.3.0-Setup.exe -Algorithm SHA256).Hash`.
+- **Windows Installer (`XYplane-0.3.1-Setup.exe`, recommended)**: Choose install folder, create Start Menu / Desktop shortcuts, associate `.xyp` project files for double-click opening, and uninstall cleanly via Windows Apps & Features.
+- **Portable Archive (`XYplane-0.3.1-win64.zip`)**: Extract and run `XYplane.exe` with no installation required.
+- **Checksums (`SHA256SUMS.txt`)**: Verify file integrity with `(Get-FileHash .\XYplane-0.3.1-Setup.exe -Algorithm SHA256).Hash`.
 
 > **Windows SmartScreen note**: Early open-source builds are unsigned. If SmartScreen shows *"Windows protected your PC"*, click **More info → Run anyway** (or verify `SHA256SUMS.txt` against the GitHub Actions release build).
 
