@@ -15,7 +15,7 @@ import logging
 import time
 
 import numpy as np
-from PySide6.QtCore import QTimer, Qt
+from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics
 from shiboken6 import isValid
 from PySide6.QtWidgets import (
@@ -47,6 +47,7 @@ CHOSEN_WIDTH_PT = 3.0
 PREVIEW_SLOW_S = 0.05
 PREVIEW_DELAY_MS = 150
 
+EMPTY_HINT = "No analyses yet. Use the Analyze or Statistics menu."
 ROW_NUMBER = "(row number)"
 NO_COLUMN = "(none)"
 PLACES = (("columns", "This sheet"), ("sheet", "New sheet"))
@@ -196,12 +197,20 @@ def _change_signal(field, w):
 
 
 class AnalysisPanel(QWidget):
-    def __init__(self, window, apply, status, host=None):
+    # The section shown, or the step buttons it has, changed.
+    step_changed = Signal()
+
+    def __init__(self, window, apply, status, host=None, embedded=False):
         """`host` is the window that shows the panel: the main window, or a detached window with one editor.
-        The project and the undo stack always come from `window`."""
+        The project and the undo stack always come from `window`. An `embedded` panel shows one analysis in a
+        dialog that has its own step buttons, so it hides its list of analyses and its buttons."""
         super().__init__()
         self._window, self._apply, self._status = window, apply, status
         self._home = host if host is not None else window
+        self.embedded = embedded
+        # (owner, text): while the analyses of that owner are being set up somewhere else, the text takes the place
+        # of the form. Other owners show as usual.
+        self.elsewhere = None
         self._disposed = False
         self.view = None
         self._draft = None
@@ -226,6 +235,11 @@ class AnalysisPanel(QWidget):
 
         self._section_name = ""
         self._pages = []
+        self._page_index = 0
+        # The furthest step reached by each analysis that has not been applied yet.
+        self._reached = {}
+        self.stepping = False
+        self.step_label = self.back_button = self.next_button = None
         self._param_rows = {}
         self.chips = None
         self.state_label = None
@@ -251,7 +265,7 @@ class AnalysisPanel(QWidget):
         # The panel title already names the box, so it has no label of its own.
         top_layout.addWidget(self.picker)
         root.addWidget(self.top)
-        self.hint = QLabel("No analyses yet. Use the Analyze or Statistics menu.")
+        self.hint = QLabel(EMPTY_HINT)
         self.hint.setObjectName("EmptyHint")
         self.hint.setAlignment(Qt.AlignCenter)
         self.hint.setWordWrap(True)
@@ -282,9 +296,9 @@ class AnalysisPanel(QWidget):
 
     # Following the window
 
-    def clone_for(self, host):
+    def clone_for(self, host, embedded=False):
         """A panel of its own for the detached window `host`; the two panels share nothing but the project."""
-        return AnalysisPanel(self._window, self._apply, self._status, host)
+        return AnalysisPanel(self._window, self._apply, self._status, host, embedded)
 
     def dispose(self):
         """Retire a panel of a detached window: stop listening and take the overlays off its editor."""
@@ -320,7 +334,8 @@ class AnalysisPanel(QWidget):
         self.view = value
 
     def source(self):
-        """(graph, record) of the analysis that made the result graph `view`, or None."""
+        """(owner, record) of the analysis that made the result graph `view`, or None. The owner is the graph or
+        book the analysis belongs to."""
         view = self.view
         if not isinstance(view, Graph):
             return None
@@ -329,8 +344,8 @@ class AnalysisPanel(QWidget):
             for node in stack.pop().children:
                 if isinstance(node, Folder):
                     stack.append(node)
-                elif isinstance(node, Graph) and node is not view:
-                    for rec in node.settings.get("analyses", []):
+                elif isinstance(node, (Graph, Book)) and node is not view:
+                    for rec in records(node):
                         if (rec.get("outputs") or {}).get("graph") == view.id:
                             return node, rec
         return None
@@ -460,6 +475,11 @@ class AnalysisPanel(QWidget):
         self._last_recs = copy.deepcopy(recs)
         self._last_series_sig = series_sig
 
+    def set_elsewhere(self, text):
+        """Show `text` in place of the form of the current owner, or the form again when `text` is None."""
+        self.elsewhere = None if text is None else (self.owner, text)
+        self.refresh(force=True)
+
     def refresh(self, *_, force=False):
         """Show the analyses of the owner again, with their current states, and rebuild the form."""
         if self._busy:
@@ -488,9 +508,12 @@ class AnalysisPanel(QWidget):
             if rec["id"] == self.current:
                 self.picker.setCurrentIndex(row)
         self._loading = False
-        self.hint.setVisible(not recs)
-        self.top.setVisible(bool(recs))
-        self._scroll.setVisible(bool(recs))
+        away = self.elsewhere[1] if self.elsewhere is not None and self.elsewhere[0] is self.owner else None
+        shown = bool(recs) and away is None
+        self.hint.setText(away or EMPTY_HINT)
+        self.hint.setVisible(not shown)
+        self.top.setVisible(shown and not self.embedded)
+        self._scroll.setVisible(shown)
         self._build_form()
         self._schedule_overlays()
 
@@ -719,9 +742,83 @@ class AnalysisPanel(QWidget):
     def _show_page(self, index):
         for n, page in enumerate(self._pages):
             page.setVisible(n == index)
+        self._page_index = index
         if self.chips is not None:
             self.chips.set_current(index)
             self._section_name = self.chips.labels()[index]
+        self._update_steps()
+
+    def show_step(self, index):
+        """Show section `index` of the form, with the step buttons it has there."""
+        self._show_page(index)
+
+    def step_position(self):
+        """(index, count) of the section shown among the sections of the form."""
+        return self._page_index, len(self._pages)
+
+    def carry_steps(self, other):
+        """Take over how far `other` got with its analysis and the section it shows."""
+        for record_id, reached in other._reached.items():
+            self._reached[record_id] = max(self._reached.get(record_id, 0), reached)
+        self._section_name = other._section_name
+
+    # Steps: until its first Apply an analysis is set up one section at a time, in order.
+
+    def _update_steps(self):
+        """Show the step buttons and the step line for the current section. A section past the furthest one reached
+        cannot be chosen yet."""
+        if self.next_button is None or self.chips is None:
+            return
+        count, index = len(self._pages), self._page_index
+        reached = self._reached.get(self.current, 0) if self.stepping else count - 1
+        for n, button in enumerate(self.chips.buttons()):
+            button.setEnabled(n <= reached)
+        self.step_label.setVisible(self.stepping)
+        self.step_label.setText(f"Step {index + 1} of {count}: {self.chips.labels()[index]}")
+        last = index == count - 1
+        self.back_button.setVisible(self.stepping and index > 0)
+        self.next_button.setVisible(self.stepping and not last)
+        self.apply_button.setVisible(not self.stepping or last)
+        self.revert_button.setVisible(not self.stepping)
+        if self.embedded:
+            for button in (self.back_button, self.next_button, self.apply_button, self.revert_button,
+                           self.remove_button):
+                button.setVisible(False)
+        self.step_changed.emit()
+
+    def _page_of(self, key):
+        row = self._param_rows.get(key)
+        return next((n for n, page in enumerate(self._pages) if row is not None and row.parent() is page), None)
+
+    def next_step(self, *_):
+        """Go to the next section when this one is complete. Otherwise its missing fields glow, or the reason shows
+        under the form, and the step stays. Returns True when the step moved on."""
+        rec = self.record()
+        op = OPS.get(rec.get("op")) if rec else None
+        if op is None or not self.stepping or self._page_index >= len(self._pages) - 1:
+            return False
+        index = self._page_index
+        missing = [key for key in self.needed_fields() if self._page_of(key) == index]
+        if missing:
+            for key in missing:
+                self.fields[key][1].pulse()
+            return False
+        if self._form_values(rec, op) is None:
+            return False
+        if self.chips.labels()[index] == "Input":
+            try:
+                check_inputs(op, resolve_inputs(op, rec.get("inputs", {}), ColumnIndex(self._window.project)))
+            except ValueError as e:
+                self.error.setText(str(e))
+                return False
+        self._reached[self.current] = max(self._reached.get(self.current, 0), index + 1)
+        self._show_page(index + 1)
+        self._update_needed(pulse=True, jump=False)
+        return True
+
+    def previous_step(self, *_):
+        if self.stepping and self._page_index > 0:
+            self._show_page(self._page_index - 1)
 
     def _build_form(self):
         self._host.setUpdatesEnabled(False)
@@ -736,9 +833,12 @@ class AnalysisPanel(QWidget):
         self._pages, self._param_rows = [], {}
         self.chips = self.state_label = self.original_box = None
         self.place = self.sheet_name = self.apply_button = self.revert_button = self.error = self.show_box = None
+        self.step_label = self.back_button = self.next_button = None
+        self.stepping = False
         rec = self.record()
         if rec is None:
             return
+        self.stepping = rec.get("applied") is None
         op = OPS.get(rec.get("op"))
         if op is None:
             self._form.addWidget(QLabel("This analysis is not available in this version."))
@@ -821,6 +921,10 @@ class AnalysisPanel(QWidget):
         if rows.count():
             pages.append(("Output", page))
 
+        self.step_label = QLabel()
+        self.step_label.setObjectName("StepLine")
+        self.step_label.setStyleSheet(f"QLabel#StepLine {{ color: {theme.TEXT2}; font-size: 11px; }}")
+        self._form.addWidget(self.step_label)
         self.chips = SectionGrid([name for name, _ in pages])
         self._form.addWidget(self.chips)
         self._pages = [page for _, page in pages]
@@ -828,7 +932,9 @@ class AnalysisPanel(QWidget):
             self._form.addWidget(page)
         names = [name for name, _ in pages]
         self.chips.currentChanged.connect(self._show_page)
-        self._show_page(names.index(self._section_name) if self._section_name in names else 0)
+        start = names.index(self._section_name) if self._section_name in names else 0
+        if self.stepping:
+            start = min(start, self._reached.setdefault(rec["id"], 0))
 
         self.state_label = ElidedLabel(self.status(rec))
         self._form.addWidget(PropertyRow("Status", self.state_label, name_width=NAME_WIDTH))
@@ -840,24 +946,29 @@ class AnalysisPanel(QWidget):
         self._form.addWidget(self.error)
         row = QHBoxLayout()
         row.setSpacing(6)
+        self.back_button = push_button("Back", pad=14)
+        self.next_button = accent_button("Next", pad=14)
         self.apply_button = accent_button("Apply", pad=14)
         self.revert_button = push_button("Revert", pad=14)
         self.remove_button = push_button("Remove", pad=14)
         self.remove_button.set_tip("Remove this analysis from the list. Its results stay.")
+        self.back_button.clicked.connect(self.previous_step)
+        self.next_button.clicked.connect(self.next_step)
         self.apply_button.clicked.connect(self.apply)
         self.revert_button.clicked.connect(self.revert)
         self.remove_button.clicked.connect(self.remove)
-        for b in (self.apply_button, self.revert_button, self.remove_button):
+        for b in (self.back_button, self.next_button, self.apply_button, self.revert_button, self.remove_button):
             row.addWidget(b)
         row.addStretch(1)
         self._form.addLayout(row)
         self._form.addStretch(1)
+        self._show_page(start)
         self._loading = False
         self._update_visibility()
         # The form is rebuilt after many changes; only the first look at an analysis draws the eye.
         if rec["id"] != self._pulsed:
             self._pulsed = rec["id"]
-            self._update_needed(pulse=True)
+            self._update_needed(pulse=True, jump=not self.stepping)
 
     def _shown(self, f):
         if f.when is None:
@@ -885,16 +996,25 @@ class AnalysisPanel(QWidget):
                 groups.setdefault(f.need, []).append((key, not w.text().strip()))
         return [key for members in groups.values() if all(blank for _, blank in members) for key, _ in members]
 
-    def _update_needed(self, pulse=False):
-        """Mark the blank fields the analysis needs. `pulse` makes them glow and shows their section."""
+    def _update_needed(self, pulse=False, jump=True):
+        """Mark the blank fields the analysis needs. `pulse` makes them glow and shows their section; while the
+        analysis is set up in steps, `jump=False` keeps the step and makes only its own fields glow."""
         needed = set(self.needed_fields())
         for key, (f, w) in self.fields.items():
             if isinstance(w, TextField):
                 w.set_needed(key in needed)
         if not pulse or not needed:
             return
+        if self.stepping and not jump:
+            # Steps go in order: only the section on screen draws the eye; the rest glow when they come.
+            for key in needed:
+                if self._page_of(key) == self._page_index:
+                    self.fields[key][1].pulse()
+            return
         for page_index, page in enumerate(self._pages):
             if any(self._param_rows[key].parent() is page for key in needed):
+                if self.stepping:
+                    self._reached[self.current] = max(self._reached.get(self.current, 0), page_index)
                 self._show_page(page_index)
                 break
         for key in needed:

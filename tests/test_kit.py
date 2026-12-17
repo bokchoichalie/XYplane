@@ -167,6 +167,69 @@ def test_number_field_typed_value_and_range():
     assert field.value() == 5.0
 
 
+def test_number_field_arrows_step_the_value():
+    field = kit.NumberField(10.0, unit="pt", minimum=4.0, maximum=11.0, step=0.5, decimals=1)
+    seen = []
+    field.valueChanged.connect(seen.append)
+    field.step_up.click()
+    assert field.value() == 10.5 and field.edit.text() == "10.5"
+    field.step_down.click()
+    field.step_down.click()
+    assert field.value() == 9.5 and seen == [10.5, 10.0, 9.5]
+    # A number typed but not committed is the one the arrow steps from.
+    field.edit.setText("10.8")
+    field.step_up.click()
+    assert field.value() == 11.0
+    # Shift held at the press makes the step 10 times larger.
+    QTest.mouseClick(field.step_down, Qt.LeftButton, Qt.ShiftModifier)
+    assert field.value() == 6.0
+
+
+def test_number_field_arrows_sit_at_the_right_end(qapp):
+    field = kit.NumberField(1.0, unit="pt")
+    field.resize(140, 26)
+    field.show()
+    qapp.processEvents()
+    steps = field.steps.geometry()
+    # Inside the 1 px frame.
+    assert steps.right() == field.width() - 2 and steps.width() == kit.NumberField.STEPS_WIDTH
+    assert field._unit.geometry().right() < steps.left()
+    assert field.step_up.geometry().bottom() < field.step_down.geometry().top()
+    assert not field.step_up.focusPolicy() & Qt.ClickFocus
+
+
+def test_pressed_arrows_keep_the_rounded_corners(qapp):
+    # A panel's background rule reaches every widget in it, the arrow column too.
+    host = QWidget()
+    host.setStyleSheet(f"background: {theme.PANEL};")
+    field = kit.NumberField(1.0, unit="pt", parent=host)
+    field.resize(140, 26)
+    host.show()
+    qapp.processEvents()
+    idle = field.grab().toImage()
+    w, h = field.width(), field.height()
+    field.steps.hide()
+    qapp.processEvents()
+    bare = field.grab().toImage()
+    field.steps.show()
+    qapp.processEvents()
+    # The arrow column paints nothing on the right corners.
+    corners = [(x, y) for x in range(w - 4, w) for y in (*range(0, 4), *range(h - 4, h))]
+    assert [idle.pixel(x, y) for x, y in corners] == [bare.pixel(x, y) for x, y in corners]
+    for button, edge in ((field.step_up, (0, 1)), (field.step_down, (h - 2, h - 1))):
+        button.setDown(True)
+        qapp.processEvents()
+        pressed = field.grab().toImage()
+        button.setDown(False)
+        # The border and its smoothed pixels: the outer 2 px along the button's top or bottom and right.
+        xs = range(field.steps.geometry().left() + 1, w)
+        ring = [(x, y) for x in xs for y in edge] + [(x, y) for x in (w - 2, w - 1) for y in range(h)]
+        assert [pressed.pixel(x, y) for x, y in ring] == [idle.pixel(x, y) for x, y in ring]
+        # The fill still shows away from the corner.
+        mid = button.mapTo(field, button.rect().center())
+        assert pressed.pixelColor(mid.x() - 5, mid.y()).name() == theme.ACCENT_BG.lower()
+
+
 def test_number_field_unit_sits_inside_the_box():
     field = kit.NumberField(272.29, unit="mm")
     assert field.unit() == "mm"

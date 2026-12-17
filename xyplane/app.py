@@ -110,6 +110,10 @@ def open_startup_project(window, argv, last_path):
     return reopen_last_project(window, last_path)
 
 
+UNHANDLED_ERROR_TEXT = (
+    "Something went wrong. The action may not have finished. Details are in Help › Open Logs Folder.")
+
+
 def main():
     if sys.platform == "win32":
         # Without its own AppUserModelID, Windows groups the window under
@@ -117,7 +121,14 @@ def main():
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("XYplane.App")
 
     app = QApplication(sys.argv)
-    crashlog.install_hooks()
+    shown = {}
+
+    def notify_error(log_path, exc_type, exc_value):
+        window = shown.get("window")
+        if window is not None:
+            window.status_message(UNHANDLED_ERROR_TEXT)
+
+    crashlog.install_hooks(on_error=notify_error)
     try:
         crashlog.enable_native_log()
         app.aboutToQuit.connect(crashlog.close_native_log)
@@ -144,6 +155,7 @@ def main():
         window.restore_window_state()
         step("Opening the window…", 90)
         window.show()
+        shown["window"] = window
     except Exception:
         crashlog.write_crash_log(*sys.exc_info(), context="startup")
         splash.show_error("XYplane could not start.", traceback.format_exc())

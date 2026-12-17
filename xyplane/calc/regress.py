@@ -182,6 +182,7 @@ def fitmr(Y, Xs, fixint=False, intercept=0.0, level=95.0):
         dele = rr / (np.sqrt((dof * mse - rr ** 2 / (1 - h)) / (dof - 1)) * np.sqrt(1 - h)) if dof > 1 else np.full(n, np.nan)
     full = lambda v: _full(len(Y), used, v)
     return {"model": "Multiple Linear Regression", "params": params, "anova": an, "vif": vif,
+            "diag": {"cond": fitter._cond(A)},
             "stats": {"n": n, "dof": dof, "rss": rss, "reduced_chisq": mse, "r2": r2, "adj_r2": adj, "root_mse": s, "norm_res": math.sqrt(rss),
                       "r": math.sqrt(max(r2, 0)) if r2 == r2 else float("nan")},
             "resid": {"regular": full(rr), "standardized": full(rr / s), "studentized": full(stud), "deleted": full(dele)},

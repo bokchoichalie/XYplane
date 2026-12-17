@@ -26,6 +26,7 @@ import logging
 import weakref
 
 import numpy as np
+from shiboken6 import isValid
 
 from xyplane.calc import doe
 from xyplane.model import Book, Folder, Graph, Sheet
@@ -37,7 +38,9 @@ from xyplane.ui.analysis_core import (
     set_show, store, write,
 )
 from xyplane.ui.analysis_ops import OPS, SUBMENUS
+from xyplane.ui.background import Cancelled
 from xyplane.ui.analysis_panel import AnalysisPanel
+from xyplane.ui.analysis_picker import AnalysisPicker
 from xyplane.ui.commands import Command
 from xyplane.ui.graph import GraphEditor
 from xyplane.ui.sheet import SheetEditor, refresh_book_editors
@@ -93,10 +96,13 @@ def status_of(project, record, index=None):
     return "Error" if error and error.get("fingerprint") == current else "Changed"
 
 
-def apply_record(window, owner, record, chosen=None, form=None, follow=True, cascade=True):
+def apply_record(window, owner, record, chosen=None, form=None, follow=True, cascade=True, background=True):
     """Run the analysis of `record` and write the result. `form` (inputs, params, place, sheet_name) replaces
     those fields of the record in the same undo step. With `cascade`, applied analyses that read the columns of
     the result are recalculated inside the same undo step. `follow` False keeps the open sheet tab where it is.
+    `background` False runs the calculation on the UI thread, for a recalculation inside the undo macro of a
+    data edit that must not be cancelled half way. A slow calculation otherwise shows a progress dialog; Cancel
+    raises AnalysisError and changes nothing.
     Raises AnalysisError (or the calc module's ValueError) and changes nothing on failure."""
     op = OPS.get(record.get("op"))
     if op is None:
@@ -107,7 +113,12 @@ def apply_record(window, owner, record, chosen=None, form=None, follow=True, cas
         return _apply_make(window, owner, record, op, view, form, index)
     chosen = chosen or resolve_inputs(op, view.get("inputs", {}), index)
     check_inputs(op, chosen)
-    result = run_op(window.project, op, chosen, op.resolve(view.get("params")), index)
+    try:
+        result = run_op(window.project, op, chosen, op.resolve(view.get("params")), index,
+                        window if background else None)
+    except Cancelled:
+        window.status_message("Calculation cancelled")
+        raise AnalysisError("Calculation cancelled") from None
     source = record_source(window.project, owner, view, chosen)
     previous = result_graph(window.project, record)
     plot = result.graph
@@ -343,7 +354,7 @@ def recalculate_book(window, book, skip=()):
             progress = True
             op = OPS[rec["op"]]
             try:
-                apply_record(window, owner, rec, follow=False, cascade=False)
+                apply_record(window, owner, rec, follow=False, cascade=False, background=False)
                 ran.append((owner, record_id))
             except Exception as e:
                 if not isinstance(e, ValueError):
@@ -453,10 +464,30 @@ def _fill_recent(window, menu, menu_name):
         menu.addAction("No recent analyses").setEnabled(False)
 
 
+def open_picker(window):
+    """Show the analysis picker. Start opens the chosen analysis as the menu command would."""
+    picker = getattr(window, "analysis_picker", None)
+    if picker is None or not isValid(picker):
+        picker = AnalysisPicker(window, lambda op: run_command(window, op), lambda op: _available(window, op))
+        window.analysis_picker = picker
+        window.current_editor_changed.connect(picker.refresh)
+    shown = picker.isVisible()
+    picker.show()
+    if shown:
+        picker.refresh()
+    picker.raise_()
+    return picker
+
+
 def install(window):
     """Register the analysis commands and show them in the Analyze, Statistics, DOE and Reliability menus,
     and put the ANALYSIS panel into the window."""
     reg = window.commands.register
+    reg(Command("analysis.browse", "Browse Analyses…", "Nonlinear_Fit", "",
+                "Choose an analysis by its picture and set it up step by step", lambda: open_picker(window)))
+    for menu_name in ("Analyze", "Statistics"):
+        window.add_to_menu(menu_name, "analysis.browse")
+        window.menu(menu_name).addSeparator()
     submenus = {}
     for menu_name, groups in SUBMENUS.items():
         for group in groups:

@@ -630,7 +630,8 @@ def test_picker_tiles_reasons_and_recent(window):
     picker = window.plot_picker
     assert picker.isVisible()
     assert len(picker_mod.PLOT_TYPES) == 53
-    assert {t.icon for t in picker_mod.PLOT_TYPES} == {p.stem for p in (theme.ROOT / "icons" / "plot48").glob("*.svg")}
+    # Bar is a Plot menu entry only, so it has an icon but no picker tile.
+    assert {t.icon for t in picker_mod.PLOT_TYPES} | {"Bar"} == {p.stem for p in (theme.ROOT / "icons" / "plot48").glob("*.svg")}
     available = {"Line", "Scatter", "Line_and_Symbol", "Drop_Lines", "Column", "Area", "Probability_Plot",
                  "Main_Effects",
                  "PCA_Scores", "PCA_Loadings", "Biplot", "Scree", "Dendrogram", "Marginal_Plot",

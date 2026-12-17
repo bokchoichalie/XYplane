@@ -3,6 +3,7 @@
 import json
 import re
 import urllib.request
+from urllib.parse import unquote, urlsplit
 from dataclasses import dataclass
 
 from xyplane import __version__
@@ -53,12 +54,28 @@ def fetch_latest_release(timeout=8.0):
         return json.loads(resp.read().decode("utf-8"))
 
 
+def _is_releases_url(url):
+    # A plain prefix test lets ".." segments climb out of the releases path.
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    base = urlsplit(RELEASES_PAGE_URL).path
+    segments = unquote(parts.path).split("/")
+    return (parts.scheme == "https" and parts.netloc == "github.com"
+            and (parts.path == base or parts.path.startswith(base + "/"))
+            and ".." not in segments and "." not in segments)
+
+
 def check_latest_version(current_version=__version__, timeout=8.0):
     """Query GitHub Releases and compare the latest version against `current_version`."""
     try:
         data = fetch_latest_release(timeout=timeout)
         tag = str(data.get("tag_name") or data.get("name") or "").strip()
-        url = str(data.get("html_url") or RELEASES_PAGE_URL).strip() or RELEASES_PAGE_URL
+        url = str(data.get("html_url") or "").strip()
+        # The URL is opened in a browser, so accept only our own releases page.
+        if not _is_releases_url(url):
+            url = RELEASES_PAGE_URL
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return UpdateCheckResult(
             status="error",

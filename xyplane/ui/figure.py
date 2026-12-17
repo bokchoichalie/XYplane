@@ -13,7 +13,7 @@ from pathlib import Path
 from PySide6.QtCore import QPointF, QRectF, QSizeF, Qt
 from PySide6.QtGui import QColor, QFont
 
-from xyplane.plot.export import paint_image, write_painted
+from xyplane.plot.export import is_transparent, paint_image, write_painted
 from xyplane.plot.render import draw_scene
 from xyplane.plot.settings import PT_PER_MM
 
@@ -235,9 +235,10 @@ def free_geometry(layout, scale, origin):
     return Geometry(layout, scale, QPointF(origin), QSizeF(layout.width * scale, layout.height * scale))
 
 
-def draw_layout(p, layout, scenes, k, origin, letters=False):
+def draw_layout(p, layout, scenes, k, origin, letters=False, transparent=False):
     """Draw every placed graph, cropped to its card. k is device units per mm, origin the device position of
-    board (0, 0). `scenes` maps graph_id to Scene. letters: write (a), (b), (c) at the top-left of each card."""
+    board (0, 0). `scenes` maps graph_id to Scene. letters: write (a), (b), (c) at the top-left of each card.
+    transparent: leave the page backgrounds unpainted."""
     for pl in layout.placements:
         scene = scenes[pl.graph_id]
         card = QRectF(origin.x() + pl.card.x() * k, origin.y() + pl.card.y() * k,
@@ -246,7 +247,7 @@ def draw_layout(p, layout, scenes, k, origin, letters=False):
                       scene.page_w / PT_PER_MM * k * pl.scale, scene.page_h / PT_PER_MM * k * pl.scale)
         p.save()
         p.setClipRect(card, Qt.IntersectClip)
-        draw_scene(scene, p, page)
+        draw_scene(scene, p, page, transparent=transparent)
         p.restore()
     if letters:
         p.save()
@@ -281,11 +282,12 @@ def figure_size(layout, width_mm=0.0):
     return bounds.width(), bounds.height()
 
 
-def _paint_figure(layout, scenes, bounds, letters):
+def _paint_figure(layout, scenes, bounds, letters, transparent=False):
     def paint(p, rect):
         k = rect.width() / bounds.width()
-        p.fillRect(rect, QColor("#FFFFFF"))
-        draw_layout(p, layout, scenes, k, QPointF(-bounds.x() * k, -bounds.y() * k), letters)
+        if not transparent:
+            p.fillRect(rect, QColor("#FFFFFF"))
+        draw_layout(p, layout, scenes, k, QPointF(-bounds.x() * k, -bounds.y() * k), letters, transparent)
     return paint
 
 
@@ -296,9 +298,10 @@ def figure_image(layout, scenes, dpi=300, width_mm=0.0, letters=False):
     return paint_image((w_mm * PT_PER_MM, h_mm * PT_PER_MM), dpi, _paint_figure(layout, scenes, bounds, letters))
 
 
-def export_figure(layout, scenes, path, fmt=None, dpi=300, width_mm=0.0, letters=False):
+def export_figure(layout, scenes, path, fmt=None, dpi=300, width_mm=0.0, letters=False, transparent=False):
     """Write the layout as png, tif, jpg, svg or pdf. Returns (path, width_mm, height_mm). The background is
-    white; tabs, numbers and empty cells are not drawn; panel letters only when `letters` is set."""
+    white, or transparent when `transparent` is set (not for JPG); tabs, numbers and empty cells are not drawn;
+    panel letters only when `letters` is set."""
     path = Path(path)
     fmt = (fmt or path.suffix.lstrip(".")).lower()
     fmt = FORMAT_ALIASES.get(fmt, fmt)
@@ -306,6 +309,7 @@ def export_figure(layout, scenes, path, fmt=None, dpi=300, width_mm=0.0, letters
         raise ValueError(f"unknown figure format: {fmt!r}")
     bounds = figure_bounds(layout)
     w_mm, h_mm = figure_size(layout, width_mm)
+    clear = is_transparent(fmt, transparent)
     write_painted(path, fmt, (w_mm * PT_PER_MM, h_mm * PT_PER_MM), dpi,
-                  _paint_figure(layout, scenes, bounds, letters), title="Figure")
+                  _paint_figure(layout, scenes, bounds, letters, clear), title="Figure", transparent=clear)
     return path, w_mm, h_mm

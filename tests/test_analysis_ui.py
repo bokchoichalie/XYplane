@@ -16,7 +16,7 @@ from xyplane.calc import hypotest, regress, signals
 from xyplane.model import Book, Column, Folder, Graph, Note, Project, Sheet
 from xyplane.plot.data import ColumnIndex, resolve_series
 from xyplane import xypfile
-from xyplane.ui import analysis, graph, sheet, theme
+from xyplane.ui import analysis, analysis_samples, graph, sheet, theme
 from xyplane.ui import analysis_panel as analysis_panel_mod
 from xyplane.ui import board as board_ui
 from xyplane.ui.kit import SEMIBOLD
@@ -69,7 +69,10 @@ def value_of(sh, key_column, key, value_column):
 
 
 def test_install_fills_menus(window):
-    analyze = {a.text(): [i.text() for i in a.menu().actions()] for a in window.menu("Analyze").actions()}
+    actions = window.menu("Analyze").actions()
+    assert actions[0].text() == "Browse Analyses…" and actions[1].isSeparator()
+    assert window.menu("Statistics").actions()[0].text() == "Browse Analyses…"
+    analyze = {a.text(): [i.text() for i in a.menu().actions()] for a in actions if a.menu() is not None}
     assert list(analyze) == ["Recent", "Fitting", "Signal", "Calculus", "Peaks", "Curves", "Data Reduction",
                              "Materials"]
     assert analyze["Materials"] == ["Elastic Modulus…", "Offset Yield Strength…", "Tensile Strength…", "Toughness…"]
@@ -79,7 +82,8 @@ def test_install_fills_menus(window):
     assert analyze["Calculus"][-1] == "Polygon Area\u2026" and "FWHM\u2026" in analyze["Peaks"]
     assert analyze["Data Reduction"] == ["By Group\u2026", "Evenly Spaced\u2026", "Duplicate X\u2026"]
     assert "Trace Interpolation\u2026" in analyze["Curves"] and "3D Interpolation\u2026" in analyze["Curves"]
-    stat = {a.text(): [i.text() for i in a.menu().actions()] for a in window.menu("Statistics").actions()}
+    stat = {a.text(): [i.text() for i in a.menu().actions()] for a in window.menu("Statistics").actions()
+            if a.menu() is not None}
     assert list(stat) == ["Recent", "Descriptive", "Tests", "ANOVA", "Multivariate"]
     assert stat["Multivariate"] == ["Principal Component Analysis…", "Hierarchical Clustering…",
                                     "K-Means Clustering…", "Discriminant Analysis…", "PLS Regression…",
@@ -768,6 +772,382 @@ def test_analyses_are_picked_in_a_box_set_off_from_the_panel_title(window):
     assert panel.current == first and panel.state_label.text() == "Preview"
 
 
+def test_analysis_picker_groups_every_analysis_once_and_draws_it(window):
+    from xyplane.ui import analysis_picker as ap
+
+    groups = ap.categories()
+    listed = [op.id for ops in groups.values() for op in ops]
+    assert sorted(listed) == sorted(analysis.OPS) and len(listed) == len(set(listed))
+    assert list(groups)[:2] == ["Fitting", "Signal"] and "Statistics: Descriptive" in groups
+
+    def colors(pixmap):
+        image = pixmap.toImage()
+        return {QColor(image.pixel(x, y)).name() for x in range(0, image.width(), 2) for y in range(0, image.height(), 2)}
+
+    # A picture is the analysis run on sample data: a curve result in red, a table result as a table.
+    assert QColor(ap.RESULT_COLOR).name() in colors(ap.thumbnail(analysis.OPS["signal.smooth"]))
+    # A fit over a narrow part of a real X stays on its input curve.
+    gray = [QColor(c) for c in colors(ap.thumbnail(analysis.OPS["materials.modulus"]))]
+    assert any(c.blue() > c.red() and c.red() < 215 and c.saturation() < 90 for c in gray)
+    table = colors(ap.thumbnail(analysis.OPS["stats.describe"]))
+    assert QColor(theme.META_BG).name() in table and QColor(ap.RESULT_COLOR).name() not in table
+    # The elastic modulus picture fits the straight start of the sample steel curve, about 200 GPa.
+    op = analysis.OPS["materials.modulus"]
+    sample = analysis_samples.build(op)
+    result = ap.calculate(sample.project, op, sample.chosen, sample.params)
+    items, values = (list(v) for _, v in result.tables[:2])
+    assert float(values[items.index("Modulus (GPa)")]) == pytest.approx(200.0, rel=0.05)
+
+
+def test_analysis_picker_starts_the_steps(window):
+    window.open_item(window.book)
+    window.show()
+    window.commands.action("analysis.browse").trigger()
+    picker = window.analysis_picker
+    QApplication.processEvents()
+    assert picker.isVisible() and picker.categories.currentItem().text() == "Fitting"
+    assert not picker.start_button.isEnabled()
+    picker.search.setText("smooth")
+    assert [op.id for op in picker.shown_ops()] == ["signal.smooth"]
+    picker.tiles["signal.smooth"].click()
+    assert picker.chosen.id == "signal.smooth" and picker.tiles["signal.smooth"].isChecked()
+    assert picker.step_labels() == ["Input", "Method", "Output", "Result"] and picker.start_button.isEnabled()
+    picker.start_button.click()
+    QApplication.processEvents()
+    work = picker.work
+    # The dialog turns to the work screen: the preview, and a panel of its own without its list and buttons.
+    assert picker.isVisible() and picker.screens.currentWidget() is work
+    assert work.panel.embedded and not work.panel.top.isVisible() and not work.panel.next_button.isVisible()
+    assert work.panel.record()["op"] == "signal.smooth" and work.panel.stepping
+    assert work.panel.chips.current_label() == "Input" and work.next_button.text() == "Next"
+    assert not work.preview.pixmap().isNull()
+    assert window.analysis_panel.record()["op"] == "signal.smooth"
+
+
+def _start_work(window, op_id="signal.smooth", search="smooth"):
+    window.open_item(window.book)
+    picker = analysis.open_picker(window)
+    picker.search.setText(search)
+    picker.tiles[op_id].click()
+    picker.start_button.click()
+    QApplication.processEvents()
+    return picker, picker.work
+
+
+def test_analysis_work_screen_steps_with_next_then_applies(window):
+    picker, work = _start_work(window)
+    record_id = work.record_id
+    labels = work.panel.chips.labels()
+    for n in range(len(labels) - 1):
+        work.next_button.click()
+        assert work.panel.chips.current_label() == labels[n + 1]
+    assert work.next_button.text() == "Apply"
+    work.next_button.click()
+    QApplication.processEvents()
+    rec = analysis.find_record(window.book, record_id)
+    assert not picker.isVisible() and work.panel is None
+    assert rec is not None and rec.get("applied") is not None
+    assert analysis.status_of(window.project, rec) == "Applied"
+
+
+def test_analysis_panel_shows_a_hint_while_the_dialog_sets_up(window):
+    from xyplane.ui import analysis_picker as ap
+    main = window.analysis_panel
+    picker, work = _start_work(window)
+    assert main.hint.text() == ap.SETTING_UP_HINT and not main.hint.isHidden()
+    assert main._scroll.isHidden() and main.top.isHidden()
+    record_id = work.record_id
+    picker.close()
+    # Closing keeps the record, and the panel shows its form again.
+    assert main.hint.isHidden() and not main._scroll.isHidden() and main.current == record_id
+
+
+def test_analysis_work_screen_back_goes_a_step_back_then_to_the_list(window):
+    picker, work = _start_work(window)
+    record_id = work.record_id
+    work.next_button.click()
+    assert work.panel.chips.current_label() == "Method"
+    work.back_button.click()
+    assert work.panel.chips.current_label() == "Input" and work.panel is not None
+    work.back_button.click()
+    # Back from the first step drops the analysis and shows the analyses again.
+    assert picker.isVisible() and picker.screens.currentIndex() == 0 and work.panel is None
+    assert analysis.find_record(window.book, record_id) is None
+    picker.close()
+
+
+def test_analysis_work_screen_cancel_removes_and_closing_keeps(window):
+    picker, work = _start_work(window)
+    record_id = work.record_id
+    work.cancel_button.click()
+    assert not picker.isVisible() and analysis.find_record(window.book, record_id) is None
+    picker, work = _start_work(window)
+    record_id = work.record_id
+    picker.close()
+    # Closed on the way, the analysis waits in the panel as a menu command leaves it.
+    assert work.panel is None and analysis.find_record(window.book, record_id) is not None
+
+
+def test_analysis_work_screen_goes_on_in_the_panel_from_the_same_step(window):
+    picker, work = _start_work(window)
+    record_id = work.record_id
+    work.next_button.click()
+    work.panel_button.click()
+    panel = window.analysis_panel
+    assert not picker.isVisible() and panel.current == record_id
+    assert panel.stepping and panel.chips.current_label() == "Method"
+
+
+def test_analysis_work_screen_preview_follows_the_dialog_size(window):
+    from xyplane.ui import analysis_picker as ap
+    picker, work = _start_work(window)
+    picker.resize(1400, 860)
+    QApplication.processEvents()
+    work.update_preview()
+    big = work.preview.pixmap().size()
+    assert big == work.preview.size() and big.width() > 700
+    picker.resize(400, 300)
+    QApplication.processEvents()
+    work.update_preview()
+    small = work.preview.pixmap().size()
+    assert small.width() < big.width() and small.width() >= ap.WORK_PREVIEW_MIN.width()
+    assert picker.height() < 600
+    picker.close()
+
+
+def test_analysis_work_screen_preview_follows_the_form(window):
+    picker, work = _start_work(window)
+    before = work.preview.pixmap().toImage()
+    work.next_button.click()
+    key = next(k for k, (f, w) in work.panel.fields.items() if f.kind in ("int", "float") and w.isVisible())
+    f, w = work.panel.fields[key]
+    from xyplane.ui.analysis_panel import set_widget_value
+    set_widget_value(f, w, (f.default or 1) * 3)
+    work.panel._on_edit()
+    QApplication.processEvents()
+    assert work.preview.pixmap().toImage() != before
+    picker.close()
+
+
+def _design_work(window):
+    return _start_work(window, "doe.full", "full")
+
+
+def test_design_work_screen_previews_the_default_design_not_the_example(window):
+    picker, work = _design_work(window)
+    text = work.values.text()
+    # An untouched form makes factors A, B, C on Apply, so the preview must say so and not name the example.
+    assert text.startswith("8 runs. A is across, B is up. C is the marker.")
+    assert "Temperature" not in text
+    picker.close()
+
+
+def test_design_work_screen_preview_follows_the_factor_names(window):
+    from xyplane.ui.analysis_panel import set_widget_value
+    picker, work = _design_work(window)
+    f, w = work.panel.fields["names"]
+    set_widget_value(f, w, "Dose, Age, Rate")
+    work.panel._on_edit()
+    QApplication.processEvents()
+    text = work.values.text()
+    assert text.startswith("8 runs. Dose is across, Age is up. Rate is the marker.")
+    assert "Temperature" not in text and "A is across" not in text
+    picker.close()
+
+
+def test_design_work_screen_apply_makes_the_columns_the_preview_named(window):
+    import re
+    from xyplane.ui.analysis_panel import set_widget_value
+    picker, work = _design_work(window)
+    before = {id(n) for n in iter_nodes(window.project.root)}
+    for key, value in (("names", "Dose, Age, Rate"), ("levels", "1/2, 10/20/30, 5/6")):
+        f, w = work.panel.fields[key]
+        set_widget_value(f, w, value)
+    work.panel._on_edit()
+    QApplication.processEvents()
+    named = re.match(r"\d+ runs\. (\w+) is across, (\w+) is up\. (\w+) is the marker\.", work.values.text()).groups()
+    labels = work.panel.chips.labels()
+    for _ in range(len(labels) - 1):
+        work.next_button.click()
+    work.next_button.click()
+    QApplication.processEvents()
+    made = [n for n in iter_nodes(window.project.root) if hasattr(n, "sheets") and id(n) not in before]
+    assert len(made) == 1
+    names = [c.name for c in made[0].sheets[0].columns]
+    assert list(named) == ["Dose", "Age", "Rate"] and [n for n in names if n in named] == list(named)
+    assert "Temperature" not in names
+
+
+# Settings that cannot make a picture of two factors or more, or a design at all.
+@pytest.mark.parametrize("op_id, params, runs", [
+    ("doe.full", {"factors": 1, "names": "Solo", "levels": "1/2/3"}, 3),
+    ("doe.full", {"factors": 1}, 2),
+])
+def test_design_note_with_one_factor_says_a_picture_needs_two(op_id, params, runs):
+    from xyplane.ui import analysis_picker as ap
+    from xyplane.ui.analysis_ops import OPS
+    op = OPS[op_id]
+    assert ap._design_runs(op, params) == runs
+    assert ap.design_note(op, params) == "It is made as a new table on Apply. A picture needs two factors or more."
+    assert ap._design_plot(op, params) is None
+
+
+@pytest.mark.parametrize("replicates", [0, -2])
+def test_a_design_without_replicates_is_refused(replicates):
+    from xyplane.ui import analysis_picker as ap
+    from xyplane.ui import doe_ops
+    from xyplane.ui.analysis_core import AnalysisError
+    from xyplane.ui.analysis_ops import OPS
+    op = OPS["doe.full"]
+    params = {"factors": 3, "replicates": replicates}
+    assert next(f for f in op.fields if f.key == "replicates").lo == 1
+    assert ap._design_runs(op, params) is None
+    assert ap.design_note(op, params) == "This design cannot be made with these settings."
+    with pytest.raises(AnalysisError):
+        doe_ops.make_design(op, op.resolve(params), None)
+
+
+def test_design_note_for_many_factors_names_only_the_first_three():
+    from xyplane.ui import analysis_picker as ap
+    from xyplane.ui.analysis_ops import OPS
+    op = OPS["doe.full"]
+    params = {"factors": 4, "names": "P, Q, R, S"}
+    note = ap.design_note(op, params)
+    assert note == "16 runs. P is across, Q is up. R is the marker."
+    assert "S" not in ap._design_plot(op, params)[0]
+    ap.picture(op, {}, None, ap.PREVIEW_SIZE, params=params)
+    frac = OPS["doe.frac"]
+    assert ap.design_note(frac, {"factors": 5, "names": "A, B, C, D, E"}).endswith("C is the marker.")
+
+
+@pytest.mark.parametrize("op_id, params", [
+    ("doe.full", {"factors": 2, "levels": "1, 2/3"}),
+    ("doe.full", {"factors": 2, "levels": "1/2/3"}),
+    ("doe.full", {"factors": 2, "names": "U, V", "levels": "5, 1/2"}),
+    ("doe.full", {"factors": 2, "levels": "x/y, 1/2"}),
+    ("doe.full", {"factors": 3, "names": "A, A, B"}),
+    ("doe.full", {"factors": 2, "names": "Run order, B"}),
+    ("doe.full", {"factors": 0}),
+    ("doe.full", {"factors": "many"}),
+    ("doe.frac", {"factors": 4, "ranges": "1/2"}),
+    ("doe.frac", {"factors": 4, "generators": "Z=QQ"}),
+    ("doe.taguchi", {"array": "L99"}),
+    ("doe.taguchi", {"array": "L9", "factors": 9}),
+    ("doe.ccd", {"factors": 2, "ranges": "1/2/3, 4/5"}),
+    ("doe.bbd", {"factors": 1}),
+])
+def test_design_note_with_bad_settings_only_says_it_cannot_be_made(op_id, params):
+    from xyplane.ui import analysis_picker as ap
+    from xyplane.ui.analysis_ops import OPS
+    op = OPS[op_id]
+    note = ap.design_note(op, params)
+    assert note == "This design cannot be made with these settings."
+    assert ap._design_runs(op, params) is None and ap._design_plot(op, params) is None
+    assert not ap.picture(op, {}, None, ap.PREVIEW_SIZE, params=params).isNull()
+
+
+def test_analysis_picker_waits_for_data(window):
+    assert window.current_editor() is None
+    picker = analysis.open_picker(window)
+    picker.search.setText("smooth")
+    picker.tiles["signal.smooth"].click()
+    assert not picker.start_button.isEnabled() and picker.reason.text() == "Open a sheet or a graph with data first."
+    assert picker.step_labels() == ["Input", "Method", "Output", "Result"]
+    picker.close()
+
+
+def test_analysis_picker_preview_leaves_the_project_alone(window):
+    window.open_item(window.book)
+    nodes = len(list(iter_nodes(window.project.root)))
+    values = window.book.sheets[0].columns[1].values.copy()
+    picker = analysis.open_picker(window)
+    picker.search.setText("smooth")
+    picker.tiles["signal.smooth"].click()
+    for index in range(len(picker.chips)):
+        picker.pick_step(index)
+    assert window.book.meta.get("analyses") is None
+    assert len(list(iter_nodes(window.project.root))) == nodes
+    assert np.array_equal(window.book.sheets[0].columns[1].values, values)
+    picker.close()
+
+
+def test_analysis_picker_reads_the_data_again_when_it_is_shown(window):
+    picker = analysis.open_picker(window)
+    picker.search.setText("smooth")
+    picker.tiles["signal.smooth"].click()
+    assert not picker.start_button.isEnabled() and picker.reason.text()
+    picker.close()
+    window.open_item(window.book)
+    analysis.open_picker(window)
+    assert picker.chosen.id == "signal.smooth" and picker.search.text() == "smooth"
+    assert picker.start_button.isEnabled() and picker.reason.text() == ""
+    assert picker.tiles["signal.smooth"].isChecked() and picker.tiles["signal.smooth"].toolTip() != (
+        "Open a sheet or a graph with data first.")
+    picker.close()
+
+
+def test_analysis_picker_follows_the_tab_while_it_stays_open(window):
+    assert window.current_editor() is None
+    picker = analysis.open_picker(window)
+    picker.search.setText("smooth")
+    picker.tiles["signal.smooth"].click()
+    assert not picker.start_button.isEnabled() and picker.step_labels() == ["Input", "Method", "Output", "Result"]
+    window.open_item(window.book)
+    assert picker.isVisible() and picker.chosen.id == "signal.smooth"
+    assert picker.start_button.isEnabled() and picker.reason.text() == ""
+    picker.close()
+
+
+def test_analysis_picker_stops_its_timer_while_hidden(window):
+    window.open_item(window.book)
+    picker = analysis.open_picker(window)
+    picker.search.setText("smooth")
+    picker.tiles["signal.smooth"].click()
+    assert picker.timer.isActive()
+    picker.close()
+    assert not picker.timer.isActive() and picker.reveal.state() != picker.reveal.State.Running
+    assert picker.motion.state() != picker.motion.State.Running
+    analysis.open_picker(window)
+    assert picker.timer.isActive() and picker.playing
+    picker.close()
+
+
+def test_a_new_analysis_is_set_up_one_step_at_a_time(window):
+    decay_graph(window)
+    window.show()
+    window.expand_analysis(True)
+    panel = window.analysis_panel
+    analysis.run_command(window, analysis.OPS["signal.smooth"])
+
+    def shown(button):
+        QApplication.processEvents()
+        return button.isVisible()
+
+    def enabled():
+        return [b.isEnabled() for b in panel.chips.buttons()]
+
+    assert panel.stepping and panel.step_label.text() == "Step 1 of 3: Input"
+    assert enabled() == [True, False, False]
+    assert not shown(panel.back_button) and shown(panel.next_button)
+    assert not shown(panel.apply_button) and not shown(panel.revert_button) and shown(panel.remove_button)
+    panel.next_button.click()
+    assert panel.step_label.text() == "Step 2 of 3: Method" and enabled() == [True, True, False]
+    assert shown(panel.back_button) and shown(panel.next_button)
+    panel.back_button.click()
+    assert panel.chips.current_label() == "Input" and enabled() == [True, True, False]
+    panel.chips.buttons()[1].click()
+    panel.next_button.click()
+    assert panel.step_label.text() == "Step 3 of 3: Output" and enabled() == [True, True, True]
+    assert not shown(panel.next_button) and shown(panel.apply_button)
+    # A form rebuild keeps the step reached.
+    panel.refresh(force=True)
+    assert panel.chips.current_label() == "Output" and enabled() == [True, True, True]
+    panel.apply_button.click()
+    assert panel.status(panel.record()) == "Applied" and not panel.stepping
+    assert panel.step_label.isHidden() and shown(panel.apply_button) and shown(panel.revert_button)
+    assert not shown(panel.next_button) and not shown(panel.back_button)
+
+
 def test_form_is_laid_out_as_rows_chips_and_one_section(window):
     decay_graph(window)
     window.show()
@@ -776,7 +1156,7 @@ def test_form_is_laid_out_as_rows_chips_and_one_section(window):
     analysis.run_command(window, analysis.OPS["signal.smooth"])
     assert panel.chips.labels() == ["Input", "Method", "Output"] and panel.chips.current_label() == "Input"
     assert [p.isHidden() for p in panel._pages] == [False, True, True]
-    panel.chips.buttons()[1].click()
+    panel.next_button.click()
     assert [p.isHidden() for p in panel._pages] == [True, False, True]
     panel.fields["npts"][1].setValue(9)
     assert panel.chips.current_label() == "Method"  # an edit keeps the chosen section
@@ -785,6 +1165,10 @@ def test_form_is_laid_out_as_rows_chips_and_one_section(window):
     assert panel.picker.itemData(0, analysis_panel_mod.STATE_ROLE) == "Preview"
     assert panel.apply() is not None
     assert panel.state_label.text() == "Applied" and row_text(panel, 0).endswith("Applied")
+    # After the first Apply every section is a chip away, as before.
+    assert all(b.isEnabled() for b in panel.chips.buttons())
+    panel.chips.buttons()[2].click()
+    assert [p.isHidden() for p in panel._pages] == [True, True, False]
     widths = {b.width() for b in panel.chips.buttons()}
     assert max(widths) - min(widths) <= 1
     QApplication.processEvents()
@@ -1671,8 +2055,9 @@ def test_applying_graph_analysis_opens_result_next_to_source(window, placement):
     area = next(area for area in window.tab_areas if area.indexOf(graph_editor) >= 0)
     result_index = area.indexOf(graph_editor) + 1
     assert area.widget(result_index) is editor and editor.sheet.origin["owner"] == g.id
-    assert area.tabText(result_index) == editor.sheet.name
-    assert area.tabToolTip(result_index) == "Nonlinear Fit"
+    # The tab keeps the book name, so the book stays known; the tip names the analysis.
+    assert area.tabText(result_index) == window.book.name != editor.sheet.name
+    assert area.tabToolTip(result_index) == f"{window.book.name} · Nonlinear Fit"
     assert stack.index() == before + 1
     stack.undo()
     assert area.tabText(result_index) == window.book.name and len(window.book.sheets) == 1

@@ -1227,7 +1227,7 @@ class PropertiesPanel(QWidget):
 
     def _frame(self, s):
         d = st.DEFAULTS["frame"]
-        self._num(s, "Line width", ("frame", "line_width"), d["line_width"], 0, 10, 0.25, 2, " pt")
+        self._num(s, "Line width", ("frame", "line_width"), d["line_width"], 0, 10, 0.5, 2, " pt")
         self._clr(s, "Color", ("frame", "color"), d["color"], "Change line color")
 
         sides = QWidget()
@@ -1475,7 +1475,7 @@ class PropertiesPanel(QWidget):
         path = self._lp(ax, "title")
         s.text("Text", lambda: self._get(path, ed.scene.axes[ax].title if ed.scene else ""),
                lambda v: ed.set_value(path, v, "Change axis title"), "Automatic")
-        self._num(s, "Size", ("text", "title_pt"), st.DEFAULTS["text"]["title_pt"], 4, 100, 1, 1, " pt", "Change title size")
+        self._num(s, "Size", ("text", "title_pt"), st.DEFAULTS["text"]["title_pt"], 4, 100, 0.5, 1, " pt", "Change title size")
         s.button("Automatic title", lambda: ed.set_value(path, st.DELETE, "Reset axis title"))
 
     def _axis_ticks(self, s, ax):
@@ -1487,7 +1487,7 @@ class PropertiesPanel(QWidget):
         d = st.DEFAULTS["ticks"]
         self._num(s, "Major length", ("ticks", "major_pt"), d["major_pt"], 0, 40, 1, 1, " pt")
         self._num(s, "Minor length", ("ticks", "minor_pt"), d["minor_pt"], 0, 40, 1, 1, " pt")
-        self._num(s, "Width", ("ticks", "width_pt"), d["width_pt"], 0, 10, 0.25, 2, " pt", "Change tick width")
+        self._num(s, "Width", ("ticks", "width_pt"), d["width_pt"], 0, 10, 0.5, 2, " pt", "Change tick width")
         s.color("Color",
                 lambda: self._get(lp("tick_color"), "") or self._axis_color(ax)
                 or self._get(("frame", "color"), st.DEFAULTS["frame"]["color"]),
@@ -1504,7 +1504,7 @@ class PropertiesPanel(QWidget):
         self._cmb(s, "Format", list(LABEL_FORMAT_LABELS.items()), lp("label_format"), "decimal", "Change label format")
         self._cmb(s, "Decimals", [(-1, "Auto")] + [(n, str(n)) for n in range(7)],
                   lp("label_decimals"), -1, "Change label decimals")
-        self._num(s, "Size", ("text", "tick_pt"), st.DEFAULTS["text"]["tick_pt"], 4, 100, 1, 1, " pt", "Change label size")
+        self._num(s, "Size", ("text", "tick_pt"), st.DEFAULTS["text"]["tick_pt"], 4, 100, 0.5, 1, " pt", "Change label size")
         self._num(s, "Gap", ("ticks", "label_gap_pt"), st.DEFAULTS["ticks"]["label_gap_pt"], 0, 60, 1, 1, " pt")
         self._num(s, "Rotation", lp("label_rotation"), 0.0, -90.0, 90.0, 15.0, 0, " °", "Change label rotation")
         s.color("Color",
@@ -1521,12 +1521,12 @@ class PropertiesPanel(QWidget):
         self._clr(s, "Major color", lp("grid_major_color"), d["grid_major_color"])
         self._cmb(s, "Major style", list(DASH_LABELS.items()), lp("grid_major_dash"),
                   d["grid_major_dash"], "Change major grid style")
-        self._num(s, "Major width", lp("grid_major_width"), d["grid_major_width"], 0.1, 10.0, 0.25, 2, " pt")
+        self._num(s, "Major width", lp("grid_major_width"), d["grid_major_width"], 0.1, 10.0, 0.5, 2, " pt")
         self._chk(s, "Minor", lp("grid_minor"), False, "Show minor grid", "Show")
         self._clr(s, "Minor color", lp("grid_minor_color"), d["grid_minor_color"])
         self._cmb(s, "Minor style", list(DASH_LABELS.items()), lp("grid_minor_dash"),
                   d["grid_minor_dash"], "Change minor grid style")
-        self._num(s, "Minor width", lp("grid_minor_width"), d["grid_minor_width"], 0.1, 10.0, 0.25, 2, " pt")
+        self._num(s, "Minor width", lp("grid_minor_width"), d["grid_minor_width"], 0.1, 10.0, 0.5, 2, " pt")
 
     # Legend
 
@@ -1534,8 +1534,8 @@ class PropertiesPanel(QWidget):
         d = st.DEFAULTS["legend"]
         self._chk(s, "Show", ("legend", "show"), d["show"], "Show legend")
         self._cmb(s, "Place", list(PLACE_LABELS.items()), ("legend", "place"), d["place"], "Move legend")
-        self._num(s, "Font size", ("legend", "font_pt"), d["font_pt"], 4, 100, 1, 1, " pt")
-        self._num(s, "Frame width", ("legend", "line_width"), d["line_width"], 0, 10, 0.25, 2, " pt")
+        self._num(s, "Font size", ("legend", "font_pt"), d["font_pt"], 4, 100, 0.5, 1, " pt")
+        self._num(s, "Frame width", ("legend", "line_width"), d["line_width"], 0, 10, 0.5, 2, " pt")
 
     def _legend_items(self, s):
         ed = self.editor
@@ -2049,7 +2049,7 @@ class PropertiesPanel(QWidget):
         return out or ["solid"]
 
     def _all_series_line(self, s):
-        self._all_num(s, "Width", "linewidth", 0.5, 0.05, 20, 0.25, 2, " pt")
+        self._all_num(s, "Width", "linewidth", 0.5, 0.05, 20, 0.5, 2, " pt")
         s.note("Series take these line styles in turn, like the symbols.")
 
         def sample(p, rect, entry, j):
@@ -2077,7 +2077,7 @@ class PropertiesPanel(QWidget):
     def _all_series_border(self, s):
         s.combo("Color", list(BORDER_COLOR_LABELS.items()), lambda: self._all_get("border_color", "black"),
                 self._put(self._all_style_path("border_color"), "Change all series border color"))
-        self._all_num(s, "Width", "border_width", 0.5, 0, 10, 0.25, 2, " pt")
+        self._all_num(s, "Width", "border_width", 0.5, 0, 10, 0.5, 2, " pt")
         s.note("Series take these border styles in turn, like the line styles.")
 
         def sample(p, rect, entry, j):
@@ -2093,7 +2093,7 @@ class PropertiesPanel(QWidget):
     def _all_series_drop(self, s):
         s.combo("Drop to", list(DROP_TO_LABELS.items()), lambda: self._all_get("drop_to", "x"),
                 self._put(self._all_style_path("drop_to"), "Change all series drop lines"))
-        self._all_num(s, "Width", "drop_width", 0.5, 0.05, 10, 0.25, 2, " pt")
+        self._all_num(s, "Width", "drop_width", 0.5, 0.05, 10, 0.5, 2, " pt")
         s.combo("Style", list(SERIES_DASH_LABELS.items()), lambda: st.canon_series_dash(self._all_get("drop_dash", "dash")),
                 self._put(self._all_style_path("drop_dash"), "Change all series drop line style"))
 
@@ -2532,7 +2532,7 @@ class PropertiesPanel(QWidget):
 
     def _series_line(self, s, i):
         self._own_bar(s, i, SERIES_KEYS["Line"])
-        self._style_num(s, "Width", i, "linewidth", 0.05, 20, 0.25, 2, " pt")
+        self._style_num(s, "Width", i, "linewidth", 0.05, 20, 0.5, 2, " pt")
         self._style_combo(s, "Style", i, "dash", list(SERIES_DASH_LABELS.items()))
 
     def _series_symbol(self, s, i):
@@ -2579,13 +2579,13 @@ class PropertiesPanel(QWidget):
     def _series_border(self, s, i):
         self._own_bar(s, i, SERIES_KEYS["Border"])
         self._style_combo(s, "Color", i, "border_color", list(BORDER_COLOR_LABELS.items()))
-        self._style_num(s, "Width", i, "border_width", 0, 10, 0.25, 2, " pt")
+        self._style_num(s, "Width", i, "border_width", 0, 10, 0.5, 2, " pt")
         self._style_combo(s, "Style", i, "border_dash", list(SERIES_DASH_LABELS.items()))
 
     def _series_drop(self, s, i):
         self._own_bar(s, i, SERIES_KEYS["Drop lines"])
         self._style_combo(s, "Drop to", i, "drop_to", list(DROP_TO_LABELS.items()))
-        self._style_num(s, "Width", i, "drop_width", 0.05, 10, 0.25, 2, " pt")
+        self._style_num(s, "Width", i, "drop_width", 0.05, 10, 0.5, 2, " pt")
         self._style_combo(s, "Style", i, "drop_dash", list(SERIES_DASH_LABELS.items()))
 
     def _series_color(self, s, i):
@@ -2780,13 +2780,13 @@ class PropertiesPanel(QWidget):
         if kind == "text":
             def text(s):
                 s.text("Text", lambda: self._get(path("text"), ""), lambda v: self.editor.set_value(path("text"), v, "Change text"))
-                f_num(s, "Size", "font_pt", 4, 200, 1, 1, " pt")
+                f_num(s, "Size", "font_pt", 4, 200, 0.5, 1, " pt")
                 f_chk(s, "Bold", "bold")
                 f_chk(s, "Italic", "italic")
                 f_clr(s, "Color", "color")
 
             def box(s):
-                f_num(s, "Border width", "box_width", 0, 10, 0.25, 2, " pt")
+                f_num(s, "Border width", "box_width", 0, 10, 0.5, 2, " pt")
                 f_clr(s, "Border color", "box_color")
                 f_chk(s, "Fill", "fill")
                 f_clr(s, "Fill color", "fill_color")
@@ -2800,7 +2800,7 @@ class PropertiesPanel(QWidget):
         if kind in ("line", "arrow"):
             def line(s):
                 f_clr(s, "Color", "color")
-                f_num(s, "Width", "width", 0.05, 20, 0.25, 2, " pt")
+                f_num(s, "Width", "width", 0.05, 20, 0.5, 2, " pt")
                 f_dash(s)
 
             def ends(s):
@@ -2816,7 +2816,7 @@ class PropertiesPanel(QWidget):
 
         def line(s):
             f_clr(s, "Color", "color")
-            f_num(s, "Width", "width", 0, 20, 0.25, 2, " pt")
+            f_num(s, "Width", "width", 0, 20, 0.5, 2, " pt")
             f_dash(s)
 
         def fill(s):

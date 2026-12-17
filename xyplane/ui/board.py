@@ -770,7 +770,8 @@ class BoardEditor(QWidget):
         return figure.export_figure(layout, self.scenes(), path, fmt or Path(path).suffix.lstrip(".") or ex["format"],
                                     ex["dpi"] if dpi is None else dpi,
                                     ex["width_mm"] if width_mm is None else width_mm,
-                                    ex["panel_letters"] if letters is None else letters)
+                                    ex["panel_letters"] if letters is None else letters,
+                                    prefs.export_transparent())
 
     def figure_size(self, width_mm=None, selected_only=False):
         graphs = self.selected_graphs() if selected_only and self.selected else self.graphs()
@@ -1602,8 +1603,8 @@ class BoardPanel(QWidget):
         self.rows = self._number(2, 1, figure.MAX_GRID, 0, lambda v: self._set(rows=int(v)))
         self.grid_row = self._pair(kit.StackedField("Columns", self.cols), kit.StackedField("Rows", self.rows))
         outer.addWidget(self.grid_row)
-        self.h_offset = self._number(5.0, 0, 1000, 1, lambda v: self._set(h_offset_mm=float(v)), "mm")
-        self.v_offset = self._number(5.0, 0, 1000, 1, lambda v: self._set(v_offset_mm=float(v)), "mm")
+        self.h_offset = self._number(5.0, 0, 1000, 1, lambda v: self._set(h_offset_mm=self._to_mm(v)), "mm")
+        self.v_offset = self._number(5.0, 0, 1000, 1, lambda v: self._set(v_offset_mm=self._to_mm(v)), "mm")
         self.offset_row = self._pair(kit.StackedField("Horizontal offset", self.h_offset),
                                      kit.StackedField("Vertical offset", self.v_offset))
         outer.addWidget(self.offset_row)
@@ -1651,7 +1652,7 @@ class BoardPanel(QWidget):
             self.width_preset.addItem(text, mm)
         self.width_preset.addItem("Custom", None)
         self.width_preset.activated.connect(self._pick_width)
-        self.width_mm = self._number(90.0, 0, 10000, 1, lambda v: self._set_export(width_mm=float(v)), "mm")
+        self.width_mm = self._number(90.0, 0, 10000, 1, lambda v: self._set_export(width_mm=self._to_mm(v)), "mm")
         self.width_mm.setToolTip("0 keeps the actual size of the graphs")
         self.letters = kit.CheckBox("Panel letters (a), (b), (c)")
         self.letters.toggled.connect(lambda on: self._set_export(panel_letters=bool(on)))
@@ -1700,17 +1701,41 @@ class BoardPanel(QWidget):
         self.editor.main_window.status_message(
             f"Pasted the graph format on {n} graph{'s' if n != 1 else ''}" if n else "Nothing changed")
 
+    # The board keeps its sizes in mm; the boxes and the size label show the unit of Settings.
+
+    @property
+    def _inch(self):
+        return prefs.size_unit() == "inch"
+
+    def _to_mm(self, value):
+        return float(value) * (MM_PER_INCH if self._inch else 1.0)
+
+    def _from_mm(self, mm):
+        return mm / MM_PER_INCH if self._inch else mm
+
+    def _show_unit(self):
+        unit, decimals = ("in", 2) if self._inch else ("mm", 1)
+        for field, limit in ((self.h_offset, 1000), (self.v_offset, 1000), (self.width_mm, 10000)):
+            field.setUnit(unit)
+            field.setDecimals(decimals)
+            field.setRange(0, self._from_mm(limit))
+            field.setStep(0.1 if self._inch else 1.0)
+        for index in range(self.width_preset.count()):
+            mm = self.width_preset.itemData(index)
+            if mm:
+                self.width_preset.setItemText(index, f"{mm / MM_PER_INCH:.2f} in" if self._inch else f"{mm:g} mm")
+
     def _pick_width(self, index):
         mm = self.width_preset.itemData(index)
         if mm is not None:
-            self.width_mm.setValue(mm)
+            self.width_mm.setValue(self._from_mm(mm))
 
     def _update_size(self):
         w, h = self.editor.figure_size(selected_only=self.selected_only())
         if not w:
             self.size_label.setText("No graphs")
             return
-        text = f"{w:.1f} × {h:.1f} mm"
+        text = f"{self._from_mm(w):.2f} × {self._from_mm(h):.2f} in" if self._inch else f"{w:.1f} × {h:.1f} mm"
         ex = self.editor.export_settings()
         if ex["format"] not in VECTOR_FORMATS:
             text += f" · {round(w / MM_PER_INCH * ex['dpi'])} × {round(h / MM_PER_INCH * ex['dpi'])} px"
@@ -1723,11 +1748,12 @@ class BoardPanel(QWidget):
         ls, ex = editor.layout_settings(), editor.export_settings()
         self._loading = True
         try:
+            self._show_unit()
             self.mode.setCurrentIndex(MODES.index(ls["mode"]))
             self.cols.setValue(ls["cols"])
             self.rows.setValue(ls["rows"])
-            self.h_offset.setValue(ls["h_offset_mm"])
-            self.v_offset.setValue(ls["v_offset_mm"])
+            self.h_offset.setValue(self._from_mm(ls["h_offset_mm"]))
+            self.v_offset.setValue(self._from_mm(ls["v_offset_mm"]))
             self.grid_row.setVisible(ls["mode"] == "grid")
             self.offset_row.setVisible(ls["mode"] != "free")
             self.format.setCurrentIndex(figure.FIGURE_FORMATS.index(ex["format"]))
@@ -1735,7 +1761,7 @@ class BoardPanel(QWidget):
             vector = ex["format"] in VECTOR_FORMATS
             self.dpi_row.setVisible(not vector)
             self.vector_label.setVisible(vector)
-            self.width_mm.setValue(ex["width_mm"])
+            self.width_mm.setValue(self._from_mm(ex["width_mm"]))
             preset = self.width_preset.findData(ex["width_mm"])
             self.width_preset.setCurrentIndex(preset if preset >= 0 else self.width_preset.count() - 1)
             self.letters.setChecked(ex["panel_letters"])

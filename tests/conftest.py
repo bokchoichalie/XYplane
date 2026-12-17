@@ -3,11 +3,29 @@
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# The offscreen platform finds no fonts on Windows without this. Text then measures 12 px high, and layout tests
+# pass only when a module that sets it happens to be imported before the QApplication is made.
+os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"))
 
 import pytest
 from PySide6.QtCore import QSettings
+from PySide6.QtWidgets import QApplication, QDialog
 
 from xyplane import credentials, crashlog, prefs, recovery
+
+
+@pytest.fixture(autouse=True)
+def close_leftover_dialogs():
+    """A dialog a test leaves open stays on top of later windows and takes the events that QTest.mouseMove
+    routes by cursor position, so hover tests fail only when run after it."""
+    yield
+    app = QApplication.instance()
+    if app is None:
+        return
+    for widget in app.topLevelWidgets():
+        if isinstance(widget, QDialog) and widget.isVisible():
+            widget.close()
+    app.processEvents()
 
 
 @pytest.fixture(autouse=True)

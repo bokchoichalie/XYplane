@@ -19,6 +19,7 @@ from xyplane import io as xyio
 from xyplane.io import table as xytable
 from xyplane.model import Book, Folder
 from xyplane.ui import theme
+from xyplane.ui.background import Cancelled, run_with_progress
 from xyplane.ui.commands import Command
 
 log = logging.getLogger(__name__)
@@ -59,9 +60,12 @@ def _import_book(window, path, reader, label):
     path = Path(path)
     warnings = []
     try:
-        book = reader(path, warnings)
+        book = run_with_progress(window, f"Importing {path.name}…", reader, path, warnings)
         if not any(s.columns for s in book.sheets):
             raise ValueError("The file contains no data.")
+    except Cancelled:
+        window.status_message("Import cancelled")
+        return None
     except Exception as e:
         log.info("import of %s failed: %s", path, e)
         _fail(window, path.name, e)
@@ -91,7 +95,10 @@ def import_project(window, path):
     path = Path(path)
     warnings = []
     try:
-        project = xyio.import_opju(path, warnings)
+        project = run_with_progress(window, f"Importing {path.name}…", xyio.import_opju, path, warnings)
+    except Cancelled:
+        window.status_message("Import cancelled")
+        return None
     except Exception as e:
         log.info("import of %s failed: %s", path, e)
         _fail(window, path.name, e)

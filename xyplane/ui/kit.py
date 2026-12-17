@@ -38,9 +38,12 @@ ZoomCluster, StatusPill        | status bar zoom group and status pill          
 from dataclasses import dataclass
 
 import math
+import sys
 
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import (
+    QColor, QFont, QFontMetrics, QGuiApplication, QIcon, QPainter, QPainterPath, QPen, QPolygonF,
+)
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
@@ -1021,6 +1024,51 @@ class _NumberEdit(QLineEdit):
         self._owner.set_focus_look(False)
 
 
+class _StepButton(QToolButton):
+    """Half of the step arrows at the right end of a number box: a small filled triangle up or down."""
+
+    def __init__(self, direction, parent):
+        super().__init__(parent)
+        self.direction = direction
+        self.setObjectName("KitNumberStep")
+        self.setAccessibleName("Increase" if direction > 0 else "Decrease")
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setCursor(Qt.ArrowCursor)
+        # Holding the button keeps stepping, as in a spin box.
+        self.setAutoRepeat(True)
+        self.setAutoRepeatDelay(400)
+        self.setAutoRepeatInterval(60)
+        self.modifiers = Qt.NoModifier
+
+    def mousePressEvent(self, event):
+        # Shift or Ctrl held at the press sizes every step of the click and of its repeats.
+        self.modifiers = event.modifiers()
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        self.modifiers = Qt.NoModifier
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        if self.isEnabled() and (self.underMouse() or self.isDown()):
+            # Kept 1 px clear of the box's rounded border: a fill on the border's smoothed pixels paints
+            # over its corner, and the corner then looks cut.
+            box = self.parentWidget().parentWidget()
+            inside = QPainterPath()
+            inside.addRoundedRect(QRectF(box.rect()).adjusted(2, 2, -2, -2), 2, 2)
+            p.setClipPath(inside.translated(QPointF(self.mapFrom(box, QPoint(0, 0)))))
+            p.fillRect(self.rect(), QColor(theme.ACCENT_BG))
+            p.setClipping(False)
+        color = theme.INK if self.isDown() else theme.TEXT2
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(color if self.isEnabled() else theme.DISABLED))
+        cx, cy, d = self.width() / 2, self.height() / 2, self.direction
+        p.drawPolygon(QPolygonF([QPointF(cx - 3.5, cy + 2 * d), QPointF(cx + 3.5, cy + 2 * d),
+                                 QPointF(cx, cy - 2 * d)]))
+
+
 _NUMBER_QSS = """
 QFrame#KitNumberField {
     border: 1px solid %(line2)s; border-radius: 4px; background: %(work)s;
@@ -1034,20 +1082,22 @@ QLineEdit#KitNumberEdit {
 QLineEdit#KitNumberEdit:disabled { color: %(disabled)s; }
 QLabel#KitNumberUnit { border: 0; background: transparent; color: %(text2)s; font-size: 11px; }
 QLabel#KitNumberUnit:disabled { color: %(disabled)s; }
+QWidget#KitNumberSteps { border: 0; border-left: 1px solid %(line2)s; background: transparent; }
 """
 
 
 class NumberField(QFrame):
-    """A number box: no spin arrows, the mouse wheel and Up/Down change the value.
+    """A number box: the step arrows at its right end, the mouse wheel and Up/Down change the value.
 
     Shift makes a step 10 times larger and Ctrl 10 times smaller. By default the wheel works only while
     the box has the keyboard focus, so scrolling a panel never changes a value by accident.
     """
 
     valueChanged = Signal(float)
+    STEPS_WIDTH = 16
 
     def __init__(self, value=0.0, *, unit="", minimum=-1e12, maximum=1e12, step=1.0, decimals=2,
-                 wheel_needs_focus=True, live=False, parent=None):
+                 wheel_needs_focus=True, live=False, arrows=True, parent=None):
         super().__init__(parent)
         self.setObjectName("KitNumberField")
         self.setFixedHeight(26)
@@ -1065,11 +1115,27 @@ class NumberField(QFrame):
         self._unit = QLabel(unit, self)
         self._unit.setObjectName("KitNumberUnit")
         self._unit.setVisible(bool(unit))
+        self.steps = QWidget(self)
+        self.steps.setObjectName("KitNumberSteps")
+        self.steps.setAttribute(Qt.WA_StyledBackground, True)
+        self.steps.setFixedWidth(self.STEPS_WIDTH)
+        column = QVBoxLayout(self.steps)
+        # Clear of the left rule, so a hovered half does not cover it.
+        column.setContentsMargins(1, 0, 0, 0)
+        column.setSpacing(0)
+        self.step_up, self.step_down = _StepButton(1, self.steps), _StepButton(-1, self.steps)
+        for button in (self.step_up, self.step_down):
+            button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+            button.clicked.connect(lambda _=False, b=button: self._step_clicked(b.direction, b.modifiers))
+            column.addWidget(button)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 8, 0)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         layout.addWidget(self.edit, 1)
         layout.addWidget(self._unit)
+        layout.addSpacing(6 if arrows else 8)
+        layout.addWidget(self.steps)
+        self.steps.setVisible(arrows)
         self.setFocusProxy(self.edit)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setProperty("kitFocus", False)
@@ -1115,7 +1181,13 @@ class NumberField(QFrame):
         """Fix the text width to `chars` digits, as the page size boxes do."""
         digit = QFontMetrics(self.edit.font()).horizontalAdvance("0")
         unit = self._unit.sizeHint().width() if self._unit.text() else 0
-        self.setFixedWidth(chars * digit + 16 + unit + 8 + 2)
+        arrows = 6 + self.STEPS_WIDTH if not self.steps.isHidden() else 8
+        self.setFixedWidth(chars * digit + 16 + unit + arrows + 2)
+
+    def _step_clicked(self, direction, modifiers):
+        # A number typed but not yet committed is the one the arrow steps from.
+        self._commit()
+        self.nudge(direction, modifiers)
 
     def nudge(self, direction, modifiers=Qt.NoModifier):
         step = self._step
@@ -1323,6 +1395,32 @@ def slim_scroll_bar(area):
     """A thin vertical scroll bar that fits inside the panel margin."""
     area.verticalScrollBar().setStyleSheet(
         _SCROLL_QSS % dict(_PALETTE, bar=SCROLL_BAR_PX, radius=SCROLL_BAR_PX // 2))
+
+
+_DWMWA_WINDOW_CORNER_PREFERENCE = 33
+_DWMWA_BORDER_COLOR = 34
+_DWMWCP_ROUND = 2
+
+
+def accent_window_frame(window):
+    """Give the Windows frame of `window` an accent edge and round corners. Call it once the window is shown.
+    Windows 11 draws both; older Windows and other platforms keep their own frame."""
+    if sys.platform != "win32" or QGuiApplication.platformName() != "windows":
+        return
+    import ctypes
+    from ctypes import wintypes
+    color = QColor(theme.ACCENT)
+    # COLORREF is 0x00BBGGRR.
+    values = ((_DWMWA_BORDER_COLOR, color.red() | color.green() << 8 | color.blue() << 16),
+              (_DWMWA_WINDOW_CORNER_PREFERENCE, _DWMWCP_ROUND))
+    try:
+        dwm = ctypes.WinDLL("dwmapi")
+    except OSError:
+        return
+    hwnd = wintypes.HWND(int(window.winId()))
+    for attribute, value in values:
+        data = wintypes.DWORD(value)
+        dwm.DwmSetWindowAttribute(hwnd, wintypes.DWORD(attribute), ctypes.byref(data), ctypes.sizeof(data))
 
 
 def scroll_gutter(area):

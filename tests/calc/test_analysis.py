@@ -112,6 +112,14 @@ def test_reduce():
     close(gy, np.sin([2.0, 2.5, 3.0, 3.5]))
     with pytest.raises(A.AnalysisError, match="in the X range"):
         A.reduce_even(xe, ye, "ratio", start=2.0, end=2.05)
+    # A point chosen from a group keeps its own X, so it lies on the data.
+    gx, gy = A.reduce_even(xe, ye, "bins", bins=10, method="yfirstxfirst")
+    close(gx, xe[::10])
+    close(gy, ye[::10])
+    gx, gy = A.reduce_even(xr, yr, "bins", bins=3, method="yranxbinc", seed=4)
+    assert all(np.any((xr == a) & (yr == b)) for a, b in zip(gx, gy))
+    gx, gy = A.reduce_even(xe, ye, "ratio", rfactor=4, method="yranxbinc", seed=4)
+    assert all(np.any((xe == a) & (ye == b)) for a, b in zip(gx, gy))
     rx, ry, cx, cn = A.reduce_dup_x([3, 1, 1, 2, 2, 2, 4, 4, 5, 1.0000000001], [7, 1, 2, 3, 4, 8, 5, 9, 6, 4], "sd")
     close(np.r_[rx, ry], [1, 2, 3, 4, 5, 1.527525, 2.645751, 7, 2.828427, 6], 5e-7)
     close(np.r_[cx, cn], [1, 2, 4, 3, 3, 2])
@@ -153,3 +161,22 @@ def test_interp2_kriging_and_spline():
     close(A.interp2(kx, ky, kz, tx, ty, "sp", smooth=0.5), [0.8720703380760049, 1.487272822420068, 1.7642150366814149], 1e-10)
     with pytest.raises(A.AnalysisError):
         A.interp2(kx, ky, kz, tx, ty, "sp", smooth=0)
+
+
+def test_keep_points_takes_original_points_evenly_over_the_rows():
+    x = np.r_[0, 0.5, 1, 1, 2, 30, 80, 120, 300, 600.0]
+    y = np.r_[0, 8, 15, 22, 25, 25, 27, 28, 34, 44.0]
+    gx, gy = A.reduce_even(x, y, "keep", keep=4)
+    close(gx, [0, 1, 80, 600])
+    close(gy, [0, 22, 27, 44])
+    # 100 rows to 50: first and last kept, the rest evenly between, each an original point.
+    xe = np.arange(100.0)
+    gx, gy = A.reduce_even(xe, xe ** 2, "keep", keep=50)
+    assert len(gx) == 50 and gx[0] == 0 and gx[-1] == 99
+    assert all(np.any((xe == a) & (xe ** 2 == b)) for a, b in zip(gx, gy))
+    # Rows stay in their order, even when X turns back.
+    gx, _ = A.reduce_even([0, 5, 10, 5, 0], [1, 2, 3, 4, 5], "keep", keep=3)
+    close(gx, [0, 10, 0])
+    # Asking for more points than there are keeps them all; an X range keeps only its rows.
+    assert len(A.reduce_even(x, y, "keep", keep=500)[0]) == 10
+    close(A.reduce_even(x, y, "keep", keep=2, start=10, end=500)[0], [30, 300])

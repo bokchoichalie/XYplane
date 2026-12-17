@@ -1,4 +1,4 @@
-﻿# Packaging
+# Packaging
 
 Builds the Windows executable with PyInstaller (onedir, no installer).
 
@@ -15,3 +15,16 @@ Builds the Windows executable with PyInstaller (onedir, no installer).
 - `dist\XYplane-<version>-win64.zip` (version from `xyplane\__init__.py`)
 
 `build/` and `dist/` are ignored by git.
+
+## Reproducible builds
+
+CI installs pinned versions from equirements.lock (runtime) and equirements-dev.txt. Regenerate the lock from a clean venv after changing equirements.txt.
+
+## Code signing (optional)
+
+Set the certificate thumbprint before building to sign XYplane.exe and Setup.exe with signtool (Windows SDK). The certificate must be in the certificate store. SHA256SUMS is computed after signing. Without the variable the build prints "Signing skipped".
+
+```powershell
+$env:XYPLANE_SIGN_CERT_SHA1 = '<thumbprint>'
+.\packaging\build.ps1 -Clean
+```

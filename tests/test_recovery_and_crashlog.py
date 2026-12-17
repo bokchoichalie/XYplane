@@ -92,6 +92,89 @@ def test_install_hooks_records_sys_and_thread_exceptions(monkeypatch):
     assert any("thread:TestWorker" in p.read_text(encoding="utf-8") for p in logs)
 
 
+def test_hook_calls_on_error_with_the_log_path_and_survives_a_failing_callback(monkeypatch):
+    monkeypatch.setattr(sys, "excepthook", lambda *args: None)
+    monkeypatch.setattr(threading, "excepthook", lambda args: None)
+    calls = []
+    crashlog.install_hooks(on_error=lambda path, t, v: calls.append((path, t, v)))
+    try:
+        raise ValueError("shown-to-user")
+    except ValueError:
+        sys.excepthook(*sys.exc_info())
+    path, exc_type, exc_value = calls[0]
+    assert exc_type is ValueError and str(exc_value) == "shown-to-user"
+    assert "shown-to-user" in path.read_text(encoding="utf-8")
+
+    def broken(path, t, v):
+        raise RuntimeError("callback failed")
+
+    crashlog.install_hooks(on_error=broken)
+    try:
+        raise ValueError("again")
+    except ValueError:
+        sys.excepthook(*sys.exc_info())
+
+
+def test_thread_hook_does_not_call_on_error(monkeypatch):
+    monkeypatch.setattr(sys, "excepthook", lambda *args: None)
+    monkeypatch.setattr(threading, "excepthook", lambda args: None)
+    calls = []
+    crashlog.install_hooks(on_error=lambda *a: calls.append(a))
+
+    def worker():
+        raise ZeroDivisionError("in-thread")
+
+    t = threading.Thread(target=worker)
+    t.start()
+    t.join()
+    assert calls == []
+
+
+def test_open_and_recover_return_false_on_any_load_error(window, monkeypatch, tmp_path):
+    from xyplane import xypfile
+
+    def broken(path):
+        raise RuntimeError("corrupt")
+
+    shown = []
+    monkeypatch.setattr(xypfile, "load", broken)
+    monkeypatch.setattr(xypfile, "load_with_report", broken)
+    monkeypatch.setattr(window, "show_error", lambda text, details="": shown.append((text, details)))
+    target = tmp_path / "bad.xyp"
+    target.write_bytes(b"x")
+    assert window.open_project(target) is False
+    assert shown[-1] == ("Could not open bad.xyp.", "The file is damaged or not an XYplane project.")
+    assert any("corrupt" in p.read_text(encoding="utf-8") for p in crashlog.logs_dir().glob("crash-*.log"))
+
+    entry = type("Entry", (), {"xyp_path": target, "title": "Backup"})()
+    assert window.recover_backup(entry) is False
+    assert shown[-1][0] == "Could not recover Backup."
+
+
+def test_open_and_recover_report_failed_structure_conversion(window, monkeypatch, tmp_path):
+    from xyplane import xypfile
+    from xyplane.ui import mainwindow
+
+    target = tmp_path / "ok.xyp"
+    xypfile.save(Project(Folder("P", [])), target)
+
+    def broken(project):
+        raise RuntimeError("bad structure")
+
+    shown = []
+    errors = []
+    monkeypatch.setattr(mainwindow, "keep_items_in_folders", broken)
+    monkeypatch.setattr(window, "show_error", lambda text, details="": shown.append((text, details)))
+    monkeypatch.setattr(window, "_set_project", lambda *a: pytest.fail("project replaced"))
+    assert window.open_project(target) is False
+    assert shown[-1] == ("Could not open ok.xyp.", "The file is damaged or not an XYplane project.")
+    assert window.open_project(target, on_error=lambda p, t: errors.append(t)) is False
+    assert errors == ["bad structure"]
+    entry = type("Entry", (), {"xyp_path": target, "title": "Backup"})()
+    assert window.recover_backup(entry) is False
+    assert shown[-1] == ("Could not recover Backup.", "The backup is damaged.")
+
+
 def test_open_logs_folder_creates_dir_and_opens_url(window, monkeypatch):
     opened = []
     monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url) or True)

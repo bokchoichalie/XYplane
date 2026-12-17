@@ -1,4 +1,4 @@
-﻿param(
+param(
     [switch]$Clean,          # remove build/ and dist/ before building
     [switch]$SkipInstaller   # skip Inno Setup Setup.exe even if ISCC.exe is installed
 )
@@ -13,6 +13,14 @@ if ($Clean) {
     Remove-Item -Recurse -Force $build, $dist -ErrorAction SilentlyContinue
 }
 
+# Signing happens before zip/installer/hash steps so every artifact and SHA256SUMS contain the signed files.
+function Sign-File($path) {
+    if (-not $env:XYPLANE_SIGN_CERT_SHA1) { Write-Host "Signing skipped"; return }
+    $signtool = (Get-Command signtool -ErrorAction SilentlyContinue).Source
+    if (-not $signtool) { throw "signtool.exe not found (install the Windows SDK)" }
+    & $signtool sign /sha1 $env:XYPLANE_SIGN_CERT_SHA1 /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $path
+    if ($LASTEXITCODE -ne 0) { throw "signtool failed for $path" }
+}
 $init = Get-Content (Join-Path $root "xyplane\__init__.py") -Raw
 if ($init -notmatch '__version__\s*=\s*"([^"]+)"') { throw "__version__ not found" }
 $version = $Matches[1]
@@ -22,6 +30,7 @@ if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
 
 $appDir = Join-Path $dist "XYplane"
 if (-not (Test-Path (Join-Path $appDir "XYplane.exe"))) { throw "XYplane.exe missing" }
+Sign-File (Join-Path $appDir "XYplane.exe")
 
 # License files go beside the exe so users see them without opening _internal.
 & $python (Join-Path $root "tools\third_party_notices.py")
@@ -53,6 +62,7 @@ if (-not $SkipInstaller) {
         & $iscc "/DAppVersion=$version" (Join-Path $PSScriptRoot "xyplane.iss")
         if ($LASTEXITCODE -ne 0) { throw "Inno Setup (ISCC) failed" }
         if (-not (Test-Path $setupExe)) { throw "Setup.exe missing" }
+        Sign-File $setupExe
         $artifacts += $setupExe
         Write-Host "Built $setupExe"
     } else {

@@ -73,6 +73,8 @@ def _no_run(inp, p):
 
 def _make_full(p):
     k = p["factors"]
+    if p["replicates"] < 1:
+        raise AnalysisError("Replicates must be 1 or more.")
     sets = _level_sets(p["levels"], k)
     return _plan(doe.full_factorial(sets or [2] * k, _names(p["names"]), p["replicates"]))
 

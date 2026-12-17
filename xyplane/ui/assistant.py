@@ -4,7 +4,9 @@ import json
 import logging
 import math
 from collections import Counter
+from concurrent.futures import Future, TimeoutError as FutureTimeout
 from contextlib import nullcontext
+from threading import Event
 from uuid import uuid4
 
 from PySide6.QtCore import QObject, QPoint, QRunnable, QSettings, QSize, Qt, QThreadPool, QTimer, Signal, Slot
@@ -13,6 +15,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget,
 )
 
+from xyplane import assistant_agent as agent
 from xyplane import assistant_provider as api
 from xyplane import credentials
 from xyplane.assistant_intent import NAMED_COLUMNS, choice_index, proposals_match, route_request
@@ -21,6 +24,7 @@ from xyplane.plot.scale import valid_range
 from xyplane.ui import analysis, theme
 from xyplane.ui.analysis_core import graph_source
 from xyplane.ui.assistant_mcp import MCPSettings
+from xyplane.ui.assistant_tools import ToolError, Tools
 from xyplane.ui.commands import Command
 from xyplane.ui.graph import _graph_editor
 from xyplane.ui.mainwindow import iter_nodes
@@ -300,6 +304,49 @@ class _Request(QRunnable):
         self.result.ready.emit(result)
 
 
+READ_TOOLS = ("list_items", "describe_item", "list_commands", "list_analyses")
+
+
+class _AgentBridge(QObject):
+    step = Signal(str)
+    call = Signal(object)
+    done = Signal(object)
+
+
+class _AgentJob(QRunnable):
+    """One Anthropic request loop on a worker thread. Tool calls go to the UI thread and come back through a Future."""
+
+    def __init__(self, key, model, prompt, history=()):
+        super().__init__()
+        self.arguments = (key, model, prompt)
+        self.history = list(history)
+        self.cancel = Event()
+        self.bridge = _AgentBridge()
+
+    def execute(self, name, arguments):
+        future = Future()
+        self.bridge.call.emit((name, arguments, future))
+        while True:
+            try:
+                return future.result(timeout=0.1)
+            except FutureTimeout:
+                if self.cancel.is_set():
+                    future.cancel()
+                    raise agent.Cancelled from None
+
+    def run(self):
+        try:
+            result = agent.run_agent(*self.arguments, self.execute, self.bridge.step.emit, self.cancel.is_set,
+                                     self.history)
+        except Exception as error:
+            # SDK exceptions can contain request headers or project data.
+            result = agent.AgentResult(error=f"Request failed ({type(error).__name__}).")
+        finally:
+            self.arguments = ()
+            self.history = []
+        self.bridge.done.emit(result)
+
+
 class _Log(QScrollArea):
     """The conversation: one widget per message, anchored to the bottom."""
 
@@ -394,6 +441,9 @@ class Assistant(QWidget):
         self.key_store_failed = False
         self.popover = None
         self.job = self.pending = None
+        self.gate = self.group = self.tools = None
+        self.group_start = 0
+        self._models_shown = None
         self.column_choices = None
         self.expected_calls = []
         self.mcp = self.mcp_ticket = None
@@ -401,6 +451,9 @@ class Assistant(QWidget):
         self.executing = False
         self.mcp_request.connect(self.handle_mcp, Qt.QueuedConnection)
         self.history = []
+        # The Anthropic conversation and the model that wrote it; another model starts a new conversation.
+        self.agent_messages = []
+        self.agent_model = None
         self.project = window.project
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -409,11 +462,19 @@ class Assistant(QWidget):
         model_row = QHBoxLayout()
         model_row.setContentsMargins(12, 0, 6, 0)
         model_row.setSpacing(4)
-        self.model_label = QLabel()
-        self.model_label.setTextFormat(Qt.PlainText)
-        self.model_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        self.model_label.setObjectName("ModelLine")
-        self.model_label.setFixedHeight(24)
+        self.model_box = self.model_label = QComboBox()
+        self.model_box.setObjectName("ModelSwitch")
+        self.model_box.setAccessibleName("Model")
+        self.model_box.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.model_box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.model_box.setMinimumContentsLength(8)
+        self.model_box.setFixedHeight(24)
+        self.model_box.activated.connect(self.choose_model)
+        self.new_chat = QPushButton("New chat")
+        self.new_chat.setObjectName("AssistantSecondary")
+        self.new_chat.setFixedHeight(22)
+        self.new_chat.setToolTip("Start a new conversation")
+        self.new_chat.clicked.connect(self.reset)
         self.settings = QToolButton()
         self.settings.setObjectName("PanelButton")
         self.settings.setIcon(theme.icon("Settings"))
@@ -421,7 +482,8 @@ class Assistant(QWidget):
         self.settings.setFixedSize(22, 22)
         self.settings.setToolTip("Assistant settings")
         self.settings.setAccessibleName("Assistant settings")
-        model_row.addWidget(self.model_label, 1)
+        model_row.addWidget(self.model_box, 1)
+        model_row.addWidget(self.new_chat)
         model_row.addWidget(self.settings)
         layout.addLayout(model_row)
 
@@ -472,11 +534,18 @@ class Assistant(QWidget):
         self.send = QPushButton("Send")
         self.send.setObjectName("AssistantPrimary")
         self.send.setFixedHeight(26)
+        self.stop = QPushButton("Stop")
+        self.stop.setObjectName("AssistantSecondary")
+        self.stop.setFixedHeight(26)
+        self.stop.clicked.connect(self.stop_agent)
         compose_row.addWidget(self.input, 1)
+        compose_row.addWidget(self.stop, 0, Qt.AlignBottom)
         compose_row.addWidget(self.send, 0, Qt.AlignBottom)
         layout.addWidget(self.composer)
         self.setStyleSheet(
-            f"QLabel#ModelLine, QLabel#UsageLine {{color: {theme.TEXT2}; font-size: 11px;}}"
+            f"QLabel#UsageLine {{color: {theme.TEXT2}; font-size: 11px;}}"
+            f"QComboBox#ModelSwitch {{border: 1px solid {theme.LINE2}; border-radius: 4px; padding: 0 6px;"
+            f"background: {theme.WORK}; color: {theme.TEXT2}; font-size: 11px;}}"
             f"QLabel#UsageLine {{padding: 2px 12px;}}"
             f"QLabel#LogTool {{color: {theme.TEXT2}; font-size: 11px;}}"
             f"QLabel#LogNote {{color: {theme.TEXT3}; font-size: 11px;}}"
@@ -585,10 +654,13 @@ class Assistant(QWidget):
 
     def reset(self):
         self.finish_mcp_approval({"status": "cancelled"})
+        self.cancel_agent()
         self.pending = self.job = None
         self.column_choices = None
         self.expected_calls = []
         self.history.clear()
+        self.agent_messages = []
+        self.agent_model = None
         self.log.clear()
         self.usage.clear()
         self.usage.hide()
@@ -663,8 +735,11 @@ class Assistant(QWidget):
         model, url = self.profile(self.provider)
         configured = bool(model and (self.provider == "Local" or self.keys.get((self.provider, url))))
         title = f"{self.provider} · {model}" if model else self.provider
-        self.model_label.setToolTip(title)
-        self.resize_model_label()
+        self.model_box.setToolTip(title)
+        self.fill_models(model)
+        self.model_box.setEnabled(self.job is None)
+        self.new_chat.setEnabled(self.job is None)
+        self.stop.setVisible(isinstance(self.job, _AgentJob))
         self.card.setVisible(self.pending is not None)
         self.composer.setVisible(configured)
         self.send.setVisible(configured)
@@ -673,13 +748,32 @@ class Assistant(QWidget):
                                 else "Choose a model in Assistant settings to start.")
         self.send.setEnabled(configured and self.job is None and self.pending is None and not self.executing)
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self.resize_model_label()
+    def fill_models(self, model):
+        """List the models of the provider: the Anthropic presets plus the saved model, else only the saved model."""
+        shown = (self.provider, model)
+        if shown == self._models_shown:
+            return
+        self._models_shown = shown
+        entries = list(agent.MODELS) if self.provider == "Anthropic" else []
+        if model and model not in [m for m, _ in entries]:
+            entries.append((model, "Model from Assistant settings"))
+        self.model_box.clear()
+        for number, (name, tip) in enumerate(entries):
+            self.model_box.addItem(name, name)
+            self.model_box.setItemData(number, tip, Qt.ToolTipRole)
+        self.model_box.setCurrentIndex(self.model_box.findData(model))
 
-    def resize_model_label(self):
-        label = self.model_label
-        label.setText(label.fontMetrics().elidedText(label.toolTip(), Qt.ElideRight, max(self.width() - 46, 0)))
+    def choose_model(self, index):
+        """Save the chosen model as the model of the provider. The key stays; the next message starts a new
+        conversation, because a model cannot read the thinking another model left in it."""
+        model = self.model_box.itemData(index)
+        if self.job is None and model and model != self.profile(self.provider)[0]:
+            self.prefs.setValue(self.provider + "/model", model)
+            if self.agent_messages:
+                self.agent_messages = []
+                self.agent_model = None
+                self.add_message(f"New conversation with {model}.", kind="note")
+        self.refresh()
 
     def add_message(self, text, user=False, kind="reply"):
         self.log.add(text, "user" if user else kind)
@@ -708,6 +802,9 @@ class Assistant(QWidget):
         self.add_message(question, user=True)
         self.input.clear()
         self.usage.hide()
+        if self.provider == "Anthropic":
+            self.start_agent(question)
+            return
         pick = choice_index(question)
         if pick is not None and self.column_choices is not None:
             origin, choices = self.column_choices
@@ -808,7 +905,148 @@ class Assistant(QWidget):
             return {"status": "approval_required"}
         return self.execute(calls)
 
+    def start_agent(self, question):
+        model, url = self.profile(self.provider)
+        prompt = json.dumps({"question": question, "data_values_may_be_read": self.values}, ensure_ascii=False)
+        if model != self.agent_model:
+            self.agent_messages = []
+            self.agent_model = model
+        job = _AgentJob(self.keys.get((self.provider, url), ""), model, prompt, self.agent_messages)
+        for signal, slot in ((job.bridge.step, self.show_step), (job.bridge.call, self.agent_call),
+                             (job.bridge.done, self.agent_done)):
+            signal.connect(slot, Qt.QueuedConnection)
+        stack = self.window.undo_stack
+        self.tools = Tools(self.window, lambda: self.values)
+        self.group_start = stack.index()
+        self.group = stack.group_changes("Assistant request")
+        self.group.__enter__()
+        self.job = job
+        self.show_step("Thinking")
+        self.refresh()
+        QThreadPool.globalInstance().start(job)
+
+    @Slot(str)
+    def show_step(self, text):
+        if self.job is not None and self.sender() in (None, self.job.bridge):
+            self.usage.setText(text)
+            self.usage.show()
+
+    def close_group(self):
+        """End the request's undo macro. It is closed whether the request ended, failed or was cancelled."""
+        group, self.group = self.group, None
+        if group is None:
+            return
+        try:
+            group.__exit__(None, None, None)
+        except Exception:
+            logging.exception("Could not close the Assistant undo step")
+        use_project_undo = getattr(self.window.current_editor(), "use_project_undo", None)
+        if self.window.undo_stack.index() > self.group_start and callable(use_project_undo):
+            use_project_undo()
+
+    def cancel_agent(self):
+        job = self.job
+        if isinstance(job, _AgentJob):
+            job.cancel.set()
+        if self.gate is not None:
+            self.answer_gate(False, quiet=True)
+        self.close_group()
+
+    def stop_agent(self):
+        if isinstance(self.job, _AgentJob):
+            self.job.cancel.set()
+            if self.gate is not None:
+                self.answer_gate(False)
+
+    @Slot(object)
+    def agent_call(self, request):
+        name, arguments, future = request
+        if not future.set_running_or_notify_cancel():
+            return
+        job = self.job
+        if not isinstance(job, _AgentJob) or self.sender() is not job.bridge or job.cancel.is_set():
+            future.set_result(("Stopped.", True))
+            return
+        try:
+            question = self.tools.approval(name, arguments)
+        except ToolError as error:
+            future.set_result((str(error), True))
+            return
+        if question is None:
+            self.run_tool(future, name, arguments)
+            return
+        self.gate = (future, name, arguments)
+        self.pending = [{"command": "assistant"}]
+        self.approval_text.setText(question)
+        self.window.show_project_panel()
+        self.window._assistant.set_collapsed(False)
+        self.refresh()
+
+    def answer_gate(self, approved, quiet=False):
+        future, name, arguments = self.gate
+        self.gate = self.pending = None
+        self.refresh()
+        if approved:
+            self.run_tool(future, name, arguments)
+            return
+        if not quiet:
+            self.add_message("Cancelled", kind="cancelled")
+        future.set_result(("The user declined this action. Nothing was changed. Do not retry it.", True))
+
+    def run_tool(self, future, name, arguments):
+        self.executing = True
+        self.refresh()
+        try:
+            result = self.tools.run(name, arguments)
+            text, failed = json.dumps(result, ensure_ascii=False, default=str), False
+            if name not in READ_TOOLS:
+                label = self.window.commands.get(arguments["command_id"]).text if name == "run_command" else name
+                self.add_message(label, kind="done")
+        except ToolError as error:
+            text, failed = str(error), True
+        except Exception as error:
+            logging.exception("Assistant tool failed")
+            text, failed = f"{name} failed ({type(error).__name__}): {str(error)[:200]}", True
+        finally:
+            self.executing = False
+        if failed:
+            self.add_message(f"{name} — failed", kind="note")
+        if not future.cancelled():
+            future.set_result((text, failed))
+        self.refresh()
+
+    @Slot(object)
+    def agent_done(self, result):
+        job = self.job
+        if not isinstance(job, _AgentJob) or self.sender() is not job.bridge:
+            return
+        self.job = None
+        self.close_group()
+        self.usage.hide()
+        if result.messages is not None:
+            self.agent_messages = result.messages
+        if result.text.strip():
+            self.add_message(result.text.strip())
+        for note in (result.stopped, result.error):
+            if note:
+                self.add_message(note, kind="note" if result.stopped else "reply")
+        if result.steps:
+            failed = sum(not s["ok"] for s in result.steps)
+            summary = f"{len(result.steps)} tool call{'s' if len(result.steps) != 1 else ''}"
+            self.add_message(summary + (f", {failed} failed." if failed else "."), kind="note")
+        elif not (result.text.strip() or result.stopped or result.error):
+            self.add_message("No answer.", kind="note")
+        if result.messages is None and (result.stopped or result.error):
+            self.add_message("This message was not kept in the conversation.", kind="note")
+        if result.requests:
+            self.usage.setText(result.usage_line())
+            self.usage.show()
+        self.refresh()
+
     def approve(self):
+        if self.gate is not None:
+            self.answer_gate(True)
+            return
         calls, self.pending = self.pending, None
         ticket, self.mcp_ticket = self.mcp_ticket, None
         self.refresh()
@@ -824,6 +1062,9 @@ class Assistant(QWidget):
             server.record(key, result)
 
     def decline(self):
+        if self.gate is not None:
+            self.answer_gate(False)
+            return
         self.pending = None
         self.finish_mcp_approval({"status": "cancelled"})
         self.add_message("Cancelled", kind="cancelled")

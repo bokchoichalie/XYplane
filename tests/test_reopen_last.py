@@ -87,7 +87,7 @@ def test_any_read_failure_reports_in_status_bar(qapp, tmp_path, monkeypatch):
     def fail(_path):
         raise RuntimeError("File is encrypted")
 
-    monkeypatch.setattr(xypfile, "load", fail)
+    monkeypatch.setattr(xypfile, "load_with_report", fail)
     assert app_mod.reopen_last_project(window, last) is False
     assert _book_names(window) == ["Book 1"]
     assert len(messages) == 1 and "odd.xyp" in messages[0] and "encrypted" in messages[0]
@@ -114,8 +114,8 @@ def test_project_is_read_once(qapp, tmp_path, monkeypatch):
     prefs.add_recent_file(path)
     window, _, last = _window(qapp, monkeypatch)
     calls = []
-    real = xypfile.load
-    monkeypatch.setattr(xypfile, "load", lambda p: calls.append(p) or real(p))
+    real = xypfile.load_with_report
+    monkeypatch.setattr(xypfile, "load_with_report", lambda p: calls.append(p) or real(p))
     assert app_mod.reopen_last_project(window, last) is True
     assert len(calls) == 1
 

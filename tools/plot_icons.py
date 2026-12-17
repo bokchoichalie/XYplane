@@ -232,6 +232,8 @@ ICONS = {
     "Fill Between": AXES + [("fill:data", "M10 26C18 14 28 12 40 14V24C28 24 18 30 10 36z"),
                             ("data", "M10 26C18 14 28 12 40 14"), ("accent", "M10 36C18 30 28 24 40 24")],
     "Column": AXES_NX + [("data", "M12 40V26h5v14M19 40V14h5v26M26 40V20h5v20M33 40V10h5v30")],
+    # Bars stand on the Y axis, so Y ticks would sit inside them.
+    "Bar": axes(y_ticks=False) + [("data", "M8 9h30v5H8M8 16h20v5H8M8 23h26v5H8M8 30h14v5H8")],
     "Grouped Columns": AXES_NX + [("data", "M13 40V18h5v22M28 40V12h5v28"), ("accent", "M18 40V26h5v14M33 40V22h5v18")],
     "Floating Column": AXES + [("data", "M12 30V20h5v10zM19 24V12h5v12zM26 34V22h5v12zM33 26V10h5v16z")],
     "Double Y": [("frame", "M8 40h34"), ("data", "M8 6v34M8 18h2M8 26h2"), ("accent", "M42 6v34M42 18h-2M42 26h-2"),

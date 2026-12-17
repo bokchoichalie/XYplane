@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 
 from shiboken6 import isValid
 
-from xyplane import __version__, crashlog, prefs, recovery, updater, xypfile
+from xyplane import __version__, crashlog, filelock, prefs, recovery, updater, xypfile
 from xyplane.model import Board, Book, Column, Folder, Graph, Note, Project, Sheet, keep_items_in_folders
 from xyplane.ui import kit, statusbar, theme
 from xyplane.ui.commands import Command, CommandButton, CommandPalette, CommandRegistry, TipButton
@@ -56,6 +56,15 @@ _KINDS = {
 
 COPYRIGHT = "Copyright (C) 2026 bokchoichalie"
 NEW_FLAG = "--new"
+
+
+def _disk_stamp(path):
+    """(mtime_ns, size) of a file, or None when it does not exist. A change of it means another program wrote the file."""
+    try:
+        st = Path(path).stat()
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
 
 
 def new_instance_command():
@@ -1198,6 +1207,10 @@ class AnalysisPanel(_Panel):
 class _DetachedWindow(QMainWindow):
     """An independent window sharing the main window's project."""
 
+    def createPopupMenu(self):
+        # The menu Qt shows on a right click hides the tool bar, with nothing left to right-click to bring it back.
+        return None
+
     def __init__(self, main, editor, node_id, text, icon, tip):
         super().__init__()
         self.main, self.editor, self.node_id = main, editor, node_id
@@ -1449,6 +1462,10 @@ class RenameNodeCommand(QUndoCommand):
 class MainWindow(QMainWindow):
     """XYplane main window. See `xyplane.ui` for the API other modules plug into."""
 
+    def createPopupMenu(self):
+        # The menu Qt shows on a right click hides the tool bar, with nothing left to right-click to bring it back.
+        return None
+
     project_changed = Signal(object)
     current_editor_changed = Signal(object)
     closing = Signal()
@@ -1460,6 +1477,7 @@ class MainWindow(QMainWindow):
 
         self._project = project if project is not None else Project()
         self._path = None
+        self._disk_stamp = None
         self._editors = {}
         self._open = {}
         self._tree_items = {}
@@ -2102,7 +2120,8 @@ class MainWindow(QMainWindow):
             if not path:
                 return False
         try:
-            project = xypfile.load(path)
+            project, repairs = xypfile.load_with_report(path)
+            project = keep_items_in_folders(project)
         except (xypfile.XypError, OSError) as e:
             if on_error is not None:
                 on_error(path, str(e))
@@ -2110,16 +2129,33 @@ class MainWindow(QMainWindow):
                 self.show_error(f"Could not open {Path(path).name}.", str(e))
             return False
         except Exception as e:
-            if on_error is None:
-                raise
-            on_error(path, str(e) or type(e).__name__)
+            self._log_unexpected(f"open_project {path}")
+            if on_error is not None:
+                on_error(path, str(e) or type(e).__name__)
+                return False
+            self.show_error(f"Could not open {Path(path).name}.", "The file is damaged or not an XYplane project.")
             return False
-        self._set_project(keep_items_in_folders(project), Path(path))
+        name = Path(path).name
+        in_use = None
+        if filelock.acquire(path, self._session_id) is not None:
+            in_use = f"{name} is open in another XYplane window."
+            if on_error is None:
+                box = QMessageBox(QMessageBox.Warning, theme.APP_NAME, in_use, QMessageBox.NoButton, self)
+                box.setInformativeText("Changes saved here can overwrite changes saved there.")
+                open_anyway = box.addButton("Open Anyway", QMessageBox.AcceptRole)
+                box.addButton(QMessageBox.Cancel)
+                box.exec()
+                if box.clickedButton() is not open_anyway:
+                    return False
+                in_use = None
+        self._set_project(project, Path(path))
+        self._disk_stamp = _disk_stamp(path)
         self.clear_recovery_backup()
         prefs.add_recent_file(path)
         prefs.set_last_dir(Path(path).parent)
         self._rebuild_recent_menu()
-        self.status_message(f"Opened {Path(path).name}")
+        opened = f"Opened {name}. Repaired: {'; '.join(repairs)}." if repairs else f"Opened {name}"
+        self.status_message(in_use or opened)
         return True
 
     def save_project(self, path=None):
@@ -2127,12 +2163,43 @@ class MainWindow(QMainWindow):
         if path is None:
             return self.save_project_as()
         path = Path(path)
+        if path == self._path and self._disk_stamp is not None:
+            now = _disk_stamp(path)
+            if now is not None and now != self._disk_stamp:
+                box = QMessageBox(QMessageBox.Warning, theme.APP_NAME,
+                                  f"{path.name} was changed on disk after you opened it.", QMessageBox.NoButton, self)
+                box.setInformativeText(f"Saving will replace those changes. The previous file is kept as {path.name}.bak.")
+                overwrite = box.addButton("Overwrite", QMessageBox.AcceptRole)
+                save_as = box.addButton("Save As…", QMessageBox.ActionRole)
+                box.addButton(QMessageBox.Cancel)
+                box.exec()
+                if box.clickedButton() is save_as:
+                    return self.save_project_as()
+                if box.clickedButton() is not overwrite:
+                    return False
+        new_lock = self._path != path
+        if new_lock and filelock.acquire(path, self._session_id) is not None:
+            box = QMessageBox(QMessageBox.Warning, theme.APP_NAME,
+                              f"{path.name} is open in another XYplane window.", QMessageBox.NoButton, self)
+            box.setInformativeText("Saving here can overwrite changes saved there.")
+            save_anyway = box.addButton("Save Anyway", QMessageBox.AcceptRole)
+            box.addButton(QMessageBox.Cancel)
+            box.exec()
+            if box.clickedButton() is not save_anyway:
+                return False
         try:
-            xypfile.save(self._project, path)
+            xypfile.save(self._project, path, keep_backup=True)
         except Exception as e:
+            if new_lock:
+                filelock.release(path, self._session_id)
             self.show_error(f"Could not save {path.name}.", str(e))
             return False
+        if self._path is not None and self._path != path:
+            filelock.release(self._path, self._session_id)
+        if self._path != path:
+            filelock.acquire(path, self._session_id)
         self._path = path
+        self._disk_stamp = _disk_stamp(path)
         self.undo_stack.setClean()
         self.mark_modified(False)
         self._update_title()
@@ -2555,6 +2622,8 @@ class MainWindow(QMainWindow):
             self._autosave_timer.stop()
             self._backup_soon.stop()
             self.clear_recovery_backup()
+            if self._path is not None:
+                filelock.release(self._path, self._session_id)
             self.closing.emit()
             for win in list(self._detached.values()):
                 self._discard_detached(win)
@@ -2656,6 +2725,9 @@ class MainWindow(QMainWindow):
         dialog.exec()
         dialog.deleteLater()
         self._refresh_autosave_timer()
+        from xyplane.ui.board import BoardPanel
+        for panel in self.findChildren(BoardPanel):
+            panel.load()
 
     def start_autosave(self):
         self._autosave_active = True
@@ -2685,13 +2757,24 @@ class MainWindow(QMainWindow):
     def clear_recovery_backup(self):
         recovery.clear_backup(self._session_id)
 
+    def _log_unexpected(self, context):
+        # A failed log write must not hide the original problem from the user.
+        try:
+            crashlog.write_crash_log(*sys.exc_info(), context=context)
+        except Exception:
+            pass
+
     def recover_backup(self, entry):
         try:
-            project = xypfile.load(entry.xyp_path)
+            project = keep_items_in_folders(xypfile.load(entry.xyp_path))
         except (xypfile.XypError, OSError) as e:
             self.show_error(f"Could not recover {entry.title}.", str(e))
             return False
-        self._set_project(keep_items_in_folders(project), None)
+        except Exception:
+            self._log_unexpected("recover_backup")
+            self.show_error(f"Could not recover {entry.title}.", "The backup is damaged.")
+            return False
+        self._set_project(project, None)
         self.mark_modified(True)
         recovery.discard_backup(entry)
         self.status_message("Recovered unsaved project")
@@ -3505,7 +3588,10 @@ class MainWindow(QMainWindow):
         self.set_properties(None)
         self.undo_stack.clear()
         self._project = project
+        if self._path is not None and self._path != path:
+            filelock.release(self._path, self._session_id)
         self._path = path
+        self._disk_stamp = None
         self.refresh_tree()
         self.mark_modified(False)
         self._update_title()

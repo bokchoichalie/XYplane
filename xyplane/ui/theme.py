@@ -321,7 +321,7 @@ QTabWidget#EditorTabs > QTabBar::tab {
     margin-right: 0;
 }
 QTabWidget#EditorTabs > QTabBar::tab:!selected {
-    height: 31px;
+    height: 32px;
     border-bottom: 1px solid %(accent)s;
 }
 QTabWidget#EditorTabs > QTabBar::tab:selected {
@@ -452,7 +452,12 @@ def stylesheet():
 def apply(app: QApplication):
     # Fusion draws the same everywhere; the native Windows style would follow the
     # system dark mode, and XYplane has one light theme only.
-    app.setStyle("Fusion")
+    # Each setter below restyles every live widget even when nothing changes, so a value already in place is
+    # left alone.
+    # The style cannot be asked for its name: under a style sheet Qt wraps it in a nameless proxy.
+    if not app.property("xyplane_fusion"):
+        app.setStyle("Fusion")
+        app.setProperty("xyplane_fusion", True)
     palette = QPalette()
     for role, color in (
         (QPalette.Window, PANEL), (QPalette.WindowText, INK),
@@ -465,9 +470,13 @@ def apply(app: QApplication):
         palette.setColor(role, QColor(color))
     palette.setColor(QPalette.Disabled, QPalette.Text, QColor(DISABLED))
     palette.setColor(QPalette.Disabled, QPalette.ButtonText, QColor(DISABLED))
-    app.setPalette(palette)
+    if app.palette() != palette:
+        app.setPalette(palette)
     font = QFont("Segoe UI Variable Text")
     font.setFamilies(["Segoe UI Variable Text", "Segoe UI"])
     font.setPixelSize(12)
-    app.setFont(font)
-    app.setStyleSheet(stylesheet())
+    if app.font() != font:
+        app.setFont(font)
+    sheet = stylesheet()
+    if app.styleSheet() != sheet:
+        app.setStyleSheet(sheet)

@@ -22,9 +22,11 @@ import numpy as np
 from PySide6.QtGui import QUndoCommand
 from shiboken6 import isValid
 
+from xyplane import __version__
 from xyplane.calc import doe
 from xyplane.model import Book, Column, Folder, Graph, Sheet, x_for
 from xyplane.plot.data import ColumnIndex, resolve
+from xyplane.ui.background import run_with_progress
 from xyplane.ui.graph import MERGE_WINDOW_S, hub_for, push_settings
 from xyplane.ui.sheet import SheetEditor, refresh_book_editors, restore_book, snapshot_book
 
@@ -291,11 +293,15 @@ def design_for(project, chosen, index=None):
     raise AnalysisError("The input columns must be in a design table made with DOE > Create Design.")
 
 
-def run_op(project, op, chosen, params, index=None):
-    """op.run(), with the design of the input book added for an operation that needs it."""
+def run_op(project, op, chosen, params, index=None, progress=None):
+    """op.run(), with the design of the input book added for an operation that needs it. `progress` is the window
+    that shows the Cancel dialog of a slow calculation; it raises background.Cancelled when the user cancels.
+    The design is read here on the UI thread, so only the pure op.run goes to the worker thread."""
     if op.design:
         chosen = {**chosen, "design": design_for(project, chosen, index)}
-    return op.run(chosen, params)
+    if progress is None:
+        return op.run(chosen, params)
+    return run_with_progress(progress, f"Calculating {op.title}…", op.run, chosen, params)
 
 
 def check_inputs(op, inputs):
@@ -713,9 +719,10 @@ def write(window, title, source, result, place="columns", sheet_name=None, prefi
                 new_sheet.columns = cols + [c for c in new_sheet.columns if c.id in live]
         if new_sheet is not None and owner is not None and record is not None and not new_sheet.origin:
             # Ids, not names, so the link survives a rename and the .xyp round trip.
-            new_sheet.origin = {"owner": owner.id, "record": record["id"]}
+            new_sheet.origin = {"owner": owner.id, "record": record["id"], "app_version": __version__}
         if result.tables and new_sheet is not None and new_sheet.origin:
             origin = {k: v for k, v in new_sheet.origin.items() if k != "tables"}
+            origin["app_version"] = __version__
             if result.starts:
                 origin["tables"] = [c.id for c, (name, _) in zip(cols, result.tables) if name in result.starts]
             new_sheet.origin = origin
@@ -728,7 +735,7 @@ def write(window, title, source, result, place="columns", sheet_name=None, prefi
                     new_sheet = new_sheet or sheet_for_new()
                     target = new_sheet
                     if owner is not None and record is not None and not new_sheet.origin:
-                        new_sheet.origin = {"owner": owner.id, "record": record["id"]}
+                        new_sheet.origin = {"owner": owner.id, "record": record["id"], "app_version": __version__}
                 else:
                     target = sheet
             reserved = {c.name for c in target.columns}

@@ -78,6 +78,13 @@ def test_fit_reads_the_column_units_and_gives_gpa(window):
     assert line.values[-1] == pytest.approx(300.0)
 
 
+def test_result_note_follows_the_result_digits(window):
+    from xyplane import prefs
+    prefs.set_result_digits(3)
+    run(window, x1=0.0512345, x2=0.15)
+    assert "X 0.0512 to 0.15" in col(window, "Stress_Modulus").comments
+
+
 def test_result_in_mpa(window):
     assert item(run(window, x1=0.05, x2=0.15, out_unit="MPa"), "Modulus (MPa)") == pytest.approx(200000.0)
 
@@ -291,6 +298,23 @@ def test_a_blank_data_range_sits_at_the_data_ends_and_a_drag_fills_only_that_fie
     assert marks(ed)["marks"][0] == 0.0
 
 
+def test_evenly_spaced_keeps_original_points_by_default(window):
+    x = np.r_[0, 0, 0, 0.5, 1, 2, 5, 30, 80, 120, 200, 300, 450, 600.0]
+    y = np.r_[0, 4, 8, 15, 20, 23, 25, 25, 27, 28, 31, 34, 39, 44.0]
+    window.sheet.columns += [Column("T", x, role="X"), Column("S", y)]
+    g = graph.create_graph(window, window.book, window.sheet, [col(window, "T"), col(window, "S")], "scatter")
+    ed = window.open_item(g)
+    analysis.run_command(window, analysis.OPS["reduce.even"])
+    panel = window.analysis_panel
+    assert panel.fields["subgroup"][1].currentData() == "keep"
+    assert not panel.fields["keep"][1].isHidden() and panel.fields["method"][1].isHidden()
+    panel.fields["keep"][1].setValue(5)
+    shown = next(o for o in ed.overlays if "y" in o)
+    assert len(shown["x"]) == 5
+    # Nothing is averaged: every point shown is a row of the data.
+    assert all(np.any((x == a) & (y == b)) for a, b in zip(shown["x"], shown["y"]))
+
+
 def test_evenly_spaced_over_all_data_previews_the_chosen_number_of_points(window):
     x = np.linspace(0, 10, 100)
     window.sheet.columns += [Column("T", x, role="X"), Column("S", np.sin(x))]
@@ -346,8 +370,13 @@ def test_blank_fields_the_analysis_needs_glow_orange_until_filled(window):
     panel = window.analysis_panel
     assert panel.needed_fields() == ["x1", "x2"]
     x1 = needed(panel, "x1")
-    # The first look at the form shows the section of the needed fields and makes them glow.
+    # The setup starts at Input; the needed fields of Method glow when that step comes.
+    assert panel.chips.current_label() == "Input" and x1.needed and not x1.pulsing()
+    assert panel.next_step()
     assert x1.needed and x1.pulsing() and x1.isVisibleTo(panel) and x1.placeholderText() == "Required"
+    # Next stays on a step whose needed fields are blank, and makes them glow again.
+    x1._stop_pulse()
+    assert not panel.next_step() and panel.chips.current_label() == "Method" and x1.pulsing()
     assert not needed(panel, "at").needed
     panel.fields["method"][1].setCurrentIndex(panel.fields["method"][1].findData("tangent"))
     assert panel.needed_fields() == ["at"] and needed(panel, "at").needed and not needed(panel, "x1").needed

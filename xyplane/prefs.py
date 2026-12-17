@@ -8,6 +8,12 @@ from PySide6.QtCore import QByteArray, QSettings, Qt
 
 MAX_RECENT_FILES = 10
 EXPORT_FORMATS = ("png", "svg", "pdf", "jpg", "tif")
+SIZE_UNITS = ("mm", "inch")
+MIN_DIGITS = 3
+MAX_DIGITS = 8
+DEFAULT_RESULT_DIGITS = 4
+SCI_EXPONENTS = (3, 4, 5, 6)
+DEFAULT_SCI_EXPONENT = 5
 
 _MIN_LEFT_PANEL = 160
 _MIN_RIGHT_PANEL = 240
@@ -44,6 +50,14 @@ def _as_int(value, default, minimum, maximum):
     except (TypeError, ValueError):
         return default
     return max(minimum, min(maximum, num))
+
+
+def _is_int(value):
+    try:
+        int(value)
+    except (TypeError, ValueError):
+        return False
+    return True
 
 
 def _norm_key(path):
@@ -101,6 +115,62 @@ def default_export_dpi(settings=None):
 
 def set_default_export_dpi(dpi, settings=None):
     _store(settings).setValue("general/default_export_dpi", _as_int(dpi, 300, 1, 2400))
+
+
+def reader_digits(settings=None):
+    """Significant digits of the Data reader, or None for Auto (follows the axis tick step)."""
+    val = _store(settings).value("numbers/reader_digits", "auto")
+    if str(val).strip().lower() == "auto":
+        return None
+    return _as_int(val, None, MIN_DIGITS, MAX_DIGITS) if _is_int(val) else None
+
+
+def set_reader_digits(digits, settings=None):
+    store = _store(settings)
+    if digits is None or str(digits).strip().lower() == "auto" or not _is_int(digits):
+        store.setValue("numbers/reader_digits", "auto")
+    else:
+        store.setValue("numbers/reader_digits", _as_int(digits, DEFAULT_RESULT_DIGITS, MIN_DIGITS, MAX_DIGITS))
+
+
+def result_digits(settings=None):
+    val = _store(settings).value("numbers/result_digits", DEFAULT_RESULT_DIGITS)
+    return _as_int(val, DEFAULT_RESULT_DIGITS, MIN_DIGITS, MAX_DIGITS)
+
+
+def set_result_digits(digits, settings=None):
+    _store(settings).setValue("numbers/result_digits",
+                              _as_int(digits, DEFAULT_RESULT_DIGITS, MIN_DIGITS, MAX_DIGITS))
+
+
+def sci_exponent(settings=None):
+    """The power of ten from which a number shows in scientific notation (5: 1e5 and above, below 1e-5)."""
+    val = _store(settings).value("numbers/sci_exponent", DEFAULT_SCI_EXPONENT)
+    return _as_int(val, DEFAULT_SCI_EXPONENT, min(SCI_EXPONENTS), max(SCI_EXPONENTS))
+
+
+def set_sci_exponent(exponent, settings=None):
+    _store(settings).setValue("numbers/sci_exponent",
+                              _as_int(exponent, DEFAULT_SCI_EXPONENT, min(SCI_EXPONENTS), max(SCI_EXPONENTS)))
+
+
+def export_transparent(settings=None):
+    return _as_bool(_store(settings).value("export/transparent", False), False)
+
+
+def set_export_transparent(on, settings=None):
+    _store(settings).setValue("export/transparent", bool(on))
+
+
+def size_unit(settings=None):
+    val = _store(settings).value("export/size_unit", "mm")
+    text = str(val).strip().lower() if val is not None else "mm"
+    return text if text in SIZE_UNITS else "mm"
+
+
+def set_size_unit(unit, settings=None):
+    text = str(unit).strip().lower() if unit is not None else "mm"
+    _store(settings).setValue("export/size_unit", text if text in SIZE_UNITS else "mm")
 
 
 def autosave_enabled(settings=None):

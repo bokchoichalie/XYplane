@@ -127,6 +127,32 @@ def test_current_editor_tab_line_has_a_straight_lower_edge(window, qapp):
     assert image.pixelColor(rect.right() - 2, below - 1).name() == accent
 
 
+def test_other_tabs_underline_runs_on_the_pane_top_line(window, qapp):
+    theme.apply(qapp)
+    window.register_editor("book", lambda item, win: QLabel(item.name))
+    window.new_item("book")
+    window.new_item("book")
+    window.show()
+    tabs = window._active_tabs
+    bar = tabs.tabBar()
+    tabs.setCurrentIndex(0)
+    QApplication.processEvents()
+    image = tabs.grab().toImage()
+    accent = QColor(theme.ACCENT).name()
+
+    def accent_rows(x):
+        return [y for y in range(bar.height() + 4) if image.pixelColor(x, y).name() == accent]
+
+    other = bar.tabRect(1)
+    pane_x = other.right() + 20
+    # The line under the other tab, the pane's top rule beside it and the end of the current tab's side border
+    # are one row, so the line has no step and the border does not reach below it.
+    line = accent_rows(pane_x)
+    assert len(line) == 1
+    assert accent_rows(other.center().x()) == line
+    assert max(accent_rows(bar.tabRect(0).right())) == line[0]
+
+
 def test_menu_items_and_tool_buttons_sit_in_the_middle_of_their_rows(window, qapp):
     from PySide6.QtWidgets import QMenuBar, QToolButton
 
@@ -351,6 +377,11 @@ def test_graph_an_analysis_made_has_the_red_result_icon(window):
     window.project_changed.emit(window.project)
     assert image(window._tree_items[g2.id].icon(0)) != red
     assert image(area.tabIcon(area.indexOf(window._open[g2.id]))) != red
+
+
+def test_right_click_offers_no_menu_to_hide_the_toolbar(window):
+    assert window.createPopupMenu() is None
+    assert window._toolbar.isVisible()
 
 
 def test_command_shows_in_menu_and_toolbar(window):

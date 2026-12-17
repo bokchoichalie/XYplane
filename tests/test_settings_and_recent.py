@@ -196,7 +196,8 @@ def test_settings_dialog_saves_general_autosave_and_applies_to_new_items(full_wi
     assert cmd.is_enabled()
 
     dialog = SettingsDialog(w)
-    assert dialog.tabs.count() == 3
+    assert [dialog.tabs.tabText(i) for i in range(dialog.tabs.count())] == [
+        "General", "Numbers", "Export", "Autosave", "Assistant"]
     dialog.font_combo.setCurrentFont(QFont("Times New Roman"))
     idx = dialog.export_format.findData("pdf")
     dialog.export_format.setCurrentIndex(idx)

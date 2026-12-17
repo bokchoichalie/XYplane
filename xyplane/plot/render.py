@@ -189,6 +189,12 @@ class SeriesScene:
     shift: tuple = (0.0, 0.0)
     cover: str = ""
 
+    def drawn(self, j):
+        """Page position (x, y) where point `j` is drawn. Grouped columns slide along the category axis, so the
+        point is not at px, py."""
+        x, y = float(self.px[j]), float(self.py[j])
+        return (x, y + self.offset) if self.swapped else (x + self.offset, y)
+
 
 @dataclass
 class LayerScene:
@@ -311,8 +317,15 @@ class Scene:
         """Every scene of the series: a Line Series is drawn as one curve for each label."""
         return [s for s in self.series if s.index == index]
 
-    def nearest_point(self, pt, max_dist_pt=14.0):
-        """Return PointHit for the closest visible point within `max_dist_pt`, or None."""
+    def point_hit(self, ss, j, dist=0.0):
+        """PointHit of point `j` (array position) of series scene `ss`."""
+        x_pt, y_pt = ss.drawn(j)
+        xv = float(ss.data.x[j]) - ss.shift[0] if ss.data is not None and j < len(ss.data.x) else x_pt
+        yv = float(ss.data.y[j]) - ss.shift[1] if ss.data is not None and j < len(ss.data.y) else y_pt
+        return PointHit(ss.index, int(ss.rows[j]) if ss.rows is not None else j, x_pt, y_pt, xv, yv, ss.name, dist)
+
+    def locate_point(self, pt, max_dist_pt=14.0):
+        """(series scene, array position, distance) of the closest visible point within `max_dist_pt`, or None."""
         best = None
         best_dist = float(max_dist_pt)
         px0, py0 = pt.x(), pt.y()
@@ -320,17 +333,33 @@ class Scene:
             if ss.index is None:
                 continue
             for j in range(len(ss.px)):
-                x_pt, y_pt = float(ss.px[j]), float(ss.py[j])
+                x_pt, y_pt = ss.drawn(j)
                 if not (math.isfinite(x_pt) and math.isfinite(y_pt)):
                     continue
                 dist = math.hypot(x_pt - px0, y_pt - py0)
                 if dist <= best_dist:
                     best_dist = dist
-                    xv = float(ss.data.x[j]) - ss.shift[0] if ss.data is not None and j < len(ss.data.x) else x_pt
-                    yv = float(ss.data.y[j]) - ss.shift[1] if ss.data is not None and j < len(ss.data.y) else y_pt
-                    best = PointHit(ss.index, int(ss.rows[j]) if ss.rows is not None else j, x_pt, y_pt, xv, yv,
-                                    ss.name, dist)
+                    best = (ss, j, dist)
         return best
+
+    def nearest_point(self, pt, max_dist_pt=14.0):
+        """Return PointHit for the closest visible point within `max_dist_pt`, or None."""
+        found = self.locate_point(pt, max_dist_pt)
+        return None if found is None else self.point_hit(found[0], found[1], found[2])
+
+    def axis_values_at(self, pt):
+        """(X, Y) axis values under the page point in the layer that holds it, or None outside every layer.
+        The values follow each axis scale, so a log axis reads as the real value."""
+        layer = self.layer_at(pt)
+        if layer is None:
+            return None
+        out = []
+        for base in ("x", "y"):
+            ax = self.axes.get(axis_name(base, layer.index)) or self.axes.get(base)
+            if ax is None or not hasattr(ax, "value"):
+                return None
+            out.append(ax.value(pt.x() if getattr(ax, "horizontal", True) else pt.y()))
+        return tuple(out)
 
     def points_in_rect(self, rect):
         """Return `{series_index: [point_index, ...]}` for visible points inside `rect`."""
@@ -905,6 +934,28 @@ def _masked_local(s, d, n):
     if d.rows is None:
         return [k for k in masked if k < n]
     return [pos for pos, row in enumerate(d.rows) if int(row) in masked]
+
+
+def hidden_point_count(scene):
+    """Points with finite data that the scene cannot place, so they are not drawn. Empty cells and points the user
+    masked are not counted. Only a log axis turns a finite value into a position that does not exist."""
+    total = 0
+    for ss in scene.series:
+        d = ss.data
+        if d is None or getattr(d, "x", None) is None or getattr(d, "y", None) is None:
+            continue
+        x, y = np.asarray(d.x), np.asarray(d.y)
+        n = min(len(x), len(y), len(ss.px), len(ss.py))
+        try:
+            x, y = x[:n].astype(float), y[:n].astype(float)
+        except (TypeError, ValueError):
+            continue
+        lost = np.isfinite(x) & np.isfinite(y) & ~(np.isfinite(ss.px[:n]) & np.isfinite(ss.py[:n]))
+        for k in ss.masked:
+            if k < n:
+                lost[k] = False
+        total += int(lost.sum())
+    return total
 
 
 def _series_scene(i, s, kind, st, d, axes, frame, yscale, xscale, span=None, slot=None):
@@ -2171,15 +2222,17 @@ make_pen = _pen
 make_brush = _fill_brush
 
 
-def draw_scene(scene, p, rect, overlays=()):
+def draw_scene(scene, p, rect, overlays=(), transparent=False):
     """Paint the scene on `p`, scaled to fit `rect` and centered in it. `rect` is in device units.
-    `overlays` are temporary curves for the screen; export never passes them."""
+    `overlays` are temporary curves for the screen; export never passes them. `transparent` leaves the page
+    background unpainted."""
     s, origin = scene.fit(QRectF(rect))
     p.save()
     p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing | QPainter.SmoothPixmapTransform)
     p.translate(origin)
     p.scale(s, s)
-    p.fillRect(scene.page_rect, _qcolor(scene.eff["page"]["background"]))
+    if not transparent:
+        p.fillRect(scene.page_rect, _qcolor(scene.eff["page"]["background"]))
     behind_first = scene.layout is not None and scene.layout["kind"] == "waterfall"
     for layer in scene.layer_list:
         p.save()

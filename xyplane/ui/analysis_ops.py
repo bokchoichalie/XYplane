@@ -15,6 +15,7 @@ from xyplane import units
 from xyplane.calc import fitter, hypotest, materials, multivariate, peaks, regress, signals, stats
 from xyplane.ui.analysis_core import AnalysisError, Curve, Field, Input, Op, Result
 from xyplane.ui.doe_ops import DOE_OPS, DOE_ORDER
+from xyplane.ui.numbers import format_result as _fr
 from xyplane.ui.reliability_ops import RELIABILITY_OPS, RELIABILITY_ORDER
 
 
@@ -83,6 +84,14 @@ def _fit_tables(r):
         items.append(("Pearson's r", s["pearson_r"]))
     if r.get("root_mse") is not None:
         items.append(("Root MSE", r["root_mse"]))
+    diag = r.get("diag") or {}
+    if "converged" in diag:
+        # The Result column is numeric, so a Yes/No word would read back as an empty cell.
+        items.append(("Converged (1 = Yes, 0 = No)", 1 if diag["converged"] else 0))
+    if diag.get("iterations") is not None:
+        items.append(("Iterations", diag["iterations"]))
+    if "cond" in diag:
+        items.append(("Condition number", diag["cond"]))
     tables += _kv(items)
     an = r.get("anova", [])
     if an:
@@ -90,6 +99,18 @@ def _fit_tables(r):
                    ("Sum of Squares", [a["ss"] for a in an]), ("Mean Square", [a.get("ms") for a in an]),
                    ("F Value", [a.get("f") for a in an]), ("Prob>F", [a.get("prob") for a in an])]
     return tables
+
+
+ILL_CONDITIONED = 1e12
+
+
+def _fit_warning(r):
+    diag = r.get("diag") or {}
+    if diag.get("converged") is False:
+        return "The fit did not converge. The parameters are not reliable."
+    if diag.get("cond", 0.0) > ILL_CONDITIONED:
+        return "The fit is ill-conditioned. The parameters may not be reliable."
+    return ""
 
 
 def _fit(inp, p, cfg, title):
@@ -102,7 +123,7 @@ def _fit(inp, p, cfg, title):
     name = inp["y"].name
     return Result(_fit_tables(r),
                   [Curve(f"{name}_Fit", yc, xc, f"{name}_FitX", f"{title} of {name}", r.get("equation", ""))],
-                  f"{title} of {name}: {r.get('equation', '')}")
+                  " ".join(s for s in (f"{title} of {name}: {r.get('equation', '')}", _fit_warning(r)) if s))
 
 
 def _run_fit_linear(inp, p):
@@ -490,7 +511,7 @@ def _run_fit_multi(inp, p):
     text = f"Multiple regression of {y.name} on {', '.join(c.name for c in xs)}"
     return Result(tables, [Curve(f"{y.name}_Fit", r["fitted"], long_name=f"Fitted {y.name}", comment=text, plot=False),
                            Curve(f"{y.name}_Resid", r["resid"]["regular"], long_name=f"Residual of {y.name}",
-                                 comment=text, plot=False)], text)
+                                 comment=text, plot=False)], " ".join(s for s in (text, _fit_warning(r)) if s))
 
 
 def _run_fit_global(inp, p):
@@ -511,8 +532,11 @@ def _run_fit_global(inp, p):
               ("Value", [q["value"] for _, q in rows]), ("Standard Error", [q["se"] for _, q in rows]),
               ("Shared", [_yes_no(q["shared"]) for _, q in rows])]
     g = r["stats"]["global"]
+    d = r["diag"]
     tables += _kv([("Number of Points", g["n"]), ("Degrees of Freedom", g["dof"]), ("Residual Sum of Squares", g["rss"]),
-                   ("Reduced Chi-Sqr", g["reduced_chisq"]), ("R-Square (COD)", g["r2"]), ("Adj. R-Square", g["adj_r2"])])
+                   ("Reduced Chi-Sqr", g["reduced_chisq"]), ("R-Square (COD)", g["r2"]), ("Adj. R-Square", g["adj_r2"]),
+                   ("Converged (1 = Yes, 0 = No)", 1 if d["converged"] else 0), ("Iterations", d["iterations"]),
+                   ("Condition number", d["cond"])])
     an = r["anova"]
     tables += [("Source", [a["name"] for a in an]), ("DF", [a["df"] for a in an]), ("Sum of Squares", [a["ss"] for a in an]),
                ("Mean Square", [a.get("ms") for a in an]), ("F Value", [a.get("f") for a in an]),
@@ -520,7 +544,7 @@ def _run_fit_global(inp, p):
     text = f"Global {p['model']} fit of {', '.join(c.name for c in cols)}"
     curves = [Curve(f"{c.name}_GFit", yh, x, f"{c.name}_GFitX", text, text)
               for c, (x, _), yh in zip(cols, r["data"], r["yhat"])]
-    return Result(tables, curves, text)
+    return Result(tables, curves, " ".join(s for s in (text, _fit_warning(r)) if s))
 
 
 def _run_simulate(inp, p):
@@ -693,7 +717,7 @@ def _run_modulus(inp, p):
     start, end = r["start"] / xf, r["end"] / xf
     name = ycol.name
     label = dict(materials.METHODS)[method]
-    text = f"E = {r['modulus'] / scale:.4g} {out} ({label}, X {start:.4g} to {end:.4g}) of {name}"
+    text = f"E = {_fr(r['modulus'] / scale)} {out} ({label}, X {_fr(start)} to {_fr(end)}) of {name}"
     items = [(f"Modulus ({out})", r["modulus"] / scale), ("Intercept (Y units)", r["intercept"] / yf),
              ("R-Square", _or_none(r["r2"])), ("Points", r["n"]), (f"Standard Error ({out})", _or_none(r["se"] / scale)),
              ("From X", start), ("To X", end)]
@@ -714,7 +738,7 @@ def _run_yield(inp, p):
     scale = units.UNITS[out].factor
     name = inp["y"].name
     at = r["strain"] / xf
-    text = f"Yield strength = {r['stress'] / scale:.4g} {out} ({p['offset']:g} % offset, at X {at:.4g}) of {name}"
+    text = f"Yield strength = {_fr(r['stress'] / scale)} {out} ({p['offset']:g} % offset, at X {_fr(at)}) of {name}"
     items = [(f"Yield Strength ({out})", r["stress"] / scale), ("Strain at Yield (X units)", at),
              ("Modulus (GPa)", r["modulus"] / 1e9), ("R-Square", _or_none(r["r2"])), ("Offset (%)", p["offset"])]
     # The offset line runs from where it crosses zero stress up to the yield point.
@@ -731,7 +755,7 @@ def _run_tensile(inp, p):
     out = p["out_unit"]
     scale = units.UNITS[out].factor
     name = inp["y"].name
-    text = f"Tensile strength = {r['stress'] / scale:.4g} {out} at X {r['strain'] / xf:.4g} of {name}"
+    text = f"Tensile strength = {_fr(r['stress'] / scale)} {out} at X {_fr(r['strain'] / xf)} of {name}"
     items = [(f"Tensile Strength ({out})", r["stress"] / scale), ("Strain at Tensile Strength (X units)", r["strain"] / xf),
              (f"Stress at Break ({out})", r["break_stress"] / scale), ("Strain at Break (X units)", r["break_strain"] / xf)]
     return Result(_kv(items, "Item", "Value"), note=text)
@@ -742,7 +766,7 @@ def _run_toughness(inp, p):
     r = _materials(lambda: materials.toughness(x * xf, y * yf))
     name = inp["y"].name
     # 1 MJ/m³ is 1e6 J/m³, the same number as MPa over a strain ratio.
-    text = f"Toughness = {r['toughness'] / 1e6:.4g} MJ/m³ up to X {r['break_strain'] / xf:.4g} of {name}"
+    text = f"Toughness = {_fr(r['toughness'] / 1e6)} MJ/m³ up to X {_fr(r['break_strain'] / xf)} of {name}"
     items = [("Toughness (MJ/m³)", r["toughness"] / 1e6), ("Strain at Break (X units)", r["break_strain"] / xf)]
     curves = []
     if p["shade"]:
@@ -860,7 +884,7 @@ def _run_reduce_even(inp, p):
     part = p["range"] == "part"
     ox, oy = calc_analysis.reduce_even(x, y, p["subgroup"], p["dx"], p["bins"], p["rfactor"], p["rfre"],
                                        p["start"] if part else None, p["end"] if part else None, p["method"],
-                                       p["variation"], p["seed"])
+                                       p["variation"], p["seed"], p["keep"])
     name = inp["y"].name
     text = f"{dict(REDUCE_EVEN)[p['subgroup']]} reduction of {name}"
     return Result(curves=[Curve(f"{name}_Even", oy, ox, f"{name}_EvenX", text, text)], note=text)
@@ -1199,8 +1223,8 @@ INTERP2_CHOICES = (("nr", "Nearest neighbor"), ("rs", "Renka-Cline Shepard"), ("
                    ("wa", "Weighted average"), ("rc", "Cloug-Tocher"), ("tps", "Thin plate spline"),
                    ("rk", "Kriging"), ("sp", "Smoothing spline"))
 REDUCE_GROUP = (("points", "Every N points"), ("groups", "Number of groups"), ("inc", "X increment"))
-REDUCE_EVEN = (("ratio", "Every N points"), ("inter", "X interval"), ("bins", "Number of points"),
-               ("freq", "Frequency"))
+REDUCE_EVEN = (("keep", "Keep points"), ("ratio", "Every N points"), ("inter", "X interval"),
+               ("bins", "Number of points"), ("freq", "Frequency"))
 FREQ2D_STATS = (("count", "Count"), ("freq", "Percent"))
 _REDUCE_X = _labels(calc_analysis.REDUCEXY_X, {"ave": "Mean", "xatminy": "X at minimum Y", "xatmaxy": "X at maximum Y",
                                                 "begin": "Group start", "center": "Group center", "end": "Group end"})
@@ -1315,7 +1339,9 @@ _OPS = (
         Field("ystats", "Y of a group", "choice", "ave", _REDUCE_Y)),
        curves=True, marks=("start", "end"), marks_blank="ends", preview_points=True, tip="Replace groups of points by one point each"),
     Op("reduce.even", "Evenly Spaced", ("Analyze", "Data Reduction"), "ReduceEven", _run_reduce_even, _XY,
-       (Field("subgroup", "Spacing", "choice", "inter", REDUCE_EVEN),
+       (Field("subgroup", "Spacing", "choice", "keep", REDUCE_EVEN),
+        Field("keep", "Points to keep", "int", 50, lo=2, hi=1000000, when=("subgroup", ("keep",)),
+              tip="Original points evenly spread over the rows; nothing is averaged"),
         Field("rfactor", "Points per group", "int", 4, lo=1, hi=1000000, when=("subgroup", ("ratio",))),
         Field("variation", "X spacing tolerance (%)", "float", 5.0, lo=0, hi=100, when=("subgroup", ("ratio",))),
         Field("dx", "X interval", "float", 0.25, lo=1e-12, when=("subgroup", ("inter",))),
@@ -1327,10 +1353,11 @@ _OPS = (
         _opt("end", "To X", _BLANK_LAST, ("range", ("part",))),
         Field("method", "Y of a group", "choice", "ymeanxbinc", (("yfirstxfirst", "First point"),
                                                                   ("ymeanxbinc", "Mean of the group"),
-                                                                  ("yranxbinc", "Random point"))),
+                                                                  ("yranxbinc", "Random point")),
+              when=("subgroup", ("ratio", "inter", "bins", "freq"))),
         Field("seed", "Random seed", "int", 1, lo=0, hi=2_000_000_000, when=("method", ("yranxbinc",)))),
        curves=True, marks=("start", "end"), marks_blank="ends", preview_points=True,
-       tip="Resample a curve at evenly spaced X"),
+       tip="Keep fewer points of a curve, evenly spread"),
     Op("reduce.dup", "Duplicate X", ("Analyze", "Data Reduction"), "ReduceDup", _run_reduce_dup, _XY,
        (Field("method", "Y of duplicates", "choice", "mean", _labels(calc_analysis.REDUCEDUP_Y, {"sd": "SD", "se": "SE", "rms": "RMS"})),
         Field("tol", "X tolerance", "float", 1e-8, lo=0, decimals=10)),

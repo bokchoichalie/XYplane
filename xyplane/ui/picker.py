@@ -17,7 +17,10 @@ from xyplane.plot import layout as plot_layout
 from xyplane.plot import settings as st
 from xyplane.plot import kinds, statistical
 from xyplane.ui import theme
-from xyplane.ui.kit import CheckBox, ColumnChip, Dropdown, SegmentedButton, push_button, slim_scroll_bar
+from xyplane.ui.kit import (
+    CheckBox, ColumnChip, Dropdown, SegmentedButton, accent_button, accent_window_frame, push_button,
+    slim_scroll_bar,
+)
 
 PLOT48_DIR = theme.ROOT / "icons" / "plot48"
 COLUMNS = 5
@@ -453,12 +456,7 @@ class PlotPicker(QDialog):
             f"QFrame#PickerPreview {{ border: 0; border-left: 1px solid {theme.LINE}; }}"
             f"QScrollArea#PickerScroll, QWidget#PickerHost {{ background: #FFFFFF; }}"
             f"QComboBox#PlotInto {{ border: 1px solid {theme.LINE2}; border-radius: 4px; padding: 0 6px;"
-            f" background: #FFFFFF; }}"
-            f"QPushButton#PickerCancel {{ border: 1px solid {theme.LINE2}; border-radius: 4px; padding: 0 14px;"
-            f" background: #FFFFFF; }}"
-            f"QPushButton#PickerPlot {{ border: 0; border-radius: 4px; padding: 0 18px; background: {theme.INK};"
-            f" color: #FFFFFF; font-weight: 600; }}"
-            f"QPushButton#PickerPlot:disabled {{ background: {theme.DISABLED}; }}")
+            f" background: #FFFFFF; }}")
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -611,13 +609,10 @@ class PlotPicker(QDialog):
         self.target_combo.setFixedHeight(28)
         footer_layout.addWidget(self.target_combo)
         footer_layout.addStretch(1)
-        self.cancel_button = QPushButton("Cancel")
-        self.cancel_button.setObjectName("PickerCancel")
-        self.cancel_button.setFixedHeight(30)
+        # The same buttons as the Analyze dialog, so the two dialogs end alike.
+        self.cancel_button = push_button("Cancel", pad=14)
         self.cancel_button.clicked.connect(self.close)
-        self.plot_button = QPushButton("Plot")
-        self.plot_button.setObjectName("PickerPlot")
-        self.plot_button.setFixedHeight(30)
+        self.plot_button = accent_button("Plot", pad=18)
         self.plot_button.clicked.connect(self._plot_selected)
         footer_layout.addWidget(self.cancel_button)
         footer_layout.addWidget(self.plot_button)
@@ -629,6 +624,10 @@ class PlotPicker(QDialog):
         self.categories.itemClicked.connect(lambda _: self.search.clear())
         self.search.textChanged.connect(self.populate)
         self.populate()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        accent_window_frame(self)
 
     @property
     def selection(self):

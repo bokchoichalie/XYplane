@@ -833,14 +833,34 @@ REDUCE_EX_SUB = ["ratio", "inter", "bins", "freq"]
 
 
 def reduce_even(x, y, subgroup="ratio", dx=0.25, bins=10, rfactor=4, rfre=8.0, start=None, end=None, method="ymeanxbinc",
-                variation=5.0, seed=None):
+                variation=5.0, seed=None, keep=50):
     xs, ys = _xy(x, y)
+    if subgroup == "keep":
+        # Original points only, in row order: nothing is averaged or sorted, so every point kept lies on the data.
+        inside = np.ones(xs.size, bool)
+        if start not in (None, ""):
+            inside &= xs >= float(start)
+        if end not in (None, ""):
+            inside &= xs <= float(end)
+        xs, ys = xs[inside], ys[inside]
+        if xs.size < 2:
+            raise AnalysisError("At least 2 numeric points are required in the X range")
+        k = max(2, int(keep))
+        rows = np.unique(np.round(np.linspace(0, xs.size - 1, min(k, xs.size))).astype(int))
+        return xs[rows], ys[rows]
     o = np.argsort(xs, kind="stable")
     xs, ys = xs[o], ys[o]
     if xs.size < 2:
         raise AnalysisError("At least 2 numeric points are required")
     rng = np.random.default_rng(seed)
-    pick = {"yfirstxfirst": lambda v: v[0], "ymeanxbinc": lambda v: v.mean(), "yranxbinc": lambda v: v[rng.integers(v.size)]}[method]
+    # First and random keep a real point, so they take its X too; the mean sits at the group's middle X.
+    choose = {"yfirstxfirst": lambda n: 0, "yranxbinc": lambda n: int(rng.integers(n))}.get(method)
+
+    def group(gx, gy, mid):
+        if choose is None:
+            return mid, gy.mean()
+        i = choose(gy.size)
+        return gx[i], gy[i]
     if subgroup == "ratio":
         # A range keeps only its points; the spacing check and the grouping start at its first point.
         inside = np.ones(xs.size, bool)
@@ -857,9 +877,8 @@ def reduce_even(x, y, subgroup="ratio", dx=0.25, bins=10, rfactor=4, rfre=8.0, s
             raise AnalysisError(f"X is not evenly spaced (tolerance {variation}%). Select a SubGroup other than Every N Points.")
         N = max(1, int(rfactor))
         h = (N - 1) * d.mean() / 2
-        ox = [xs[i] if method == "yfirstxfirst" else xs[i] + h for i in range(0, xs.size, N)]
-        oy = [pick(ys[i:i + N]) for i in range(0, xs.size, N)]
-        return np.array(ox, float), np.array(oy, float)
+        out = [group(xs[i:i + N], ys[i:i + N], xs[i] + h) for i in range(0, xs.size, N)]
+        return np.array([p[0] for p in out], float), np.array([p[1] for p in out], float)
     b0 = xs[0] if start in (None, "") else float(start)
     b1 = xs[-1] if end in (None, "") else float(end)
     if not b1 > b0:
@@ -879,7 +898,7 @@ def reduce_even(x, y, subgroup="ratio", dx=0.25, bins=10, rfactor=4, rfre=8.0, s
     ox = b0 + np.arange(nb) * w + (0 if method == "yfirstxfirst" else w / 2)
     oy = np.full(nb, np.nan)
     for g in np.unique(gid):
-        oy[g] = pick(ys[gid == g])
+        ox[g], oy[g] = group(xs[gid == g], ys[gid == g], ox[g])
     return ox, oy
 
 

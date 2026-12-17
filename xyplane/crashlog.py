@@ -98,16 +98,23 @@ def close_native_log():
         pass
 
 
-def install_hooks():
-    """Install sys.excepthook and threading.excepthook to record unhandled exceptions."""
+def install_hooks(on_error=None):
+    """Install sys.excepthook and threading.excepthook to record unhandled exceptions.
+    on_error(log_path, exc_type, exc_value) runs after the log is written. Only the sys hook calls it,
+    because the thread hook does not run on the GUI thread."""
     prev_sys = sys.excepthook
 
     def _sys_hook(exc_type, exc_value, exc_tb):
         if not issubclass(exc_type, KeyboardInterrupt):
             try:
-                write_crash_log(exc_type, exc_value, exc_tb)
+                path = write_crash_log(exc_type, exc_value, exc_tb)
             except Exception:
-                pass
+                path = None
+            if on_error is not None and path is not None:
+                try:
+                    on_error(path, exc_type, exc_value)
+                except Exception:
+                    pass
         prev_sys(exc_type, exc_value, exc_tb)
 
     sys.excepthook = _sys_hook

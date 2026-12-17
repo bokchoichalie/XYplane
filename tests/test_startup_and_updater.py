@@ -80,17 +80,17 @@ def test_check_latest_version_outcomes(monkeypatch):
     monkeypatch.setattr(
         updater,
         "fetch_latest_release",
-        lambda timeout=8.0: {"tag_name": "v0.2.0", "html_url": "https://example.org/releases/v0.2.0"},
+        lambda timeout=8.0: {"tag_name": "v0.2.0", "html_url": "https://github.com/bokchoichalie/XYplane/releases/tag/v0.2.0"},
     )
     res = updater.check_latest_version("0.1.0")
     assert res.status == "update_available"
     assert res.latest_version == "0.2.0"
-    assert res.release_url == "https://example.org/releases/v0.2.0"
+    assert res.release_url == "https://github.com/bokchoichalie/XYplane/releases/tag/v0.2.0"
 
     monkeypatch.setattr(
         updater,
         "fetch_latest_release",
-        lambda timeout=8.0: {"tag_name": "v0.1.0", "html_url": "https://example.org/releases/v0.1.0"},
+        lambda timeout=8.0: {"tag_name": "v0.1.0", "html_url": "https://github.com/bokchoichalie/XYplane/releases/tag/v0.1.0"},
     )
     res_same = updater.check_latest_version("0.1.0")
     assert res_same.status == "up_to_date"
@@ -100,6 +100,16 @@ def test_check_latest_version_outcomes(monkeypatch):
     res_missing = updater.check_latest_version("0.1.0")
     assert res_missing.status == "error"
     assert "missing" in res_missing.error.lower()
+
+    for bad in ("https://example.org/releases/v0.2.0", "http://github.com/bokchoichalie/XYplane/releases/tag/v0.2.0",
+                "https://github.com/bokchoichalie/XYplane/releases/../../other/repo",
+                "https://github.com/bokchoichalie/XYplane/releases/%2e%2e/x",
+                "https://github.com.evil.org/bokchoichalie/XYplane/releases",
+                "https://github.com/bokchoichalie/XYplane/releasesX"):
+        monkeypatch.setattr(
+            updater, "fetch_latest_release", lambda timeout=8.0, bad=bad: {"tag_name": "v0.2.0", "html_url": bad}
+        )
+        assert updater.check_latest_version("0.1.0").release_url == updater.RELEASES_PAGE_URL
 
     def _fail(timeout=8.0):
         raise OSError("network down")

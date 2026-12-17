@@ -118,6 +118,7 @@ ICONS = [
     ("Plot", "Line + Symbol", "선 + 점", [AXES, ("data", "M7 16L11 11L15 13L19 6")]
      + marks("accent", [(7, 16), (11, 11), (15, 13), (19, 6)], 1.7, True)),
     ("Plot", "Column", "세로 막대", [AXES, ("data", "M7 20v-7h3v7M12 20V7h3v13M17 20v-10h3v10")]),
+    ("Plot", "Bar", "가로 막대", [AXES, ("data", "M4 5h13v3H4M4 10h8v3H4M4 15h11v3H4")]),
 
     ("Graph Tools", "Pointer", "선택", [("ink", "M6 3v15l4-3.5 2.8 6 2.2-1-2.8-6H18z")]),
     ("Graph Tools", "Zoom", "확대", mag() + [("accent", "M8 10.5h5M10.5 8v5")]),

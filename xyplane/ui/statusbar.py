@@ -80,6 +80,10 @@ def stats_text(stats):
     return f"Count: {stats['n']}   Mean: {stats['mean']:.6g}{sd}"
 
 
+def hidden_text(n):
+    return f"{n} point{'s' if n != 1 else ''} not shown (non-positive on a log axis)" if n else ""
+
+
 def _zoom_ready(editor):
     if editor is None or not all(callable(getattr(editor, n, None)) for n in ("zoom_factor", "set_zoom", "zoom_fit")):
         return False
@@ -108,6 +112,11 @@ class StatusBarItems(QObject):
         self.stats_label.setObjectName("SelectionStats")
         self.stats_label.setStyleSheet(_STYLE)
         self.stats_label.hide()
+
+        self.hidden_label = QLabel()
+        self.hidden_label.setObjectName("HiddenPoints")
+        self.hidden_label.setStyleSheet(f"color: {theme.TEXT2}; padding: 0 12px 0 0;")
+        self.hidden_label.hide()
 
         self.zoom = kit.ZoomCluster()
         self.fit_button = self.zoom.fit
@@ -139,6 +148,7 @@ class StatusBarItems(QObject):
         pill = getattr(bar, "pill", None)
         if pill is not None:
             bar.addWidget(pill)
+        bar.addPermanentWidget(self.hidden_label)
         bar.addPermanentWidget(self.stats_label)
         bar.addPermanentWidget(self.zoom_box)
 
@@ -248,13 +258,21 @@ class StatusBarItems(QObject):
             return
         self._show_stats(stats, pending=stats is None)
 
+    def _show_hidden(self, n=None):
+        if n is None:
+            n = getattr(self._editor, "hidden_points", 0)
+        text = hidden_text(n)
+        self.hidden_label.setText(text)
+        self.hidden_label.setVisible(bool(text))
+
     # Current editor
 
     def _detach(self):
         editor = self._editor
         if editor is None or not isValid(editor):
             return
-        for name, slot in (("zoom_changed", self._show_zoom), ("stats_changed", self._on_stats)):
+        for name, slot in (("zoom_changed", self._show_zoom), ("stats_changed", self._on_stats),
+                           ("hidden_points_changed", self._show_hidden)):
             signal = getattr(editor, name, None)
             if signal is not None:
                 try:
@@ -266,11 +284,13 @@ class StatusBarItems(QObject):
         self._detach()
         self._editor = editor
         if editor is not None:
-            for name, slot in (("zoom_changed", self._show_zoom), ("stats_changed", self._on_stats)):
+            for name, slot in (("zoom_changed", self._show_zoom), ("stats_changed", self._on_stats),
+                               ("hidden_points_changed", self._show_hidden)):
                 signal = getattr(editor, name, None)
                 if signal is not None:
                     signal.connect(slot)
         self._show_zoom()
+        self._show_hidden()
         if editor is not None and hasattr(editor, "stats_changed"):
             self._show_stats()
         else:

@@ -1,4 +1,4 @@
-"""Unified Settings dialog combining General, Autosave, and Assistant tabs."""
+"""Unified Settings dialog combining General, Numbers, Export, Autosave, and Assistant tabs."""
 
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
@@ -14,7 +14,7 @@ from xyplane.ui.kit import CheckBox, push_button
 
 
 class SettingsDialog(QDialog):
-    """Modal settings dialog with General, Autosave, and optional Assistant tabs."""
+    """Modal settings dialog with General, Numbers, Export, Autosave, and optional Assistant tabs."""
 
     def __init__(self, window):
         super().__init__(window)
@@ -30,6 +30,8 @@ class SettingsDialog(QDialog):
         root.addWidget(self.tabs)
 
         self._build_general_tab()
+        self._build_numbers_tab()
+        self._build_export_tab()
         self._build_autosave_tab()
         if self.chat is not None:
             self._build_assistant_tab()
@@ -48,6 +50,51 @@ class SettingsDialog(QDialog):
         self.font_combo.setCurrentFont(QFont(prefs.default_font()))
         form.addRow("Default graph font", self.font_combo)
 
+        hint = QLabel("The font applies to newly created graphs.")
+        hint.setWordWrap(True)
+        hint.setObjectName("EmptyHint")
+        form.addRow(hint)
+
+        self.tabs.addTab(tab, "General")
+
+    def _build_numbers_tab(self):
+        tab = QWidget()
+        form = QFormLayout(tab)
+        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+
+        self.reader_digits = QComboBox()
+        self.reader_digits.addItem("Auto", None)
+        for n in range(prefs.MIN_DIGITS, prefs.MAX_DIGITS + 1):
+            self.reader_digits.addItem(str(n), n)
+        self.reader_digits.setCurrentIndex(max(0, self.reader_digits.findData(prefs.reader_digits())))
+        self.reader_digits.setToolTip("Significant digits of the Data reader. Auto follows the tick step of the axis.")
+        form.addRow("Data reader digits", self.reader_digits)
+
+        self.result_digits = QSpinBox()
+        self.result_digits.setRange(prefs.MIN_DIGITS, prefs.MAX_DIGITS)
+        self.result_digits.setValue(prefs.result_digits())
+        self.result_digits.setToolTip("Significant digits of the values an analysis shows.")
+        form.addRow("Result digits", self.result_digits)
+
+        self.sci_exponent = QComboBox()
+        for exp in prefs.SCI_EXPONENTS:
+            self.sci_exponent.addItem(f"1e{exp}", exp)
+        self.sci_exponent.setCurrentIndex(max(0, self.sci_exponent.findData(prefs.sci_exponent())))
+        self.sci_exponent.setToolTip("A value at or above this, or below its reciprocal, shows as 1.2e5.")
+        form.addRow("Scientific notation", self.sci_exponent)
+
+        hint = QLabel("These change how numbers read on screen. Stored values and calculations stay as they are.")
+        hint.setWordWrap(True)
+        hint.setObjectName("EmptyHint")
+        form.addRow(hint)
+
+        self.tabs.addTab(tab, "Numbers")
+
+    def _build_export_tab(self):
+        tab = QWidget()
+        form = QFormLayout(tab)
+        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+
         self.export_format = QComboBox()
         for fmt in prefs.EXPORT_FORMATS:
             self.export_format.addItem(fmt.upper(), fmt)
@@ -61,12 +108,25 @@ class SettingsDialog(QDialog):
         self.export_dpi.setValue(prefs.default_export_dpi())
         form.addRow("Default export resolution", self.export_dpi)
 
-        hint = QLabel("Defaults apply to newly created graphs and boards.")
+        self.export_transparent = QCheckBox("Transparent background")
+        self.export_transparent.setChecked(prefs.export_transparent())
+        self.export_transparent.setToolTip("PNG, SVG, PDF and TIF leave the page background out. "
+                                           "JPG cannot be transparent and keeps a white page.")
+        form.addRow(self.export_transparent)
+
+        self.size_unit = QComboBox()
+        self.size_unit.addItem("mm", "mm")
+        self.size_unit.addItem("inch", "inch")
+        self.size_unit.setCurrentIndex(max(0, self.size_unit.findData(prefs.size_unit())))
+        self.size_unit.setToolTip("The unit of the figure width and offsets of a board.")
+        form.addRow("Size unit", self.size_unit)
+
+        hint = QLabel("Format and resolution apply to newly created graphs and boards.")
         hint.setWordWrap(True)
         hint.setObjectName("EmptyHint")
         form.addRow(hint)
 
-        self.tabs.addTab(tab, "General")
+        self.tabs.addTab(tab, "Export")
 
     def _build_autosave_tab(self):
         tab = QWidget()
@@ -224,6 +284,11 @@ class SettingsDialog(QDialog):
         prefs.set_default_font(self.font_combo.currentFont().family())
         prefs.set_default_export_format(self.export_format.currentData())
         prefs.set_default_export_dpi(self.export_dpi.value())
+        prefs.set_export_transparent(self.export_transparent.isChecked())
+        prefs.set_size_unit(self.size_unit.currentData())
+        prefs.set_reader_digits(self.reader_digits.currentData())
+        prefs.set_result_digits(self.result_digits.value())
+        prefs.set_sci_exponent(self.sci_exponent.currentData())
         prefs.set_autosave_enabled(self.autosave_enabled.isChecked())
         prefs.set_autosave_interval_min(self.autosave_interval.value())
         super().accept()

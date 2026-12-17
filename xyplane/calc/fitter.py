@@ -277,14 +277,41 @@ def _stats(y, yhat, w, n_par, centered=True, ref=0.0):
 
 def _linear_ls(X, y, w, scale_err, weighted):
     sw = np.sqrt(w)
-    coef, *_ = np.linalg.lstsq(X * sw[:, None], y * sw, rcond=None)
+    # Column-scaled SVD of the weighted design: forming X^T W X squares the
+    # condition number, and the rank cut then drops real directions (e.g. x ~ 1e7
+    # with a narrow span). Scaling first keeps those directions above the cut.
+    A = X * sw[:, None]
+    norm = np.linalg.norm(A, axis=0)
+    norm[norm == 0] = 1.0
+    u, s, vt = np.linalg.svd(A / norm, full_matrices=False)
+    keep = s > s.max() * max(A.shape) * np.finfo(float).eps if s.size else s > 0
+    vs = vt[keep].T / s[keep]
+    coef = (vs @ (u[:, keep].T @ (y * sw))) / norm
     yhat = X @ coef
     dof = len(y) - X.shape[1]
     rss = float(np.sum(w * (y - yhat) ** 2))
-    xtwx_inv = np.linalg.pinv((X * w[:, None]).T @ X)
+    xtwx_inv = (vs @ vs.T) / np.outer(norm, norm)
     s2 = rss / dof if dof > 0 else float("nan")
     cov = xtwx_inv * (s2 if (scale_err or not weighted) else 1.0)
     return coef, np.sqrt(np.clip(np.diag(cov), 0, None)), yhat, cov
+
+
+def _cond(A):
+    # A diagnostic must never fail the fit: SVD raises on nan/inf input (e.g. an
+    # overflowing Jacobian), so report an unbounded condition number instead.
+    A = np.asarray(A, float)
+    if not np.all(np.isfinite(A)):
+        return float("inf")
+    try:
+        with np.errstate(all="ignore"):
+            # The solvers normalise columns, so the reported number must not depend on the units of x.
+            norms = np.linalg.norm(A, axis=0) if A.ndim == 2 else None
+            if norms is not None:
+                A = A / np.where(norms > 0, norms, 1.0)
+            c = float(np.linalg.cond(A))
+    except np.linalg.LinAlgError:
+        return float("inf")
+    return c if np.isfinite(c) else float("inf")
 
 
 def _num_grad(f, t, p, free):
@@ -334,6 +361,7 @@ def fit(x, y, cfg, yerr=None):
                 need = 2
             if len(x) < need:
                 raise ValueError(f"At least {need} data points are required.")
+            diag = {"cond": _cond(X * np.sqrt(w)[:, None])}
             if fix is None or fix == "":
                 coef, se, yhat, cov = _linear_ls(X, y, w, scale_err, weighted)
                 params = [("Intercept", coef[0], se[0]), ("Slope", coef[1], se[1])]
@@ -357,6 +385,7 @@ def fit(x, y, cfg, yerr=None):
             if len(x) <= order + 1:
                 raise ValueError(f"At least {order + 2} data points are required.")
             X = np.vander(x, order + 1, increasing=True)
+            diag = {"cond": _cond(X * np.sqrt(w)[:, None])}
             coef, se, yhat, cov = _linear_ls(X, y, w, scale_err, weighted)
             params = [("Intercept", coef[0], se[0])] + [(f"B{k}", coef[k], se[k]) for k in range(1, order + 1)]
             st = _stats(y, yhat, w, order + 1)
@@ -395,9 +424,9 @@ def fit(x, y, cfg, yerr=None):
                 return m["f"](t, *q)
 
             sigma = 1 / np.sqrt(w) if weighted else None
-            pf, pcov = curve_fit(f_free, x, y, p0=[p0[j] for j in free], sigma=sigma,
-                                 bounds=([lo[j] for j in free], [hi[j] for j in free]),
-                                 absolute_sigma=weighted and not scale_err, maxfev=20000)
+            pf, pcov, info, _, ier = curve_fit(f_free, x, y, p0=[p0[j] for j in free], sigma=sigma,
+                                           bounds=([lo[j] for j in free], [hi[j] for j in free]),
+                                           absolute_sigma=weighted and not scale_err, maxfev=20000, full_output=True)
             popt = np.array(full, float)
             popt[free] = pf
             se = np.zeros(npar)
@@ -413,6 +442,9 @@ def fit(x, y, cfg, yerr=None):
             func = lambda t: m["f"](t, *popt)
             free_now = [j for j, nm in enumerate(names) if nm not in fixed]
             grad = lambda t: _num_grad(m["f"], np.asarray(t, float), list(popt), free_now)
+            # A covariance of inf means the Jacobian was rank deficient: the parameters are not identifiable.
+            diag = {"converged": ier in (1, 2, 3, 4) and bool(np.all(np.isfinite(pcov))), "iterations": int(info["nfev"]),
+                    "cond": _cond(grad(x) * np.sqrt(w)[:, None])}
             out["equation"] = m["eq"]
         else:
             raise ValueError(f"Unknown model: {model}")
@@ -424,6 +456,7 @@ def fit(x, y, cfg, yerr=None):
                      for p in params]
     if model == "User" and (cfg.get("user") or {}).get("derived"):
         out["derived"] = derived_values(cfg, [p["value"] for p in out["params"]])
+    out["diag"] = diag
     out["stats"] = st
     res_full = np.full(n_all, np.nan)
     res_full[ok_idx] = y - yhat
@@ -563,7 +596,13 @@ def global_fit(datasets, model, shared=(), fixed=None, init=None, user=None, max
     rss = float(r @ r)
     red = rss / dof if dof > 0 else float("nan")
     try:
-        cov = np.linalg.pinv(J.T @ J) * red
+        # Column-scaled SVD of J avoids squaring its condition number as J^T J would.
+        jn = np.linalg.norm(J, axis=0)
+        jn[jn == 0] = 1.0
+        _, js, jvt = np.linalg.svd(J / jn, full_matrices=False)
+        jk = js > js.max() * max(J.shape) * np.finfo(float).eps if js.size else js > 0
+        jv = jvt[jk].T / js[jk]
+        cov = (jv @ jv.T) / np.outer(jn, jn) * red
         se = np.sqrt(np.clip(np.diag(cov), 0, None))
     except Exception:
         se = np.full(npar, np.nan)
@@ -602,4 +641,5 @@ def global_fit(datasets, model, shared=(), fixed=None, init=None, user=None, max
              {"name": "Residual", "df": dof, "ss": rss, "ms": red},
              {"name": "Uncorrected Total", "df": n, "ss": unc}, {"name": "Corrected Total", "df": n - 1, "ss": tss}]
     return {"model": model, "names": names, "shared": shared, "params": out, "derived": der, "stats": {"per": per, "global": glob},
-            "anova": anova, "yhat": yh, "data": D, "values": P}
+            "anova": anova, "yhat": yh, "data": D, "values": P,
+            "diag": {"converged": bool(sol.success), "iterations": int(sol.nfev), "cond": _cond(J)}}

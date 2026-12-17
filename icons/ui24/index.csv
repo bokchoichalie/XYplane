@@ -45,6 +45,7 @@ Plot,Line,선,Line.svg
 Plot,Scatter,점,Scatter.svg
 Plot,Line + Symbol,선 + 점,Line_and_Symbol.svg
 Plot,Column,세로 막대,Column.svg
+Plot,Bar,가로 막대,Bar.svg
 Graph Tools,Pointer,선택,Pointer.svg
 Graph Tools,Zoom,확대,Zoom.svg
 Graph Tools,Rotate 3D,3D 돌리기,Rotate_3D.svg

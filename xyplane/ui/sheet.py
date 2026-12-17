@@ -881,9 +881,10 @@ class SheetEditor(QWidget):
 
     def _show_origin(self, info):
         self.source_bar.setVisible(info is not None)
-        title = self.sheet.name if info is not None else self.book.name
+        # The tab keeps the book name: a result sheet that renamed the tab would hide which book it is in.
+        title = self.book.name
         tip = info.get("analysis_title") if info is not None else None
-        self.window.set_editor_tab_label(self, title, tip or title)
+        self.window.set_editor_tab_label(self, title, f"{title} · {tip}" if tip else title)
         if info is not None:
             self.source_label.setText(info["text"])
             self.source_button.setEnabled(info["alive"])

@@ -8,7 +8,7 @@ import itertools
 import math
 import time
 
-from PySide6.QtCore import QObject, QPointF, QRectF, QSize, QSizeF, Qt, Signal
+from PySide6.QtCore import QObject, QPointF, QRectF, QSize, QSizeF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QActionGroup, QColor, QFont, QFontMetrics, QFontMetricsF, QGuiApplication, QPainter, QPen, QUndoCommand,
 )
@@ -16,13 +16,13 @@ from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QInputDialog, QLineEdit,
 
 from xyplane import plot, prefs
 from xyplane.model import Book, Graph, legend_text
-from xyplane.plot.render import highlight_series, mark_positions, overlay_axes, tilt_limits, view_3d_numbers
+from xyplane.plot.render import hidden_point_count, highlight_series, mark_positions, overlay_axes, tilt_limits, view_3d_numbers
 from xyplane.plot.data import ColumnIndex
 from xyplane.plot.export import pixel_size
 from xyplane.plot import scale as axis_scale
 from xyplane.plot import settings as st
 from xyplane.plot import statistical
-from xyplane.ui import theme
+from xyplane.ui import numbers, theme
 from xyplane.ui.commands import Command
 from xyplane.ui.kit import (
     CopyButton, Dropdown, Lbl, NumberField, SegmentedButton, export_button,
@@ -45,6 +45,8 @@ PX_PER_PT = 96 / 72
 ZOOM_RANGE = (0.25, 4.0)
 ROTATE_DEG_PER_PX = 0.5
 MARK_GRAB_PX = 5
+READER_GRAB_PX = 12
+READER_NOTICE_MS = 1200
 # Every drag of the Rotate 3D tool gets its own number, across all graph views, so two drags never merge.
 _DRAG_IDS = itertools.count(1)
 VIEW_BACKGROUND = theme.VIEW_BACKGROUND
@@ -77,7 +79,7 @@ PLOT_COMMANDS = (
     ("plot.scatter", "Scatter", "Scatter", "scatter"),
     ("plot.line_symbol", "Line + Symbol", "Line_and_Symbol", "line+symbol"),
     ("plot.column", "Column", "Column", "column"),
-    ("plot.bar", "Bar", "", "bar"),
+    ("plot.bar", "Bar", "Bar", "bar"),
     ("plot.area", "Area", "", "area"),
 )
 
@@ -166,6 +168,12 @@ class GraphView(QWidget):
         self._edit_kind = None
         self._edit_id = None
         self._cancel_context_menu = False
+        # Data reader: the page point under the cursor while free, and the short "No data nearby" note.
+        self._reader_free = None
+        self._reader_notice = None
+        self._notice_timer = QTimer(self)
+        self._notice_timer.setSingleShot(True)
+        self._notice_timer.timeout.connect(self._clear_reader_notice)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setMinimumSize(200, 150)
@@ -300,26 +308,54 @@ class GraphView(QWidget):
             p.setBrush(Qt.NoBrush)
             p.drawEllipse(QPointF(hit.px, hit.py), 5.0 / s, 5.0 / s)
 
-            label = f"X={hit.x:g}, Y={hit.y:g}"
-            p.resetTransform()
-            wpt = self.to_widget(QPointF(hit.px, hit.py))
-            font = QFont(self.font())
-            font.setPointSize(9)
-            p.setFont(font)
-            fm = QFontMetricsF(font)
-            bw = fm.horizontalAdvance(label) + 12
-            bh = fm.height() + 6
-            f_tl = self.to_widget(frame.topLeft())
-            f_br = self.to_widget(frame.bottomRight())
-            bx = min(max(wpt.x() + 10, f_tl.x() + 4), max(f_tl.x() + 4, f_br.x() - bw - 4))
-            by = min(max(wpt.y() - bh - 8, f_tl.y() + 4), max(f_tl.y() + 4, f_br.y() - bh - 4))
-            pill = QRectF(bx, by, bw, bh)
-            p.setPen(QPen(QColor(theme.LINE2), 1.0))
-            p.setBrush(QColor("#FFFFFF"))
-            p.drawRoundedRect(pill, 4, 4)
-            p.setPen(QColor(theme.INK))
-            p.drawText(pill, Qt.AlignCenter, label)
+            self._draw_reader_box(p, QPointF(hit.px, hit.py), frame,
+                                  [f"{hit.series_name}  #{hit.point_index + 1}",
+                                   f"X = {numbers.format_reader(hit.x, on_point=True)}",
+                                   f"Y = {numbers.format_reader(hit.y, on_point=True)}"])
             p.restore()
+        elif ed.tool == "data_reader" and self._reader_notice is not None:
+            at, text = self._reader_notice
+            self._draw_reader_box(p, at, scene.frame, [text])
+        elif ed.tool == "data_reader" and self._reader_free is not None:
+            vals = scene.axis_values_at(self._reader_free)
+            layer = scene.layer_at(self._reader_free)
+            if vals is not None:
+                steps = [self._tick_step(scene, base, layer.index) for base in ("x", "y")]
+                self._draw_reader_box(p, self._reader_free, layer.frame,
+                                      [f"X = {numbers.format_reader(vals[0], steps[0])}",
+                                       f"Y = {numbers.format_reader(vals[1], steps[1])}"])
+
+    @staticmethod
+    def _tick_step(scene, base, layer_index):
+        """The tick step the renderer chose for the axis of `layer_index`, or None on a log axis (its step is a
+        count of decades)."""
+        ax = scene.axes.get(st.axis_name(base, layer_index)) or scene.axes.get(base)
+        if ax is None or axis_scale.canon_scale(ax.scale) == "log10":
+            return None
+        return ax.ticks.step
+
+    def _draw_reader_box(self, p, at, frame, lines):
+        """A small box beside page point `at`, kept inside `frame`. Draws in widget pixels."""
+        p.save()
+        p.resetTransform()
+        wpt = self.to_widget(at)
+        font = QFont(self.font())
+        font.setPointSize(9)
+        p.setFont(font)
+        fm = QFontMetricsF(font)
+        bw = max(fm.horizontalAdvance(t) for t in lines) + 12
+        bh = fm.height() * len(lines) + 6
+        f_tl = self.to_widget(frame.topLeft())
+        f_br = self.to_widget(frame.bottomRight())
+        bx = min(max(wpt.x() + 12, f_tl.x() + 4), max(f_tl.x() + 4, f_br.x() - bw - 4))
+        by = min(max(wpt.y() - bh - 8, f_tl.y() + 4), max(f_tl.y() + 4, f_br.y() - bh - 4))
+        box = QRectF(bx, by, bw, bh)
+        p.setPen(QPen(QColor(theme.LINE2), 1.0))
+        p.setBrush(QColor("#FFFFFF"))
+        p.drawRoundedRect(box, 4, 4)
+        p.setPen(QColor(theme.INK))
+        p.drawText(box, Qt.AlignCenter, "\n".join(lines))
+        p.restore()
 
     # Mouse
 
@@ -378,8 +414,7 @@ class GraphView(QWidget):
                 self._drag = ("rotate", pos, turn, tilt, ("drag", next(_DRAG_IDS)), limits)
                 self.setCursor(Qt.ClosedHandCursor)
         elif tool == "data_reader":
-            self._pick_reader(pt)
-            self._drag = ("reader",)
+            self._click_reader(pt, pos)
         elif tool == "mask_points":
             if scene.frame.adjusted(-10, -10, 10, 10).contains(pt):
                 self._drag = ("mask_box", pt, pt)
@@ -392,6 +427,9 @@ class GraphView(QWidget):
     def mouseMoveEvent(self, event):
         ed, pos = self.editor, event.position()
         if not self._drag:
+            if ed.tool == "data_reader":
+                self._reader_free = self.to_page(pos)
+                self.update()
             grab = self._mark_grab(pos)
             if grab is not None:
                 self.setCursor(Qt.SizeHorCursor if grab[0] == "mark" else Qt.CrossCursor)
@@ -424,8 +462,6 @@ class GraphView(QWidget):
         elif kind in ("zoom_box", "mask_box"):
             self._drag = (kind, self._drag[1], pt)
             self.update()
-        elif kind == "reader":
-            self._pick_reader(pt)
         elif kind == "pan":
             _, start, ranges = self._drag
             d = pt - start
@@ -529,14 +565,77 @@ class GraphView(QWidget):
                     self.editor.mask_points(pts)
         self.update()
 
-    def _pick_reader(self, pt):
-        hit = self.editor.scene.nearest_point(pt)
-        self.editor.reader_point = hit
-        if hit is not None:
-            self.editor.main_window.status_message(
-                f"{hit.series_name} [#{hit.point_index + 1}]: X = {hit.x:g}, Y = {hit.y:g}"
-            )
+    # Data reader: free (box with the cursor's axis values), or riding on one data point.
+
+    def _click_reader(self, pt, pos):
+        ed = self.editor
+        if ed.reader_point is not None:
+            ed.reader_point = ed.reader_ref = None
+        else:
+            found = ed.scene.locate_point(pt, READER_GRAB_PX / self.page_transform()[0])
+            if found is None:
+                self._reader_notice = (pt, "No data nearby")
+                self._notice_timer.start(READER_NOTICE_MS)
+            else:
+                self._ride(found[0], found[1], found[2])
+        self._reader_free = self.to_page(pos)
         self.update()
+
+    def _ride(self, ss, j, dist=0.0):
+        ed = self.editor
+        self._reader_notice = None
+        ed.reader_ref = (ss, j)
+        hit = ed.reader_point = ed.scene.point_hit(ss, j, dist)
+        ed.main_window.status_message(f"{hit.series_name} [#{hit.point_index + 1}]: "
+                                      f"X = {numbers.format_reader(hit.x, on_point=True)}, "
+                                      f"Y = {numbers.format_reader(hit.y, on_point=True)}")
+
+    def _clear_reader_notice(self):
+        self._reader_notice = None
+        self.update()
+
+    def _step_reader(self, key):
+        """Move the ridden point: Left and Right along the curve, Up and Down to the previous or next curve of the
+        layer (the point with the closest X there). Nothing moves past an end."""
+        ed = self.editor
+        ss, j = ed.reader_ref
+        scene = ed.scene
+        if not any(s is ss for s in scene.series):
+            ed.reader_point = ed.reader_ref = None
+            return
+        ok = [k for k in range(len(ss.px)) if math.isfinite(float(ss.px[k])) and math.isfinite(float(ss.py[k]))]
+        # Horizontal bars put their categories on the page Y axis, so the keys swap roles: Up and Down walk the
+        # curve, Left and Right change the curve.
+        along = (Qt.Key_Up, Qt.Key_Down) if ss.swapped else (Qt.Key_Left, Qt.Key_Right)
+        if key in along:
+            # The next point is the closest one further along the screen in that direction. Point order would
+            # run backward on a reversed axis.
+            if j in ok:
+                pos = ss.py if ss.swapped else ss.px
+                here = float(pos[j])
+                sign = 1 if key == along[1] else -1
+                ahead = [k for k in ok if (float(pos[k]) - here) * sign > 0]
+                if ahead:
+                    self._ride(ss, min(ahead, key=lambda k: (abs(float(pos[k]) - here), k)))
+            return
+        curves = [s for s in scene.series if s.index is not None and s.layer == ss.layer]
+        later = Qt.Key_Right if ss.swapped else Qt.Key_Down
+        k = next(i for i, s in enumerate(curves) if s is ss) + (1 if key == later else -1)
+        if not 0 <= k < len(curves):
+            return
+        target = curves[k]
+        cand = [i for i in range(len(target.px))
+                if math.isfinite(float(target.px[i])) and math.isfinite(float(target.py[i]))]
+        if cand:
+            # The data X runs along the page Y of a swapped curve.
+            pos0, pos1 = (ss.py, target.py) if ss.swapped else (ss.px, target.px)
+            x0 = float(pos0[j])
+            self._ride(target, min(cand, key=lambda i: abs(float(pos1[i]) - x0)))
+
+    def leaveEvent(self, event):
+        self._reader_free = None
+        self.update()
+        super().leaveEvent(event)
 
     def mouseDoubleClickEvent(self, event):
         if self.editor.tool == "rotate_3d":
@@ -573,7 +672,15 @@ class GraphView(QWidget):
         if event.key() in (Qt.Key_Delete, Qt.Key_Backspace):
             self.editor.delete_selected()
         elif event.key() == Qt.Key_Escape:
-            self.editor.set_tool("pointer")
+            if self.editor.tool == "data_reader" and self.editor.reader_point is not None:
+                self.editor.reader_point = self.editor.reader_ref = None
+                self.update()
+            else:
+                self.editor.set_tool("pointer")
+        elif (self.editor.tool == "data_reader" and self.editor.reader_ref is not None
+              and event.key() in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down)):
+            self._step_reader(event.key())
+            self.update()
         else:
             super().keyPressEvent(event)
 
@@ -710,6 +817,7 @@ class GraphEditor(QWidget):
     changed = Signal()
     tool_changed = Signal(str)
     zoom_changed = Signal(float)
+    hidden_points_changed = Signal(int)
     editor_kind = "graph"
 
     def __init__(self, graph, window):
@@ -719,10 +827,13 @@ class GraphEditor(QWidget):
         self.target = ("frame",)
         self.tool = "pointer"
         self.reader_point = None
+        # (series scene, array position) of reader_point, which the arrow keys step from.
+        self.reader_ref = None
         self.show_selection = True
         self.export_format = prefs.default_export_format()
         self.export_dpi = prefs.default_export_dpi()
         self._scene = None
+        self.hidden_points = 0
         self._last_zoom = None
         self._was_3d = self.is_3d()
         self.overlays = []
@@ -750,7 +861,32 @@ class GraphEditor(QWidget):
     def scene(self):
         if self._scene is None:
             self._scene = plot.build_scene(self.graph, self.project)
+            self._count_hidden(self._scene)
+            self._resync_reader(self._scene)
         return self._scene
+
+    def _count_hidden(self, scene):
+        n = hidden_point_count(scene)
+        if n != self.hidden_points:
+            self.hidden_points = n
+            self.hidden_points_changed.emit(n)
+
+    def _resync_reader(self, scene):
+        """Put the ridden point on the same curve and point number of a rebuilt scene. The old scene is gone, so
+        its pixel positions and the series scene held by reader_ref are stale. The reader lets go when the curve or
+        the point no longer exists."""
+        if self.reader_ref is None:
+            return
+        old, j = self.reader_ref
+        key = (old.index, old.data.group if old.data is not None else None)
+        new = next((s for s in scene.series
+                    if s.index == key[0] and (s.data.group if s.data is not None else None) == key[1]), None)
+        if (new is None or not 0 <= j < len(new.px)
+                or not (math.isfinite(float(new.px[j])) and math.isfinite(float(new.py[j])))):
+            self.reader_point = self.reader_ref = None
+            return
+        self.reader_ref = (new, j)
+        self.reader_point = scene.point_hit(new, j, self.reader_point.dist if self.reader_point is not None else 0.0)
 
     def _invalidate(self, *_):
         self._scene = None
@@ -852,7 +988,8 @@ class GraphEditor(QWidget):
     def set_tool(self, tool):
         self.tool = tool
         if tool != "data_reader":
-            self.reader_point = None
+            self.reader_point = self.reader_ref = None
+            self.view._reader_free = self.view._reader_notice = None
         self.tool_changed.emit(tool)
         self.view.update()
 
@@ -1091,7 +1228,8 @@ class GraphEditor(QWidget):
 
     def export_to(self, path):
         try:
-            plot.export(self.graph, self.project, path, self.export_format, self.export_dpi)
+            plot.export(self.graph, self.project, path, self.export_format, self.export_dpi,
+                        prefs.export_transparent())
         except Exception as e:
             self.main_window.show_error(f"Could not export {self.graph.name}.", str(e))
             return False
@@ -1149,7 +1287,9 @@ class _PageBar(QWidget):
         self.format_menu.setFixedWidth(max(fm.horizontalAdvance(label) for _, label in EXPORT_FORMATS) + 8 + 22 + 18 + 4)
         self.format_menu.currentIndexChanged.connect(self._format_changed)
 
-        self.dpi = NumberField(editor.export_dpi, unit="dpi", minimum=1, maximum=2400, step=1, decimals=0)
+        # No step arrows: the narrowest page bar has no room for them, and a resolution is typed, not stepped.
+        self.dpi = NumberField(editor.export_dpi, unit="dpi", minimum=1, maximum=2400, step=1, decimals=0,
+                               arrows=False)
         self.dpi.setAccessibleName("Resolution")
         self.dpi.setInputChars(4)
         self.dpi.valueChanged.connect(self._dpi_changed)
@@ -1482,7 +1622,7 @@ def install(window):
     for category in CATEGORIES:
         types = [t for t in PLOT_TYPES if t.category == category]
         if category == "2D":
-            types.append(PlotType("Bar", "Bar", "", "2D", "bar", "y"))
+            types.append(PlotType("Bar", "Bar", "Bar", "2D", "bar", "y"))
         _add_plot_types(window, plot_menu.addMenu(category), types)
     plot_menu.addSeparator()
     window.add_to_menu("Plot", "plot.add_data")
