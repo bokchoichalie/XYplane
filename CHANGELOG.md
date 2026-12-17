@@ -2,6 +2,33 @@
 
 All notable changes to XYplane are documented in this file.
 
+## [0.4.0] - 2026-12-17
+
+### Added
+- **Assistant agent**: with an Anthropic model, the Assistant reads the project, runs several steps for one request and asks before it changes anything. Stop ends a request, New chat starts a new conversation, and the model box switches models.
+- **Browse Analyses**: a dialog at the top of the Analyze and Statistics menus. It lists every analysis with a picture made from sample data and a short tutorial animation. Start sets the analysis up on your data in the same dialog.
+- **Data reader** tool: shows the X and Y under the cursor, snaps to the nearest point and reads its curve name and point number. Arrow keys move along and between curves.
+- **Settings**: a Numbers tab (Data reader digits, Result digits, scientific notation) and an Export tab (default format and resolution, transparent background, mm or inch for board sizes).
+- Saving keeps the previous file as `.xyp.bak`.
+- A lock file marks a project open in another window and warns before you open it twice. Saving asks first when the file changed on disk.
+- Long imports and analysis Apply show a progress window with Cancel after half a second.
+- Fit result tables list the Condition number; nonlinear and global fits also list Converged and Iterations. An ill-conditioned or unconverged fit gets a warning.
+- The status bar shows how many points a log axis could not draw.
+- Result sheets record the version that made them.
+- Unhandled errors show in the status bar.
+
+### Changed
+- Saving writes to disk and checks the new file before it replaces the old one.
+- A damaged project file opens with the fixable problems repaired and reports "Repaired: ...".
+- Release builds use pinned dependency versions.
+- Update check opens only the XYplane GitHub Releases address.
+- Property step sizes for line widths and font sizes are 0.5 pt.
+
+### Fixed
+- Linear and polynomial fits with large, narrow X values gave standard errors (and so t, p and confidence intervals) about a million times too small.
+- Polynomial fits with the same data gave wrong coefficients.
+- A damaged project file raised an unhandled error.
+
 ## [0.3.1] - 2026-12-15
 
 ### Added
