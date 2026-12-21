@@ -2,7 +2,7 @@
 ; Pass /DAppVersion=x.y.z from build.ps1 or compile directly from packaging/.
 
 #ifndef AppVersion
-  #define AppVersion "0.5.1"
+  #define AppVersion "0.5.2"
 #endif
 
 [Setup]

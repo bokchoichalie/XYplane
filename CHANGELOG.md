@@ -2,6 +2,11 @@
 
 All notable changes to XYplane are documented in this file.
 
+## [0.5.2] - 2026-12-21
+
+### Fixed
+- A rare crash when a check in the graph's series list is cleared or set: the list rebuilt itself while Qt still used the changed row.
+
 ## [0.5.1] - 2026-12-21
 
 ### Fixed
