@@ -2,6 +2,14 @@
 
 All notable changes to XYplane are documented in this file.
 
+## [0.5.0] - 2026-12-21
+
+### Added
+- **Background mode**: `--background [file.xyp|data.csv] [--python job.py] [--save out.xyp] [--export out.png] [--overwrite]` runs a script on a project with no window. Exit code 0 is success, 1 a run error, 2 a wrong argument. `--save` and `--export` keep an existing file unless `--overwrite` is given.
+- **Stdio MCP server**: `--mcp` lets an AI chat add data, make and check graphs (`show_graph` returns a PNG), and save or export files with no window. Relative paths are under `Documents\XYplane`, and a file is replaced only with `overwrite=true`. The `app_*` tools control a running window and wait for its approval card.
+- **xyplane-cli.exe**: a console build next to `XYplane.exe` for `--background` and `--mcp`.
+- Setting "Start the MCP server when XYplane starts" (off by default). A running server writes its address to `%LOCALAPPDATA%\XYplane\mcp.json` and removes it when it stops.
+
 ## [0.4.0] - 2026-12-17
 
 ### Added

@@ -4,7 +4,7 @@
 
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](LICENSE)
 [![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6.svg)](https://github.com/bokchoichalie/XYplane/releases)
-[![Release: v0.4.0](https://img.shields.io/badge/Release-v0.4.0-0992AA.svg)](https://github.com/bokchoichalie/XYplane/releases)
+[![Release: v0.5.0](https://img.shields.io/badge/Release-v0.5.0-0992AA.svg)](https://github.com/bokchoichalie/XYplane/releases)
 [![CI](https://github.com/bokchoichalie/XYplane/actions/workflows/ci.yml/badge.svg)](https://github.com/bokchoichalie/XYplane/actions/workflows/ci.yml)
 
 XYplane is a Windows desktop program for publication-ready scientific graphing and data analysis, built with Python and Qt (PySide6).
@@ -21,9 +21,9 @@ Project website & guide: **https://bokchoichalie.github.io/XYplane/**
 
 Download the latest release from [GitHub Releases](https://github.com/bokchoichalie/XYplane/releases):
 
-- **Windows Installer (`XYplane-0.4.0-Setup.exe`, recommended)**: Choose install folder, create Start Menu / Desktop shortcuts, associate `.xyp` project files for double-click opening, and uninstall cleanly via Windows Apps & Features.
-- **Portable Archive (`XYplane-0.4.0-win64.zip`)**: Extract and run `XYplane.exe` with no installation required.
-- **Checksums (`SHA256SUMS.txt`)**: Verify file integrity with `(Get-FileHash .\XYplane-0.4.0-Setup.exe -Algorithm SHA256).Hash`.
+- **Windows Installer (`XYplane-0.5.0-Setup.exe`, recommended)**: Choose install folder, create Start Menu / Desktop shortcuts, associate `.xyp` project files for double-click opening, and uninstall cleanly via Windows Apps & Features.
+- **Portable Archive (`XYplane-0.5.0-win64.zip`)**: Extract and run `XYplane.exe` with no installation required.
+- **Checksums (`SHA256SUMS.txt`)**: Verify file integrity with `(Get-FileHash .\XYplane-0.5.0-Setup.exe -Algorithm SHA256).Hash`.
 
 > **Windows SmartScreen note**: Early open-source builds are unsigned. If SmartScreen shows *"Windows protected your PC"*, click **More info → Run anyway** (or verify `SHA256SUMS.txt` against the GitHub Actions release build).
 
@@ -36,7 +36,47 @@ Download the latest release from [GitHub Releases](https://github.com/bokchoicha
 | **Analysis & DOE** | Live-preview Curve Fitting, Signal Processing, Calculus, Peaks, Statistics, DOE (including Taguchi L16 Ross defaults), Reliability, and Multivariate analysis |
 | **Workspace** | Overview board & saved Boards (`Fit` / `Grid` / `Free`), Full screen mode, 2×2 split panes, detached windows, unified Undo/Redo, 300 dpi raster & vector PDF/SVG export |
 | **Safety & Desktop** | Unified `File ▸ Settings` dialog, `Open Recent`, window/panel state memory, periodic autosave backups with crash recovery, crash logs (`Help ▸ Open Logs Folder`), GitHub update checker |
-| **Assistant & MCP** | Built-in AI Assistant panel (Anthropic, Google, OpenAI-compatible, Local) + local Streamable HTTP MCP server sharing one approval-gated Undo command registry |
+| **Assistant & MCP** | Built-in AI Assistant panel (Anthropic, Google, OpenAI-compatible, Local) + local Streamable HTTP MCP server sharing one approval-gated Undo command registry; `--background` scripting without a window; stdio MCP server (`--mcp`) that lets an AI chat build and plot projects as files |
+
+## Scripting and AI chat
+
+`xyplane-cli.exe` is the console twin of `XYplane.exe`. It sits in the install folder, which is `%LOCALAPPDATA%\Programs\XYplane` by default (`C:\Program Files\XYplane` for an all-users install). The windowed `XYplane.exe` has no console input or output, so use `xyplane-cli.exe` for the two modes below. From source, use `python -m xyplane` with the repository as the current folder.
+
+**Background mode** runs a script on a project with no window. The script gets `xy` (the session), `project` and `HeadlessError`.
+
+```python
+# job.py
+xy.add_book("Tensile", {"Strain": [0, 0.1, 0.2], "Stress": [0, 210, 320]}, units={"Stress": "MPa"})
+xy.plot("Tensile", "Strain", "Stress", kind="scatter", name="Stress-strain")
+xy.set_axis("Stress-strain", "y", minimum=0, maximum=400, title="Stress (MPa)")
+```
+
+```powershell
+xyplane-cli.exe --background --python job.py --save tensile.xyp --export tensile.png
+```
+
+`--save` and `--export` do not replace an existing file unless you add `--overwrite`. The exit code is 0 for success, 1 for an error while running and 2 for a wrong argument.
+
+**MCP server for AI chat** (`xyplane-cli.exe --mcp`) lets Claude, Antigravity and other MCP clients build data, graphs and projects without a window. `show_graph` returns the picture to the chat. A relative path means a file under `Documents\XYplane`, and a file is replaced only with `overwrite=true`. The `app_*` tools control a running XYplane window; turn on its server in `File > Settings`, External MCP, and approve each change on the card in the window.
+
+Claude desktop app (`claude_desktop_config.json`) and Antigravity (`mcp_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "xyplane": {
+      "command": "C:\\Users\\<you>\\AppData\\Local\\Programs\\XYplane\\xyplane-cli.exe",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+Claude Code:
+
+```powershell
+claude mcp add xyplane -- "C:\Users\<you>\AppData\Local\Programs\XYplane\xyplane-cli.exe" --mcp
+```
 
 ## Run from source
 
