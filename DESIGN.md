@@ -471,6 +471,15 @@
 - Assistant 설정은 패널의 톱니 단추 아래에 붙는 팝오버로 연다. File › Settings의 Assistant 탭도 같은 Remember key, Forget key와 안내 줄을 둔다. 로컬 공급자에서는 둘 다 숨긴다.
 - 요청마다 토큰 수와 대략의 비용을 대화 아래에 보인다(가격을 아는 제공자만).
 - MCP 서버: 같은 명령 목록을 MCP 도구로 내보낸다. Claude Desktop, Claude Code 같은 외부 AI 프로그램이 열린 XYplane을 조작한다. 외부에서 한 변경도 Undo 한 번 단위로 기록하고, 승인 규칙도 같다.
+  - 자동 시작: Settings의 External MCP 창에 "Start the MCP server when XYplane starts"를 둔다. 기본은 꺼짐이다(`prefs.mcp_autostart`).
+  - 주소 파일: 서버가 켜지면 `%LOCALAPPDATA%\XYplane\mcp.json`에 `url`, `token`, `pid`를 쓴다(`xyplane/mcp_address.py`). 서버가 멈추면 지운다. 자기 pid가 쓴 파일만 지운다. pid가 죽었으면 없는 것으로 읽는다. 창이 여러 개면 먼저 켠 창의 주소가 남는다.
+  - stdio MCP 서버(`python -m xyplane --mcp`, `xyplane/mcp_stdio.py`): 창 없이 AI 채팅이 파일로 일한다. 도구는 두 묶음이다.
+    - 파일 도구(add_data, import_data, make_graph, set_axis, set_title, show_graph, export_graph, save_project, open_in_app 등): 승인 카드가 없다. 사용자가 AI 클라이언트에 이 서버를 직접 등록했고, 도구는 파일과 메모리 프로젝트만 건드린다. 덮어쓰기는 `overwrite=true`를 명시해야 한다. 상대 경로는 `Documents\XYplane` 아래로 제한한다. show_graph는 PNG를 채팅에 돌려준다.
+    - 앱 연결 도구(app_*): 실행 중인 창의 External MCP 서버로 전달한다. 바꾸는 명령은 창의 승인 카드를 그대로 거친다. 서버가 꺼져 있으면 켜는 방법을 알려 준다.
+  - 백그라운드 모드(`python -m xyplane --background [file] [--python job.py] [--save] [--export] [--overwrite]`, `xyplane/headless.py`): 승인 카드가 없다. 사용자가 스크립트를 직접 실행하기 때문이다. 종료 코드는 0 성공, 1 실행 오류, 2 인자 오류다. `--save`와 `--export`는 `--overwrite` 없이 기존 파일을 덮어쓰지 않는다.
+  - 헤드리스 세션(`headless.Session`)은 숨은 MainWindow를 만들고 같은 모델 함수를 쓴다. 헤드리스 전용 계산 경로를 따로 두지 않는다. 그래서 창과 결과가 같다.
+  - Qt 객체는 만든 스레드에서만 쓴다. QApplication은 하나, GUI 스레드는 메인 스레드 하나다. stdio 서버의 동기 도구는 메인 스레드에서 돌고, app_* 도구는 Qt를 만지지 않는 async 함수다.
+  - 콘솔 실행 파일 `xyplane-cli.exe`: `--background`와 `--mcp`는 stdin/stdout이 필요하다. 창 없는 `XYplane.exe`에는 콘솔 입출력이 없어서 같은 `_internal`을 쓰는 콘솔판을 따로 둔다. PATH에 넣지 않고 바로가기도 만들지 않는다. 설치판 기본 위치는 `%LOCALAPPDATA%\Programs\XYplane`이다.
 ### 데이터 모델과 `.xyp`
 - 프로젝트 트리 항목: 폴더, Book, 그래프, 보드, 메모. 항목마다 고유 id가 있다.
   - 항목을 트리에서 끌어 폴더(또는 폴더 안 항목) 위에 놓으면 그 폴더 끝으로 옮긴다. 놓을 폴더 행에 테두리를 그린다. 여러 개를 함께 옮길 수 있고, 폴더는 안의 항목과 함께 옮긴다.
@@ -482,6 +491,7 @@
 - `.xyp`는 zip 파일이다.
   - `project.json`: `format`(`xyplane-project`), `version`, 트리, 열 정보, 그래프와 보드 설정, 문자 열 값.
   - `data/<열 id>.npy`: 숫자 열 하나에 파일 하나.
+- 헤드리스 세션은 프로젝트 모델(`Project`, `Book`, `Sheet`, `Column`, `Graph`)을 창과 같은 함수로 만들고 바꾼다. `.xyp` 저장과 열기, 잠금 파일, 외부 변경 확인도 같은 경로를 쓴다. 저장은 기존 파일을 `overwrite` 없이 덮지 않는다.
 - `.npy`는 pickle 없이 읽는다. 남이 만든 파일을 열어도 코드가 실행되지 않게 하기 위해서다.
 - 지원하는 것보다 새 `version`의 파일은 열지 않는다.
 - 저장은 임시 파일에 쓴 뒤 바꿔 넣는다. 저장이 실패해도 기존 파일은 남는다.

@@ -17,13 +17,13 @@ from PySide6.QtWidgets import (
 
 from xyplane import assistant_agent as agent
 from xyplane import assistant_provider as api
-from xyplane import credentials
+from xyplane import credentials, prefs
 from xyplane.assistant_intent import NAMED_COLUMNS, choice_index, proposals_match, route_request
 from xyplane.model import Book, Graph
 from xyplane.plot.scale import valid_range
 from xyplane.ui import analysis, theme
 from xyplane.ui.analysis_core import graph_source
-from xyplane.ui.assistant_mcp import MCPSettings
+from xyplane.ui.assistant_mcp import MCPServer, MCPSettings
 from xyplane.ui.assistant_tools import ToolError, Tools
 from xyplane.ui.commands import Command
 from xyplane.ui.graph import _graph_editor
@@ -675,6 +675,14 @@ class Assistant(QWidget):
         self.keys.clear()
         self.reset()
 
+    @Slot()
+    def autostart_mcp(self):
+        if self.mcp is None and prefs.mcp_autostart():
+            try:
+                self.mcp = MCPServer(self)
+            except Exception:
+                logging.exception("Could not start the MCP server")
+
     def stop_mcp(self):
         if self.mcp is not None:
             server, self.mcp = self.mcp, None
@@ -1110,7 +1118,7 @@ class Assistant(QWidget):
         return {"status": "failed" if failures else "completed", "results": results}
 
 
-def install(window):
+def install(window, autostart_mcp=True):
     panel = window._assistant
     panel._hint.hide()
     chat = Assistant(window)
@@ -1180,3 +1188,7 @@ def install(window):
                                          isinstance(window.current_editor(), SheetEditor)
                                          and _linear_fit_source(window) is not None)))
     window.commands.refresh()
+    # A hidden background window must not take over the address file of the window the user sees.
+    if autostart_mcp:
+        # Deferred so the window is shown before the server starts.
+        QTimer.singleShot(0, chat, chat.autostart_mcp)

@@ -29,8 +29,10 @@ $version = $Matches[1]
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
 
 $appDir = Join-Path $dist "XYplane"
-if (-not (Test-Path (Join-Path $appDir "XYplane.exe"))) { throw "XYplane.exe missing" }
-Sign-File (Join-Path $appDir "XYplane.exe")
+foreach ($name in "XYplane.exe", "xyplane-cli.exe") {
+    if (-not (Test-Path (Join-Path $appDir $name))) { throw "$name missing" }
+    Sign-File (Join-Path $appDir $name)
+}
 
 # License files go beside the exe so users see them without opening _internal.
 & $python (Join-Path $root "tools\third_party_notices.py")

@@ -191,6 +191,14 @@ def set_autosave_interval_min(minutes, settings=None):
     _store(settings).setValue("autosave/interval_min", _as_int(minutes, 5, 1, 120))
 
 
+def mcp_autostart(settings=None):
+    return _as_bool(_store(settings).value("mcp/autostart", False), False)
+
+
+def set_mcp_autostart(value, settings=None):
+    _store(settings).setValue("mcp/autostart", bool(value))
+
+
 def last_dir(settings=None):
     val = _store(settings).value("recent/last_dir", "")
     return str(val).strip() if val is not None else ""

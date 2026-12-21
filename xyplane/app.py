@@ -21,7 +21,7 @@ def starter_project():
     return Project(Folder("Project", [Folder("Folder 1", [book])]))
 
 
-def build_window(project=None):
+def build_window(project=None, autostart_mcp=True):
     """Create a MainWindow with all UI modules installed and, by default, the starter project opened."""
     from xyplane.ui import analysis, assistant, board, graph, importer, note, sheet, statusbar
     from xyplane.ui.mainwindow import MainWindow, iter_nodes
@@ -33,8 +33,9 @@ def build_window(project=None):
     for module in (graph, sheet):
         module.install(window)
     graph.install_kind_buttons(window)
-    for module in (board, importer, note, analysis, statusbar, assistant):
+    for module in (board, importer, note, analysis, statusbar):
         module.install(window)
+    assistant.install(window, autostart_mcp=autostart_mcp)
     if starter:
         book = next((node for node in iter_nodes(window.project.root) if isinstance(node, Book)), None)
         if book is not None:
@@ -114,7 +115,30 @@ UNHANDLED_ERROR_TEXT = (
     "Something went wrong. The action may not have finished. Details are in Help › Open Logs Folder.")
 
 
+def note_console_missing():
+    """Leave a line in the logs folder, because a process without a console has no stderr to tell the user."""
+    try:
+        directory = crashlog.logs_dir()
+        directory.mkdir(parents=True, exist_ok=True)
+        with open(directory / "cli.log", "a", encoding="utf-8") as log:
+            log.write("--mcp needs a console. Use xyplane-cli.exe for --mcp.\n")
+    except OSError:
+        pass
+
+
 def main():
+    args = sys.argv[1:]
+    own_args = args[:args.index("--")] if "--" in args else args
+    if "--mcp" in own_args:
+        if sys.stdin is None or sys.stdout is None:
+            # A windowed build has no console streams, so the client would only see a dead process.
+            note_console_missing()
+            return 2
+        from xyplane import mcp_stdio
+        return mcp_stdio.main(args)
+    if "--background" in own_args or "--help" in own_args or "-h" in own_args:
+        from xyplane import headless
+        return headless.main(args)
     if sys.platform == "win32":
         # Without its own AppUserModelID, Windows groups the window under
         # python.exe and shows the Python icon in the taskbar.

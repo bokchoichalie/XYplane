@@ -17,6 +17,8 @@ from starlette.responses import Response
 from uvicorn import Config, Server
 from uvicorn.protocols.http.h11_impl import H11Protocol
 
+from xyplane import mcp_address, prefs
+
 
 class MCPServer:
     def __init__(self, chat):
@@ -81,6 +83,8 @@ class MCPServer:
         except BaseException:
             listener.close()
             raise
+        # The window that started first keeps the address file, so one window's stop does not hide the other.
+        self.published = mcp_address.publish(self.url, self.token)
 
     def serve(self, listener):
         with listener:
@@ -88,6 +92,7 @@ class MCPServer:
 
     def stop(self):
         self.server.should_exit = True
+        mcp_address.clear_address()
 
     async def request(self, action, argument=None):
         result = Future()
@@ -123,13 +128,16 @@ class MCPSettings(QDialog):
         self.share_values = QCheckBox("Share data values with MCP clients")
         self.share_values.setChecked(chat.mcp_values)
         self.share_values.toggled.connect(self.set_share_values)
+        self.autostart = QCheckBox("Start the MCP server when XYplane starts")
+        self.autostart.setChecked(prefs.mcp_autostart())
+        self.autostart.toggled.connect(prefs.set_mcp_autostart)
         self.toggle = QPushButton()
         self.toggle.clicked.connect(self.toggle_server)
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
         buttons.rejected.connect(self.reject)
         for label, field in (("URL", self.url), ("Bearer token", self.token)):
             form.addRow(label, field)
-        for field in (self.copy_token, self.share_values, self.status, self.toggle, buttons):
+        for field in (self.copy_token, self.share_values, self.autostart, self.status, self.toggle, buttons):
             form.addRow(field)
         self.refresh()
 
@@ -138,7 +146,12 @@ class MCPSettings(QDialog):
         self.url.setText(server.url if server else "")
         self.token.setText(server.token if server else "")
         self.copy_token.setEnabled(server is not None)
-        self.status.setText("Listening on this computer." if server else "Stopped.")
+        if not server:
+            self.status.setText("Stopped.")
+        elif server.published:
+            self.status.setText("Listening on this computer.")
+        else:
+            self.status.setText("Another XYplane window is serving MCP clients.")
         self.toggle.setText("Stop server" if server else "Start server")
 
     @Slot()

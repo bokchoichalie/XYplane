@@ -55,12 +55,25 @@ a = Analysis(
 )
 pyz = PYZ(a.pure)
 
+icon = str(ROOT / "branding" / "windows" / "xyplane-light.ico")
+
 exe = EXE(
     pyz,
     a.scripts,
     exclude_binaries=True,
     name="XYplane",
     console=False,
-    icon=str(ROOT / "branding" / "windows" / "xyplane-light.ico"),
+    icon=icon,
 )
-coll = COLLECT(exe, a.binaries, a.datas, name="XYplane")
+
+# A windowed exe has no stdin/stdout, so --background and --mcp need this
+# console twin. Both exes share one COLLECT and therefore one _internal.
+exe_cli = EXE(
+    pyz,
+    a.scripts,
+    exclude_binaries=True,
+    name="xyplane-cli",
+    console=True,
+    icon=icon,
+)
+coll = COLLECT(exe, exe_cli, a.binaries, a.datas, name="XYplane")

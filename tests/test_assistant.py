@@ -17,7 +17,7 @@ from PySide6.QtGui import QKeyEvent, QTextCursor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLineEdit, QPushButton
 
-from xyplane import assistant_provider as api, xypfile
+from xyplane import assistant_provider as api, mcp_address, prefs as xyplane_prefs, xypfile
 from xyplane.model import Book, Column, Graph, Project, Sheet
 from xyplane.ui import analysis, assistant, board, graph, mainwindow, sheet
 from xyplane.ui.assistant_mcp import MCPSettings
@@ -61,6 +61,10 @@ def chat(tmp_path, monkeypatch, vault):
     app = QApplication.instance() or QApplication([])
     prefs = QSettings(str(tmp_path / "assistant.ini"), QSettings.IniFormat)
     monkeypatch.setattr(assistant, "QSettings", lambda *_: prefs)
+    # Keep the tests away from the real address file and the real autostart preference.
+    monkeypatch.setattr(mcp_address, "address_path", lambda: tmp_path / "mcp.json")
+    app_prefs = QSettings(str(tmp_path / "app.ini"), QSettings.IniFormat)
+    monkeypatch.setattr(xyplane_prefs, "app_settings", lambda: app_prefs)
     window = MainWindow()
     sheet.install(window)
     graph.install(window)
@@ -570,6 +574,53 @@ def mcp(chat):
     chat.stop_mcp()
     server.worker.join(timeout=3)
     assert not server.worker.is_alive()
+
+
+def test_mcp_address_file_follows_the_server(chat, mcp):
+    server, settings, _ = mcp
+    assert mcp_address.read_address() == {"url": server.url, "token": server.token, "pid": os.getpid()}
+    chat.stop_mcp()
+    assert mcp_address.read_address() is None
+    assert not mcp_address.address_path().exists()
+
+
+def test_mcp_server_leaves_the_address_of_another_live_window(chat, monkeypatch):
+    path = mcp_address.address_path()
+    other = {"url": "http://127.0.0.1:1/mcp", "token": "theirs", "pid": os.getpid() + 1}
+    path.write_text(json.dumps(other), encoding="utf-8")
+    monkeypatch.setattr(mcp_address, "_pid_alive", lambda pid: True)
+    settings = MCPSettings(chat)
+    settings.toggle.click()
+    try:
+        assert chat.mcp is not None
+        assert json.loads(path.read_text(encoding="utf-8")) == other
+        assert settings.status.text() == "Another XYplane window is serving MCP clients."
+    finally:
+        chat.stop_mcp()
+    assert json.loads(path.read_text(encoding="utf-8")) == other
+    # Once that window has ended, the next server publishes its own address.
+    monkeypatch.setattr(mcp_address, "_pid_alive", lambda pid: pid == os.getpid())
+    settings.toggle.click()
+    try:
+        assert mcp_address.read_address()["url"] == chat.mcp.url
+        assert settings.status.text() == "Listening on this computer."
+    finally:
+        chat.stop_mcp()
+
+
+def test_mcp_autostart_starts_the_server_once_enabled(chat):
+    chat.autostart_mcp()
+    assert chat.mcp is None
+    xyplane_prefs.set_mcp_autostart(True)
+    chat.autostart_mcp()
+    try:
+        assert chat.mcp is not None
+        assert mcp_address.read_address()["url"] == chat.mcp.url
+        server = chat.mcp
+        chat.autostart_mcp()
+        assert chat.mcp is server
+    finally:
+        chat.stop_mcp()
 
 
 def test_mcp_authentication_and_data_opt_in(chat, mcp, tmp_path):
