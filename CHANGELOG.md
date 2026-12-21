@@ -2,6 +2,11 @@
 
 All notable changes to XYplane are documented in this file.
 
+## [0.5.1] - 2026-12-21
+
+### Fixed
+- The MCP server resolves relative paths under the system Documents folder, also when Windows keeps it in a synced cloud folder.
+
 ## [0.5.0] - 2026-12-21
 
 ### Added

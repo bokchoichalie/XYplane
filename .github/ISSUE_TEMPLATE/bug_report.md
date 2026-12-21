@@ -9,7 +9,7 @@ labels: bug
 A clear description of what happened vs. what you expected.
 
 ## Steps to Reproduce
-1. Open XYplane (`v0.5.0` / source).
+1. Open XYplane (`v0.5.1` / source).
 2. Perform ...
 3. Observe ...
 
