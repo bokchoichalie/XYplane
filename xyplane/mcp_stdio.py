@@ -51,7 +51,10 @@ def documents_dir():
     override = os.environ.get(HOME_ENV)
     if override:
         return Path(override)
-    return Path.home() / "Documents" / "XYplane"
+    # The Documents folder may live elsewhere, for example in a synced cloud folder.
+    from PySide6.QtCore import QStandardPaths
+    documents = QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation)
+    return (Path(documents) if documents else Path.home() / "Documents") / "XYplane"
 
 
 def resolve_path(path):

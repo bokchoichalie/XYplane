@@ -191,3 +191,14 @@ def test_app_tools_reach_a_running_server_without_leaking_the_token(tmp_path, mo
         app.stop()
         app.worker.join(timeout=5)
         ws.close()
+
+
+def test_documents_folder_follows_the_system_documents_location(tmp_path, monkeypatch):
+    from PySide6.QtCore import QStandardPaths
+
+    from xyplane import mcp_stdio
+
+    monkeypatch.delenv(mcp_stdio.HOME_ENV, raising=False)
+    moved = tmp_path / "Synced" / "Documents"
+    monkeypatch.setattr(QStandardPaths, "writableLocation", staticmethod(lambda location: str(moved)))
+    assert mcp_stdio.documents_dir() == moved / "XYplane"
