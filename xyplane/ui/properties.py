@@ -12,7 +12,7 @@ Every section sits in one column that is never wider than the panel."""
 import copy
 
 import numpy as np
-from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout, QMenu, QPushButton, QScrollArea, QSizePolicy,
@@ -780,10 +780,18 @@ class SeriesList(QTreeWidget):
         self.setObjectName("SeriesList")
         self.setStyleSheet(f"QTreeWidget#SeriesList {{ border: 1px solid {theme.LINE2}; border-radius: 4px; }}")
         self._key = None
+        self._in_change = False
+        self._pending = None
         self.itemChanged.connect(self._on_changed)
 
     def load(self, rows, grouped):
         """`rows` lists (series index, Y column short name, label, layer, hidden)."""
+        if self._in_change:
+            # Qt still uses the changed item after itemChanged returns, so the rebuild waits until then.
+            if self._pending is None:
+                QTimer.singleShot(0, self, self._load_pending)
+            self._pending = (rows, grouped)
+            return
         key = (tuple(rows), grouped)
         if key == self._key:
             return
@@ -814,10 +822,19 @@ class SeriesList(QTreeWidget):
         shown = len(rows) + len(layers)
         self.setFixedHeight(min(shown, self.MAX_ROWS) * self.sizeHintForRow(0) + 2 if shown else 0)
 
+    def _load_pending(self):
+        pending, self._pending = self._pending, None
+        if pending is not None:
+            self.load(*pending)
+
     def _on_changed(self, item, _column):
         index = item.data(0, Qt.UserRole)
         if index is not None:
-            self.editor.set_series_hidden(index, item.checkState(0) == Qt.Unchecked)
+            self._in_change = True
+            try:
+                self.editor.set_series_hidden(index, item.checkState(0) == Qt.Unchecked)
+            finally:
+                self._in_change = False
 
 
 _INDENT_ROLE = Qt.UserRole + 1

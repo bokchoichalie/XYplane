@@ -6,6 +6,7 @@ os.environ.setdefault("QT_QPA_FONTDIR", "C:/Windows/Fonts")
 
 import numpy as np
 import pytest
+import shiboken6
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QScrollArea, QToolButton, QWidget
@@ -1659,8 +1660,11 @@ def test_series_list_hides_and_shows_a_series_in_one_undo_step(window, tmp_path)
     assert all(r.checkState(0) == Qt.Checked for r in rows)
     assert ed.properties.series_field.isVisible() and not lst.rootIsDecorated()
     rows[0].setCheckState(0, Qt.Unchecked)
+    # The list must not delete the item that is still being changed.
+    assert shiboken6.isValid(rows[0])
     assert graph.settings["series"][0]["hidden"] is True
     assert [ss.name for ss in ed.scene.series] == ["C"] and window.undo_stack.count() == 1
+    QApplication.processEvents()
     row = lst.topLevelItem(0)
     assert row.text(0) == "B" and row.checkState(0) == Qt.Unchecked
     assert [label for label, _ in ed.targets()][-2:] == ["Series 1: B", "Series 2: C"]
