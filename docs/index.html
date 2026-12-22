@@ -267,11 +267,11 @@ footer h3 { font-size: 1.15rem; color: var(--ink); }
       <p class="lead">A Windows desktop program for publication-ready scientific graphing and data analysis, with live-preview modeling and an AI interface built on one command registry.</p>
       <p class="sub">Import spreadsheets or experimental tables, style graphs in real millimetres and points directly in the Properties panel, preview curve fits and statistical analyses before applying them, arrange figures side by side in Overview boards, and drive every command by hand, from the Assistant panel, or through an external MCP client.</p>
       <div class="cta">
-        <a class="btn primary" href="#get">Get XYplane 0.5.2</a>
+        <a class="btn primary" href="#get">Get XYplane 0.5.3</a>
         <a class="btn ghost" href="#graphing">Explore graphing</a>
       </div>
       <div class="titleblock" aria-label="Release summary">
-        <div><div class="label">Release</div><div class="v">0.5.2</div></div>
+        <div><div class="label">Release</div><div class="v">0.5.3</div></div>
         <div><div class="label">Platform</div><div class="v">Windows 10 / 11, x64</div></div>
         <div><div class="label">Tests</div><div class="v">2,000+ passing</div></div>
         <div><div class="label">Installer</div><div class="v">Setup.exe + ZIP</div></div>
@@ -514,7 +514,7 @@ approval_status    # Poll ticket status after an approval prompt</pre>
     <div class="get">
       <div>
         <ol class="install">
-          <li><b>Run the Windows Installer (recommended) or unzip the portable archive.</b><span><code>XYplane-0.5.2-Setup.exe</code> lets you choose an install folder, add shortcuts, and associate <code>.xyp</code> files; <code>XYplane-0.5.2-win64.zip</code> runs portably from any folder.</span></li>
+          <li><b>Run the Windows Installer (recommended) or unzip the portable archive.</b><span><code>XYplane-0.5.3-Setup.exe</code> lets you choose an install folder, add shortcuts, and associate <code>.xyp</code> files; <code>XYplane-0.5.3-win64.zip</code> runs portably from any folder.</span></li>
           <li><b>Launch <code>XYplane.exe</code> or double-click a <code>.xyp</code> file.</b><span>If Windows SmartScreen shows an unrecognized-app prompt for an unsigned open-source binary, choose <em>More info</em> and <em>Run anyway</em>.</span></li>
           <li><b>Load data or open a project.</b><span>Drag and drop <code>.xyp</code>, CSV, Excel, or <code>.opju</code> files onto the window, or start editing in the default Book.</span></li>
           <li><b>Customize defaults &amp; recovery.</b><span>Open <code>File ▸ Settings</code> for default fonts, export DPI, automatic crash recovery backups, and Assistant / External MCP settings.</span></li>
@@ -536,15 +536,15 @@ approval_status    # Poll ticket status after an approval prompt</pre>
       <header>
         <div>
           <div class="label">Download</div>
-          <h3>XYplane 0.5.2 for Windows</h3>
+          <h3>XYplane 0.5.3 for Windows</h3>
         </div>
         <div id="dl-action" style="display:flex;gap:10px;flex-wrap:wrap"></div>
       </header>
       <div class="rows">
-        <div class="row"><span class="label">Installer</span><span class="val">XYplane-0.5.2-Setup.exe (install dir, shortcuts, .xyp association, uninstaller)</span><span></span></div>
-        <div class="row"><span class="label">Portable</span><span class="val">XYplane-0.5.2-win64.zip (no install required)</span><span></span></div>
+        <div class="row"><span class="label">Installer</span><span class="val">XYplane-0.5.3-Setup.exe (install dir, shortcuts, .xyp association, uninstaller)</span><span></span></div>
+        <div class="row"><span class="label">Portable</span><span class="val">XYplane-0.5.3-win64.zip (no install required)</span><span></span></div>
         <div class="row"><span class="label">Checksums</span><span class="val" id="sha">SHA256SUMS.txt published on GitHub Releases</span><a class="copy" href="https://github.com/bokchoichalie/XYplane/releases" target="_blank" rel="noopener">Releases</a></div>
-        <div class="row"><span class="label">Verify</span><span class="val" id="verify">(Get-FileHash .\XYplane-0.5.2-Setup.exe -Algorithm SHA256).Hash</span><button class="copy" type="button" data-copy="verify">Copy</button></div>
+        <div class="row"><span class="label">Verify</span><span class="val" id="verify">(Get-FileHash .\XYplane-0.5.3-Setup.exe -Algorithm SHA256).Hash</span><button class="copy" type="button" data-copy="verify">Copy</button></div>
       </div>
     </div>
     <p class="note">Compare the printed SHA-256 hash against <code>SHA256SUMS.txt</code> attached to each GitHub Release. <code>LICENSE.txt</code> and <code>THIRD_PARTY_NOTICES.txt</code> sit right beside <code>XYplane.exe</code>.</p>
@@ -553,6 +553,15 @@ approval_status    # Poll ticket status after an approval prompt</pre>
   <section id="releases" aria-labelledby="rel-h">
     <h2 id="rel-h">Releases</h2>
     <div class="rel">
+      <article>
+        <div><div class="ver">0.5.3</div><div class="date">2026-12-22</div></div>
+        <ul>
+          <li>Fixed a possible rare crash while a calculation or an Assistant request runs.</li>
+          <li>Fixed moving a tab to a new window after an earlier detached window was closed.</li>
+          <li>Memory no longer grows when you open and close tabs, the Plot window, the guides and right-click menus.</li>
+          <li>The stdio MCP server no longer keeps a hidden window for every project it opened.</li>
+        </ul>
+      </article>
       <article>
         <div><div class="ver">0.5.2</div><div class="date">2026-12-21</div></div>
         <ul>
@@ -643,8 +652,8 @@ approval_status    # Poll ticket status after an approval prompt</pre>
 <script>
 (function () {
   // Direct download URLs for the published Windows release assets.
-  var INSTALLER_URL = 'https://github.com/bokchoichalie/XYplane/releases/download/v0.5.2/XYplane-0.5.2-Setup.exe';
-  var ZIP_URL = 'https://github.com/bokchoichalie/XYplane/releases/download/v0.5.2/XYplane-0.5.2-win64.zip';
+  var INSTALLER_URL = 'https://github.com/bokchoichalie/XYplane/releases/download/v0.5.3/XYplane-0.5.3-Setup.exe';
+  var ZIP_URL = 'https://github.com/bokchoichalie/XYplane/releases/download/v0.5.3/XYplane-0.5.3-win64.zip';
 
   var act = document.getElementById('dl-action');
   if (INSTALLER_URL || ZIP_URL) {

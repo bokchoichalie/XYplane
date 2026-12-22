@@ -2,7 +2,7 @@
 
 All notable changes to XYplane are documented in this file.
 
-## [Unreleased]
+## [0.5.3] - 2026-12-22
 
 ### Fixed
 - A possible rare crash while a calculation or an Assistant request runs: Python's garbage collector could delete Qt objects on the worker thread. It now runs on the window's own thread only.
