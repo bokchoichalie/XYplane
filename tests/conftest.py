@@ -11,6 +11,7 @@ import pytest
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication, QDialog
 
+import livewidgets
 from xyplane import credentials, crashlog, prefs, recovery
 
 
@@ -22,7 +23,7 @@ def close_leftover_dialogs():
     app = QApplication.instance()
     if app is None:
         return
-    for widget in app.topLevelWidgets():
+    for widget in livewidgets.top_level_widgets():
         if isinstance(widget, QDialog) and widget.isVisible():
             widget.close()
     app.processEvents()

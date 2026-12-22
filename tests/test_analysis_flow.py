@@ -11,6 +11,7 @@ import pytest
 from PySide6.QtCore import QtMsgType, qInstallMessageHandler
 from PySide6.QtWidgets import QApplication
 
+import livewidgets
 from xyplane.model import Graph
 from xyplane.ui import analysis,analysis_samples, graph, sheet, theme
 from xyplane.ui.analysis_panel import _step, set_widget_value
@@ -217,7 +218,7 @@ def _panels(window):
     QApplication.processEvents()
     QApplication.sendPostedEvents(None, QEvent.DeferredDelete)
     QApplication.processEvents()
-    return [w for w in QApplication.allWidgets() if isinstance(w, AnalysisPanel)]
+    return [w for w in livewidgets.all_widgets() if isinstance(w, AnalysisPanel)]
 
 
 @pytest.mark.parametrize("leave", ["cancel", "back", "close"])

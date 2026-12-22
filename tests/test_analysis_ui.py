@@ -2443,7 +2443,8 @@ def test_analysis_panel_rebuild_hides_widgets_and_apply_rebuilds_once(window, mo
     orig_drop = panel._drop_layout
     builds = []
     visible_orphans = []
-    before_top = set(QApplication.topLevelWidgets())
+    import livewidgets
+    before_top = set(livewidgets.top_level_widgets())
 
     def spy_build(*a, **k):
         builds.append(1)
@@ -2451,7 +2452,7 @@ def test_analysis_panel_rebuild_hides_widgets_and_apply_rebuilds_once(window, mo
 
     def spy_drop(layout):
         orig_drop(layout)
-        for tl in QApplication.topLevelWidgets():
+        for tl in livewidgets.top_level_widgets():
             if tl not in before_top and tl is not window and tl.isVisible():
                 visible_orphans.append(tl)
 

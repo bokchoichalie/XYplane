@@ -270,7 +270,8 @@ def analysis_samples_for(op_id):
 def test_tutorial_scenes_leave_the_users_project_and_window_alone():
     from xyplane.ui.analysis_panel import AnalysisPanel
     # Panels other tests left behind are not this test's business; only the ones the scenes make are.
-    earlier = {id(w) for w in QApplication.topLevelWidgets() if isinstance(w, AnalysisPanel)}
+    import livewidgets
+    earlier = {id(w) for w in livewidgets.top_level_widgets() if isinstance(w, AnalysisPanel)}
     window = QWidget()
     window.undo_stack = QUndoStack(window)
     project = analysis_samples_for("signal.fft_filter").project
@@ -283,7 +284,7 @@ def test_tutorial_scenes_leave_the_users_project_and_window_alone():
     assert all("analyses" not in node.meta for node in project.root.children)
     assert window.undo_stack.count() == 0
     # The panels the scenes were grabbed from are gone.
-    assert not [w for w in QApplication.topLevelWidgets() if isinstance(w, AnalysisPanel) and id(w) not in earlier]
+    assert not [w for w in livewidgets.top_level_widgets() if isinstance(w, AnalysisPanel) and id(w) not in earlier]
 
 
 def test_tutorial_every_analysis_has_panel_scenes():
