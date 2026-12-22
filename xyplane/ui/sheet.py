@@ -729,6 +729,8 @@ class SheetEditor(QWidget):
         layout.addWidget(bar)
 
         self.panel = ColumnPanel(self)
+        # The PROPERTIES panel takes the widget as its child, so it does not die with the editor by itself.
+        self.destroyed.connect(self.panel.deleteLater)
         self._origin = None
         window.project_changed.connect(self._refresh_source)
         # A Remove, an undo or a rename of the input changes the text without a project_changed.
@@ -1443,6 +1445,7 @@ class SheetEditor(QWidget):
     def _show_tab_menu(self, pos):
         index = self.tabs.tabAt(pos)
         menu = QMenu(self)
+        menu.aboutToHide.connect(menu.deleteLater)
         rename = menu.addAction("Rename")
         rename.setEnabled(index >= 0)
         rename.triggered.connect(lambda: self._begin_rename(index))
@@ -1458,6 +1461,7 @@ class SheetEditor(QWidget):
         if 0 <= col < len(self.sheet.columns) and col not in self._selected_only():
             self.view.selectColumn(col)
         menu = QMenu(self)
+        menu.aboutToHide.connect(menu.deleteLater)
         for item in (("Cut", self.cut_selection), ("Copy", self.copy_selection),
                      ("Paste", lambda: self.paste_text(QGuiApplication.clipboard().text())),
                      ("Delete", self.clear_selection), None,
@@ -1475,6 +1479,7 @@ class SheetEditor(QWidget):
 
     def _show_context_menu(self, pos):
         menu = QMenu(self)
+        menu.aboutToHide.connect(menu.deleteLater)
         for item in (("Cut", self.cut_selection), ("Copy", self.copy_selection),
                           ("Paste", lambda: self.paste_text(QGuiApplication.clipboard().text())),
                           ("Delete", self.clear_selection), None,

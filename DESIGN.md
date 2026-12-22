@@ -478,6 +478,7 @@
     - 앱 연결 도구(app_*): 실행 중인 창의 External MCP 서버로 전달한다. 바꾸는 명령은 창의 승인 카드를 그대로 거친다. 서버가 꺼져 있으면 켜는 방법을 알려 준다.
   - 백그라운드 모드(`python -m xyplane --background [file] [--python job.py] [--save] [--export] [--overwrite]`, `xyplane/headless.py`): 승인 카드가 없다. 사용자가 스크립트를 직접 실행하기 때문이다. 종료 코드는 0 성공, 1 실행 오류, 2 인자 오류다. `--save`와 `--export`는 `--overwrite` 없이 기존 파일을 덮어쓰지 않는다.
   - 헤드리스 세션(`headless.Session`)은 숨은 MainWindow를 만들고 같은 모델 함수를 쓴다. 헤드리스 전용 계산 경로를 따로 두지 않는다. 그래서 창과 결과가 같다.
+  - 가비지 수집(`xyplane/guigc.py`): 자동 수집을 끄고, 화면 스레드가 1초마다 필요한 만큼 수집한다. 작업 스레드에서 수집이 돌면 Qt 객체를 그 스레드에서 지워 프로그램이 죽을 수 있기 때문이다. stdio MCP 서버는 이벤트 루프가 없으므로 도구 호출을 시작할 때 수집한다. 작업 스레드가 신호를 보내는 QObject는 `background.keep_on_gui_thread`로 등록한다.
   - Qt 객체는 만든 스레드에서만 쓴다. QApplication은 하나, GUI 스레드는 메인 스레드 하나다. stdio 서버의 동기 도구는 메인 스레드에서 돌고, app_* 도구는 Qt를 만지지 않는 async 함수다.
   - 콘솔 실행 파일 `xyplane-cli.exe`: `--background`와 `--mcp`는 stdin/stdout이 필요하다. 창 없는 `XYplane.exe`에는 콘솔 입출력이 없어서 같은 `_internal`을 쓰는 콘솔판을 따로 둔다. PATH에 넣지 않고 바로가기도 만들지 않는다. 설치판 기본 위치는 `%LOCALAPPDATA%\Programs\XYplane`이다.
 ### 데이터 모델과 `.xyp`

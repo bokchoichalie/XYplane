@@ -699,6 +699,7 @@ class GraphView(QWidget):
         menu = self.build_context_menu(target, page_pt)
         if menu is not None:
             menu.exec(event.globalPos())
+            menu.deleteLater()
 
     def build_context_menu(self, target, page_pt=None):
         """The right-click menu of `target`. `page_pt` is where a new text goes."""
@@ -846,6 +847,8 @@ class GraphEditor(QWidget):
         layout.addWidget(self.page_bar)
         layout.addWidget(self.view, 1)
         self.properties = PropertiesPanel(self)
+        # The PROPERTIES panel takes the widget as its child, so it does not die with the editor by itself.
+        self.destroyed.connect(self.properties.deleteLater)
 
         self.hub.graph_changed.connect(self._on_graph_changed)
         window.project_changed.connect(self.refresh)
@@ -1542,6 +1545,8 @@ def open_picker(window):
             except ValueError as e:
                 window.status_message(str(e))
                 return None
+        if picker is not None:
+            picker.deleteLater()
         picker = PlotPicker(sel, on_pick, window, graphs=graphs, sheets=sheets)
         window.plot_picker = picker
     picker.show()

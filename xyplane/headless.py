@@ -148,6 +148,8 @@ class Session:
             self._window.close()
             self._window.deleteLater()
             self._window = None
+            # No event loop runs here, so nothing else would ever carry out the deletion.
+            QApplication.sendPostedEvents(None, QEvent.DeferredDelete)
         if self.path is not None:
             filelock.release(self.path, self._session_id)
 

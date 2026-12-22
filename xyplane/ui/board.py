@@ -247,6 +247,8 @@ class BoardEditor(QWidget):
         self.panel = BoardPanel(self)
         self._graph_editors = {}
         self._properties = OverviewPanel(self)
+        # The PROPERTIES panel takes the widget as its child, so it does not die with the editor by itself.
+        self.destroyed.connect(self._properties.deleteLater)
 
         self.view_changed.connect(self.panel.load)
         self.hub = board_hub_for(window)

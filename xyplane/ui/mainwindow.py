@@ -1904,6 +1904,7 @@ class MainWindow(QMainWindow):
         """The right-click menu of a tab. The caller shows it."""
         widget = tabs.widget(index)
         menu = QMenu(self)
+        menu.aboutToHide.connect(menu.deleteLater)
         for text, icon, direction in (("Split right", "Split_Right", "right"), ("Split down", "Split_Down", "down")):
             action = menu.addAction(theme.icon(icon), text)
             action.setEnabled(self.can_split_tab(widget, direction))
@@ -2039,7 +2040,8 @@ class MainWindow(QMainWindow):
         bar = QMenuBar()
         bar.setNativeMenuBar(False)
         for menu in self._menus.values():
-            bar.addMenu(menu)
+            # addMenu would hand the menu to this bar, and closing the window would take it from the main window too.
+            bar.addAction(menu.menuAction())
         win.setMenuBar(bar)
         tools = QToolBar("Tools")
         tools.setObjectName("Tools")
@@ -2567,6 +2569,7 @@ class MainWindow(QMainWindow):
     def _tree_menu(self, pos):
         item = self._tree.itemAt(pos)
         menu = QMenu(self)
+        menu.aboutToHide.connect(menu.deleteLater)
         if item is not None and item.data(0, Qt.UserRole) is self._project.root:
             self._tree.setCurrentItem(item)
             item = None
@@ -2953,6 +2956,7 @@ class MainWindow(QMainWindow):
         from xyplane.ui.guides import GuidesDialog
         dlg = GuidesDialog(self, topic=topic if isinstance(topic, str) else None)
         dlg.exec()
+        dlg.deleteLater()
 
     def _build_menus(self):
         row = QWidget()

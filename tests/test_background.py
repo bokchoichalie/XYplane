@@ -150,7 +150,10 @@ def test_progress_dialog_close_still_cancels(parent):
     release.set()
 
 
-def test_notifier_is_released_on_gui_thread(parent, app):
+def test_notifier_is_released_on_gui_thread(parent, app, monkeypatch):
+    # Notifiers of earlier tests may still wait for their own release.
+    monkeypatch.setattr(background, "_reaper", None)
+    monkeypatch.setattr(background, "RELEASE_AFTER_MS", 0)
     run_with_progress(parent, "Working", lambda: 1)
     for _ in range(5):
         app.processEvents()

@@ -234,6 +234,8 @@ class NoteEditor(QWidget):
         root.addWidget(self.edit, 1)
 
         self.properties = _NoteProperties(self)
+        # The PROPERTIES panel takes the widget as its child, so it does not die with the editor by itself.
+        self.destroyed.connect(self.properties.deleteLater)
         self._apply_editor_font()
         self._apply_word_wrap()
         self.sync_from_model()

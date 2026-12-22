@@ -25,6 +25,7 @@ from xyplane.ui import analysis, theme
 from xyplane.ui.analysis_core import graph_source
 from xyplane.ui.assistant_mcp import MCPServer, MCPSettings
 from xyplane.ui.assistant_tools import ToolError, Tools
+from xyplane.ui.background import keep_on_gui_thread
 from xyplane.ui.commands import Command
 from xyplane.ui.graph import _graph_editor
 from xyplane.ui.mainwindow import iter_nodes
@@ -844,6 +845,7 @@ class Assistant(QWidget):
         self.expected_calls = expected
         self.job = _Request((self.provider, model, url, self.keys.get((self.provider, url), ""), prompt, commands))
         self.job.result.ready.connect(self.receive, Qt.QueuedConnection)
+        keep_on_gui_thread(self.job.result, self.job.result.ready)
         self.history.append({"user": question})
         self.refresh()
         QThreadPool.globalInstance().start(self.job)
@@ -923,6 +925,7 @@ class Assistant(QWidget):
         for signal, slot in ((job.bridge.step, self.show_step), (job.bridge.call, self.agent_call),
                              (job.bridge.done, self.agent_done)):
             signal.connect(slot, Qt.QueuedConnection)
+        keep_on_gui_thread(job.bridge, job.bridge.done)
         stack = self.window.undo_stack
         self.tools = Tools(self.window, lambda: self.values)
         self.group_start = stack.index()

@@ -2,6 +2,14 @@
 
 All notable changes to XYplane are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- A possible rare crash while a calculation or an Assistant request runs: Python's garbage collector could delete Qt objects on the worker thread. It now runs on the window's own thread only.
+- Moving a tab to a new window failed after an earlier detached window was closed.
+- Memory grew by about 4 MB each time a graph tab was opened and closed. Closed tabs, the Plot window, the guides and right-click menus are now deleted.
+- The stdio MCP server kept a hidden window for every project it had opened.
+
 ## [0.5.2] - 2026-12-21
 
 ### Fixed

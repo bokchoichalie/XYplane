@@ -6,7 +6,7 @@ from pathlib import Path
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
-from xyplane import crashlog, prefs
+from xyplane import crashlog, guigc, prefs
 from xyplane.model import Book, Column, Folder, Project, Sheet
 from xyplane.ui import theme
 from xyplane.ui.splash import SplashScreen
@@ -145,6 +145,7 @@ def main():
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("XYplane.App")
 
     app = QApplication(sys.argv)
+    guigc.install(app)
     shown = {}
 
     def notify_error(log_path, exc_type, exc_value):

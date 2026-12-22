@@ -12,6 +12,8 @@ from PySide6.QtWidgets import QApplication, QProgressDialog, QWidget
 
 # Short jobs finish before this, so they show nothing.
 SHOW_AFTER_MS = 500
+# Far longer than a worker needs to return from run() after its last signal.
+RELEASE_AFTER_MS = 1000
 
 
 class Cancelled(Exception):
@@ -23,22 +25,33 @@ class _Done(QObject):
 
 
 class _Reaper(QObject):
-    """Lives on the GUI thread. Notifiers wait here until their done signal arrives as a queued call, so a cancelled
-    job's worker thread never holds the last reference and never destroys a GUI-thread QObject."""
+    """Lives on the GUI thread. Notifiers wait here until their job is over, so a worker thread never holds the last
+    reference and never destroys a GUI-thread QObject."""
 
     def __init__(self):
         super().__init__()
         self.live = set()
 
-    def adopt(self, notice):
+    def adopt(self, notice, last_signal):
         self.live.add(notice)
-        notice.done.connect(self._release)
+        last_signal.connect(self._release)
 
     def _release(self):
-        self.live.discard(self.sender())
+        notice = self.sender()
+        # The worker emits before it returns, so it can still hold the notifier now.
+        QTimer.singleShot(RELEASE_AFTER_MS, self, lambda: self.live.discard(notice))
 
 
 _reaper = None
+
+
+def keep_on_gui_thread(notice, last_signal):
+    """Make sure `notice`, a QObject that a worker thread emits from, is destroyed on this thread. `last_signal` is
+    the signal of `notice` that ends the job."""
+    global _reaper
+    if _reaper is None:
+        _reaper = _Reaper()
+    _reaper.adopt(notice, last_signal)
 
 
 class _Job:
@@ -141,11 +154,8 @@ def _wait(job, parent, label):
 def run_with_progress(parent, label, fn, *args):
     if not _on_gui_thread():
         return fn(*args)
-    global _reaper
-    if _reaper is None:
-        _reaper = _Reaper()
     job = _Job(fn, args)
-    _reaper.adopt(job.notice)
+    keep_on_gui_thread(job.notice, job.notice.done)
     QApplication.setOverrideCursor(Qt.WaitCursor)
     try:
         job.start()

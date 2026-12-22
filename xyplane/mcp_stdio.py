@@ -18,7 +18,7 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.types import ToolAnnotations
 
-from xyplane import headless, mcp_address
+from xyplane import guigc, headless, mcp_address
 from xyplane.headless import HeadlessError
 
 HOME_ENV = "XYPLANE_MCP_HOME"
@@ -108,12 +108,14 @@ class Workspace:
         self.dirty = False
 
     def need(self):
+        guigc.collect_due()
         if self.session is None:
             raise HeadlessError("No project is open. Use add_data, import_data, new_project or open_project.")
         return self.session
 
     def current(self):
         """The project, made empty on first use so the first add_data needs no setup call."""
+        guigc.collect_due()
         if self.session is None:
             self.session = headless.Session()
             self.dirty = False
@@ -382,6 +384,8 @@ def main(argv=None):
     # stdout carries JSON-RPC only; everything else goes to stderr.
     logging.basicConfig(stream=sys.stderr, level=logging.WARNING, format="xyplane-mcp: %(message)s")
     workspace = Workspace(user_env=headless.force_offscreen())
+    # stdin and stdout are served by worker threads, which must not collect Qt objects.
+    guigc.hold()
     try:
         build_server(workspace).run("stdio")
     except KeyboardInterrupt:
