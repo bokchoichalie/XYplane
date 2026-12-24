@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>XYplane</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1024 1024'%3E%3Crect x='21' y='21' width='982' height='982' rx='205' fill='%23F6F9FC' stroke='%23B9CADB' stroke-width='24'/%3E%3Cpolygon points='912,128 68.4,490.6 327.4,609' fill='%2312D0CC'/%3E%3Cpolygon points='912,128 327.4,609 364.4,868 468,683' fill='%230B7F98'/%3E%3Cpolygon points='364.4,868 468,683 542,727.4' fill='%23C94B12'/%3E%3Cpolygon points='912,128 468,683 719.6,831' fill='%23FF8426'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/app.css"></head>
+<body>
+<div id="root"></div>
+<textarea id="sink" aria-hidden="true" tabindex="0" inputmode="none" autocomplete="off" spellcheck="false"></textarea>
+
+<section id="scripts" aria-label="Script interface">
+  XYplane draws its window on canvases, so this page has little text to read. A script in this tab can use
+  the script interface: <code>await xyplane.help()</code> lists the tools, and
+  <code>await xyplane.call(name, args)</code> runs one, for example add_data, make_graph and set_axis.
+  The results are JSON.
+</section>
+
+<div id="boot" class="screen">
+  <div class="screen-card">
+    <svg class="mark" viewBox="0 0 1024 1024" width="72" height="72" aria-hidden="true">
+      <polygon points="912,128 68.4,490.6 327.4,609" fill="#12D0CC"/>
+      <polygon points="912,128 327.4,609 364.4,868 468,683" fill="#0B7F98"/>
+      <polygon points="364.4,868 468,683 542,727.4" fill="#C94B12"/>
+      <polygon points="912,128 468,683 719.6,831" fill="#FF8426"/>
+    </svg>
+    <div class="app-name">XYplane</div>
+    <div id="boot-text" class="status" role="status">Starting</div>
+    <div class="bar"><div id="boot-bar"></div></div>
+  </div>
+</div>
+
+<div id="fatal" class="screen" hidden>
+  <div class="screen-card wide">
+    <div class="app-name">XYplane</div>
+    <div id="fatal-text" class="status error" role="alert"></div>
+    <pre id="fatal-details"></pre>
+    <button id="fatal-reload" type="button" class="primary">Reload</button>
+  </div>
+</div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+XYplane in the browser
+
+XYplane is free software under the GNU General Public License, version 3 (XYplane-LICENSE.txt).
+Source: https://github.com/bokchoichalie/XYplane
+
+dist/app.zip holds the Python source that runs in the page. It also carries openpyxl and et_xmlfile; their
+licences are in this folder.
+At run time the page loads Pyodide, NumPy and SciPy from cdn.jsdelivr.net/pyodide/. Each comes with its own
+licence there.
