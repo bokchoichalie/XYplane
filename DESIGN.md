@@ -6,7 +6,7 @@
 
 ### 기본
 - 이름: XYplane. 부제: Scientific graphing & analysis.
-- 플랫폼: Windows 데스크톱이 기준이다. macOS 14 이상(Apple Silicon)용도 같은 소스로 만든다. Python + PySide6(Qt).
+- 플랫폼: Windows 데스크톱이 기준이다. macOS 15 이상(Apple Silicon)용도 같은 소스로 만든다. Python + PySide6(Qt).
 - UI 언어: 영어.
 - 테마: light 하나. 브랜드 자산은 용도에 따라 두 벌로 나눈다.
   - OS·창·파비콘 아이콘(작업표시줄·시작메뉴·바탕화면·창·웹 탭): `branding/windows/xyplane-light.ico`(`16`–`256px` 7프레임), `branding/svg/xyplane-app-icon-light.svg`, `branding/png/app/`, `branding/web/`, `docs/favicon.svg`. `tools/app_icon.py`로 생성하며, 원본 4분할 종이비행기(`3.70x`, 기수 `912, 128`) 앞쪽 우하단(`536, 623`)에 배경색 윤곽선으로 분리한 각진 `XY`(`16`–`32px`·`docs/favicon.svg`는 바깥쪽 `24px`/`stroke-width="48"`, `48px` 이상·`xyplane-app-icon-light.svg`는 바깥쪽 `16px`/`stroke-width="32"`)를 배치해 Windows 바탕화면 바로가기 화살표를 피한다.
@@ -507,6 +507,7 @@
 - 선형·다항 최소제곱은 열을 스케일한 설계 행렬의 SVD로 계수와 공분산을 구한다. X가 크고 폭이 좁아도 표준오차가 맞다.
 - 릴리스 빌드는 `requirements.lock`의 고정 버전으로 설치한다. `XYPLANE_SIGN_CERT_SHA1`이 있으면 exe와 설치 파일에 서명한다. 업데이트 확인은 XYplane의 GitHub Releases 주소만 연다.
 - macOS판: `packaging/build_macos.sh`가 `XYplane.app`과 DMG를 만들고, `packaging/smoke_macos.sh`가 DMG에서 꺼낸 앱을 실행해 확인한다. macOS에서만 만들 수 있어서 GitHub Actions `release.yml`의 `build-macos`가 만든다.
+  - 최소 버전은 GitHub Actions에서 실제로 실행해 볼 수 있는 가장 오래된 macOS로 정한다.
   - 고정한 `cryptography`에 Intel Mac용 wheel이 없어서 Apple Silicon용만 만든다.
   - Developer ID 인증서가 없어서 ad-hoc 서명만 한다. 사용자는 처음 실행할 때 시스템 설정의 개인정보 보호 및 보안에서 한 번 허용한다.
   - Finder에서 연 파일은 인자가 아니라 이벤트로 온다. 이미 열린 창이 그 파일을 열고, 저장하지 않은 변경이 있으면 먼저 묻는다.

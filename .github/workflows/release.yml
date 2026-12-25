@@ -53,8 +53,9 @@ jobs:
             dist/SHA256SUMS.txt
 
   build-macos:
-    # Apple Silicon. A pinned dependency has no Intel wheel.
-    runs-on: macos-latest
+    # Apple Silicon: a pinned dependency has no Intel wheel. The oldest macOS the app supports, so that the built app
+    # runs on it here (LSMinimumSystemVersion in packaging/xyplane.spec).
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 

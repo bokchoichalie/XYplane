@@ -23,10 +23,13 @@ codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
 
 # A wheel built for a newer macOS would crash at import on the oldest version the app claims to support.
+# The PySide6 binding files are left out: they carry the version of the machine that built them, not the one they
+# need. smoke_macos.sh loads them on the oldest supported version instead.
 minimum="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist")"
 versions="$(find "$app" -type f \( -name '*.so' -o -name '*.dylib' -o -perm -u+x \) -print0 \
     | xargs -0 -n 50 otool -l 2>/dev/null \
-    | awk '/^[^ ].*:$/ { file = $0 } $1 == "minos" { print $2, file }' | sort -uV || true)"
+    | awk '/^[^ ].*:$/ { file = $0 } $1 == "minos" { print $2, file }' \
+    | grep -vE '/(PySide6|shiboken6)/[^/]*\.abi3\.' | sort -uV || true)"
 needed="$(printf '%s\n' "$versions" | tail -n 1 | cut -d ' ' -f 1)"
 echo "Needs macOS $needed, claims $minimum"
 if [ -z "$needed" ] || [ "$(printf '%s\n' "$needed" "$minimum" | sort -V | tail -n 1)" != "$minimum" ]; then

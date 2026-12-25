@@ -96,8 +96,8 @@ if MACOS:
             "LSBackgroundOnly": False,
             "NSHighResolutionCapable": True,
             "CFBundleVersion": version,
-            # The Qt libraries need this version; build_macos.sh checks that nothing needs a newer one.
-            "LSMinimumSystemVersion": "14.0",
+            # The version release.yml builds and runs the app on; build_macos.sh checks that nothing needs a newer one.
+            "LSMinimumSystemVersion": "15.0",
             # The program has a light theme only, so the title bar must not turn dark.
             "NSRequiresAquaSystemAppearance": True,
             "NSDocumentsFolderUsageDescription": "XYplane keeps recovered projects and AI chat files in Documents/XYplane.",
