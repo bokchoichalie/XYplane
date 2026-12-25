@@ -264,7 +264,7 @@ class CsvImportDialog(QDialog):
         self.preview = QTableWidget()
         self.preview.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.preview.setSelectionMode(QAbstractItemView.NoSelection)
-        self.preview.setFont(QFont("Consolas", 10))
+        self.preview.setFont(QFont(["Consolas", "Menlo"], 10))
         self.preview.verticalHeader().setDefaultSectionSize(22)
         self.preview.setFixedHeight(PREVIEW_LINES * 22 + 30)
         layout.addWidget(self.preview)

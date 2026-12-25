@@ -414,8 +414,7 @@ class SplashScreen(QWidget):
         p.fillRect(QRectF(card.left() + 306, card.top() + 32, 1, card.height() - 64), QBrush(grad))
 
     def _font(self, px, weight=QFont.Normal, spacing=0.0):
-        font = QFont()
-        font.setFamilies(["Segoe UI Variable Text", "Segoe UI", "Arial"])
+        font = theme.ui_font()
         font.setPixelSize(max(1, round(px)))
         font.setWeight(weight)
         if spacing:

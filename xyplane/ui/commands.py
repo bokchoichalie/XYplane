@@ -1,3 +1,4 @@
+import sys
 from dataclasses import dataclass
 from typing import Callable, Optional, Union
 
@@ -9,6 +10,16 @@ from shiboken6 import isValid
 from xyplane.ui import theme
 
 TIP_DELAY_MS = 400
+
+
+def shortcut_text(keys):
+    """`keys` as the user's system writes it: Ctrl+K, or ⌘K on macOS."""
+    return QKeySequence(keys).toString(QKeySequence.NativeText)
+
+
+def is_delete_key(event):
+    """The key that deletes the selection. Mac keyboards send Backspace from the key named delete."""
+    return event.key() == Qt.Key_Delete or (sys.platform == "darwin" and event.key() == Qt.Key_Backspace)
 
 
 @dataclass
@@ -29,7 +40,7 @@ class Command:
         return bool(self.enabled() if callable(self.enabled) else self.enabled)
 
     def tip_lines(self):
-        first = f"{self.text}   {self.shortcut}" if self.shortcut else self.text
+        first = f"{self.text}   {shortcut_text(self.shortcut)}" if self.shortcut else self.text
         return first, self.tip
 
 
@@ -250,7 +261,7 @@ class CommandPalette(QDialog):
     def _fill(self, query):
         self._list.clear()
         for command in self._registry.search(query):
-            label = f"{command.text}    {command.shortcut}" if command.shortcut else command.text
+            label = f"{command.text}    {shortcut_text(command.shortcut)}" if command.shortcut else command.text
             item = QListWidgetItem(theme.icon(command.icon), label)
             item.setData(Qt.UserRole, command.id)
             if not command.is_enabled():

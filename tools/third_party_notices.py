@@ -4,6 +4,7 @@ Run with the project's virtual environment: .venv\\Scripts\\python.exe tools\\th
 """
 import re
 import sys
+import sysconfig
 from importlib import metadata
 from pathlib import Path
 
@@ -94,9 +95,11 @@ def main():
         "distributed under its own license, reproduced here.",
         "",
     ]
-    python_license = Path(sys.base_prefix) / "LICENSE.txt"
+    # Windows keeps the license at the top of the install, other systems beside the standard library.
+    python_license = next((p for p in (Path(sys.base_prefix) / "LICENSE.txt", Path(sysconfig.get_path("stdlib")) / "LICENSE.txt")
+                           if p.is_file()), None)
     parts += [RULE, f"Python {sys.version.split()[0]}", "License: Python Software Foundation License", "https://www.python.org", RULE, ""]
-    if python_license.is_file():
+    if python_license is not None:
         parts += [python_license.read_text(encoding="utf-8", errors="replace").strip(), ""]
 
     for dist in runtime_closure():

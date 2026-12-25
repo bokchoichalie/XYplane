@@ -2,6 +2,11 @@
 
 All notable changes to XYplane are documented in this file.
 
+## [Unreleased]
+
+### Added
+- macOS app for Apple Silicon (macOS 14 or later) as a disk image. It opens `.xyp` files from Finder and has `xyplane-cli` inside for `--background` and `--mcp`. The Assistant keeps an API key for the current session only.
+
 ## [0.5.3] - 2026-12-22
 
 ### Fixed

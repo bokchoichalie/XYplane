@@ -1,7 +1,10 @@
-﻿# PyInstaller spec. Run through packaging/build.ps1.
+﻿# PyInstaller spec. Run through packaging/build.ps1 on Windows and packaging/build_macos.sh on macOS.
+import re
+import sys
 from pathlib import Path
 
 ROOT = Path(SPECPATH).parent
+MACOS = sys.platform == "darwin"
 
 # theme.ROOT is derived from __file__, so these folders must sit beside the
 # xyplane package inside the bundle.
@@ -55,7 +58,7 @@ a = Analysis(
 )
 pyz = PYZ(a.pure)
 
-icon = str(ROOT / "branding" / "windows" / "xyplane-light.ico")
+icon = str(ROOT / "branding" / ("macos/xyplane-light.icns" if MACOS else "windows/xyplane-light.ico"))
 
 exe = EXE(
     pyz,
@@ -77,3 +80,38 @@ exe_cli = EXE(
     icon=icon,
 )
 coll = COLLECT(exe, exe_cli, a.binaries, a.datas, name="XYplane")
+
+if MACOS:
+    version = re.search(r'__version__\s*=\s*"([^"]+)"', (ROOT / "xyplane" / "__init__.py").read_text(encoding="utf-8"))[1]
+    project_type = "io.github.bokchoichalie.xyplane.project"
+    app = BUNDLE(
+        coll,
+        name="XYplane.app",
+        icon=icon,
+        bundle_identifier="io.github.bokchoichalie.xyplane",
+        version=version,
+        info_plist={
+            # Two programs share the bundle, and the console one would make PyInstaller hide the app from the Dock.
+            "CFBundleExecutable": "XYplane",
+            "LSBackgroundOnly": False,
+            "NSHighResolutionCapable": True,
+            "CFBundleVersion": version,
+            # The Qt libraries need this version; build_macos.sh checks that nothing needs a newer one.
+            "LSMinimumSystemVersion": "14.0",
+            # The program has a light theme only, so the title bar must not turn dark.
+            "NSRequiresAquaSystemAppearance": True,
+            "NSDocumentsFolderUsageDescription": "XYplane keeps recovered projects and AI chat files in Documents/XYplane.",
+            "CFBundleDocumentTypes": [{
+                "CFBundleTypeName": "XYplane Project",
+                "CFBundleTypeRole": "Editor",
+                "LSHandlerRank": "Owner",
+                "LSItemContentTypes": [project_type],
+            }],
+            "UTExportedTypeDeclarations": [{
+                "UTTypeIdentifier": project_type,
+                "UTTypeDescription": "XYplane Project",
+                "UTTypeConformsTo": ["public.data"],
+                "UTTypeTagSpecification": {"public.filename-extension": ["xyp"]},
+            }],
+        },
+    )

@@ -26,7 +26,9 @@ from shiboken6 import isValid
 from xyplane import __version__, crashlog, filelock, prefs, recovery, updater, xypfile
 from xyplane.model import Board, Book, Column, Folder, Graph, Note, Project, Sheet, keep_items_in_folders
 from xyplane.ui import kit, statusbar, theme
-from xyplane.ui.commands import Command, CommandButton, CommandPalette, CommandRegistry, TipButton
+from xyplane.ui.commands import (
+    Command, CommandButton, CommandPalette, CommandRegistry, TipButton, is_delete_key, shortcut_text,
+)
 from xyplane.ui.kit import KitButton
 from xyplane.ui.statusbar import StatusBar
 
@@ -78,13 +80,15 @@ def new_instance_command():
 
 
 def about_text():
+    place = "in the disk image and in the app's Contents/Resources folder" if sys.platform == "darwin" \
+        else "next to the program"
     # GPL-3.0 section 5(d): an interactive program shows the copyright, the license and the absence of warranty.
     return (f"{theme.APP_NAME} {__version__}\nScientific graphing & analysis\n\n{COPYRIGHT}\n\n"
             "This program is free software: you can redistribute it and/or modify it under the terms of the "
             "GNU General Public License as published by the Free Software Foundation, either version 3 of the "
             "License, or (at your option) any later version.\n\n"
             "This program is distributed WITHOUT ANY WARRANTY. See LICENSE.txt and THIRD_PARTY_NOTICES.txt "
-            "next to the program for details.")
+            f"{place} for details.")
 
 
 def kind_of(node):
@@ -600,7 +604,7 @@ class _ProjectTree(QTreeWidget):
         self.editItem(item, 0)
 
     def keyPressEvent(self, event):
-        if event.key() == Qt.Key_Delete and self.selectedItems():
+        if is_delete_key(event) and self.selectedItems():
             self.delete_requested.emit()
             event.accept()
             return
@@ -2922,15 +2926,16 @@ class MainWindow(QMainWindow):
         self._rebuild_recent_menu()
 
     def _show_shortcuts(self):
+        key = shortcut_text
         QMessageBox.information(
             self,
             "Keyboard Shortcuts",
-            "Ctrl+N — New project\n"
-            "Ctrl+O — Open project\n"
-            "Ctrl+S — Save project\n"
-            "Ctrl+Z / Ctrl+Y — Undo / Redo\n"
-            "Ctrl+K — Search commands\n"
-            "Ctrl+= / Ctrl+- / Ctrl+0 / Ctrl+1 — Zoom in / out / Fit / 100%\n"
+            f"{key('Ctrl+N')} — New project\n"
+            f"{key('Ctrl+O')} — Open project\n"
+            f"{key('Ctrl+S')} — Save project\n"
+            f"{key('Ctrl+Z')} / {key('Ctrl+Y')} — Undo / Redo\n"
+            f"{key('Ctrl+K')} — Search commands\n"
+            f"{key('Ctrl+=')} / {key('Ctrl+-')} / {key('Ctrl+0')} / {key('Ctrl+1')} — Zoom in / out / Fit / 100%\n"
             "F2 — Rename selected Project tree item\n"
             "Delete — Delete selected Project tree items",
         )
@@ -2976,7 +2981,7 @@ class MainWindow(QMainWindow):
         layout.addSpacing(2)
         layout.addWidget(_KitCommandButton(self.commands, "edit.redo", history=True))
         layout.addStretch(1)
-        search = _SearchBox("Search commands", "Ctrl+K")
+        search = _SearchBox("Search commands", shortcut_text("Ctrl+K"))
         search.clicked.connect(self.show_palette)
         layout.addWidget(search)
         self.setMenuWidget(row)

@@ -25,7 +25,7 @@ from shiboken6 import isValid
 from xyplane.formula import FormulaError, evaluate, recalculate
 from xyplane.model import ROLES, Column, Sheet, column_letter, role_tags
 from xyplane.ui import theme
-from xyplane.ui.commands import Command
+from xyplane.ui.commands import Command, is_delete_key
 from xyplane.ui.kit import SegmentedButton, TextField, icon_button
 from xyplane.ui.report import ReportView
 from xyplane.ui.sheet_header import ColumnHeader, ColumnPanel, SheetTabs
@@ -615,7 +615,7 @@ class _SheetView(QTableView):
             ed.cut_selection()
         elif event.matches(QKeySequence.Paste):
             ed.paste_text(QGuiApplication.clipboard().text())
-        elif event.key() == Qt.Key_Delete:
+        elif is_delete_key(event):
             ed.clear_selection()
         else:
             super().keyPressEvent(event)

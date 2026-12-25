@@ -4,6 +4,8 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -27,6 +29,26 @@ def test_startup_file_arg_skips_flags():
     assert app_mod.startup_file_arg(["XYplane.exe", "--debug", "D:/data/demo.xyp", "other.xyp"]) == Path(
         "D:/data/demo.xyp"
     )
+
+
+def test_file_opened_in_finder_waits_for_the_window():
+    # The process has one QApplication, so the program's own class needs a process of its own.
+    code = """
+from PySide6.QtCore import QCoreApplication
+from PySide6.QtGui import QFileOpenEvent
+from xyplane.app import Application
+app = Application(["XYplane"])
+send = lambda name: QCoreApplication.sendEvent(app, QFileOpenEvent(name))
+opened = []
+send("/tmp/first.xyp"); send("/tmp/second.xyp")
+assert app.take_waiting_file() == "/tmp/second.xyp" and app.take_waiting_file() is None
+app.open_files_with(opened.append)
+send("/tmp/third.xyp")
+assert opened == [], "a dialog would open inside the system's callback"
+app.processEvents()
+assert opened == ["/tmp/third.xyp"], opened
+"""
+    subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).resolve().parents[1], check=True, timeout=60)
 
 
 def test_open_startup_arg_xyp_missing_csv_and_unsupported(qapp, tmp_path, monkeypatch):

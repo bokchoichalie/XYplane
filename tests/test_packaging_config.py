@@ -1,5 +1,6 @@
-"""Validation checks for Windows installer config, GitHub Actions, and community/release docs."""
+"""Validation checks for Windows and macOS packaging, GitHub Actions, and community/release docs."""
 
+import re
 from pathlib import Path
 
 from xyplane import __version__
@@ -27,6 +28,23 @@ def test_build_ps1_builds_installer_when_available_and_writes_sha256sums():
     assert "Get-FileHash" in build_ps1
 
 
+def test_macos_app_opens_xyp_files_and_shows_in_the_dock():
+    spec = (ROOT / "packaging" / "xyplane.spec").read_text(encoding="utf-8")
+    assert '"CFBundleExecutable": "XYplane"' in spec and '"LSBackgroundOnly": False' in spec
+    assert '"public.filename-extension": ["xyp"]' in spec
+    assert (ROOT / "branding" / "macos" / "xyplane-light.icns").read_bytes()[:4] == b"icns"
+
+
+def test_release_lock_installs_windows_packages_on_windows_only():
+    lock = (ROOT / "requirements.lock").read_text(encoding="utf-8")
+    assert re.search(r'^pywin32==\S+ ; sys_platform == "win32"$', lock, re.M)
+
+
+def test_shell_scripts_have_unix_line_ends_in_git():
+    # bash stops at a carriage return, and git on Windows can write one.
+    assert "*.sh text eol=lf" in (ROOT / ".gitattributes").read_text(encoding="utf-8")
+
+
 def test_github_workflows_cover_ci_and_tag_releases():
     ci = ROOT / ".github" / "workflows" / "ci.yml"
     rel = ROOT / ".github" / "workflows" / "release.yml"
@@ -42,6 +60,8 @@ def test_github_workflows_cover_ci_and_tag_releases():
     assert "XYplane-*-Setup.exe" in rel_text
     assert "XYplane-*-win64.zip" in rel_text
     assert "SHA256SUMS.txt" in rel_text
+    assert "packaging/build_macos.sh" in rel_text and "packaging/smoke_macos.sh" in rel_text
+    assert "XYplane-*-macos-*.dmg" in rel_text
 
 
 def test_readme_site_and_community_docs_present_and_current():

@@ -194,7 +194,7 @@ class GuidesDialog(QDialog):
 
         self.menu_label = QLabel()
         self.menu_label.setStyleSheet(
-            f"font-family: Consolas, monospace; font-size: 12px; font-weight: 600; color: {theme.ACCENT}; border: 0;"
+            f"font-family: Consolas, Menlo, monospace; font-size: 12px; font-weight: 600; color: {theme.ACCENT}; border: 0;"
         )
         self.summary_label = QLabel()
         self.summary_label.setWordWrap(True)

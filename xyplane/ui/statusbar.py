@@ -20,7 +20,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QStatusBar, QWidget
 from shiboken6 import isValid
 
 from xyplane.ui import kit, theme
-from xyplane.ui.commands import Command
+from xyplane.ui.commands import Command, shortcut_text
 
 ZOOM_STEPS = (0.25, 0.33, 0.5, 0.67, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0)
 _EPS = 0.005
@@ -124,8 +124,8 @@ class StatusBarItems(QObject):
         self.in_button = self.zoom.plus
         self.zoom_value = self.zoom.level
         self.fit_button.set_tip("Fit page to window")
-        self.out_button.set_tip("Zoom out (Ctrl+-)")
-        self.in_button.set_tip("Zoom in (Ctrl++)")
+        self.out_button.set_tip(f"Zoom out ({shortcut_text('Ctrl+-')})")
+        self.in_button.set_tip(f"Zoom in ({shortcut_text('Ctrl++')})")
         for button in (self.fit_button, self.out_button, self.in_button, self.zoom_value):
             button.tip_above = True
         for button, name in ((self.fit_button, "Fit page to window"), (self.out_button, "Zoom out"),

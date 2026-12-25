@@ -42,7 +42,7 @@ from xyplane import plot, prefs
 from xyplane.model import Board, Folder, Graph
 from xyplane.plot import settings as st
 from xyplane.ui import figure, kit, theme
-from xyplane.ui.commands import Command
+from xyplane.ui.commands import Command, is_delete_key
 from xyplane.ui.graph import FILE_FILTERS, MERGE_WINDOW_S, GraphEditor, SettingsCommand, hub_for
 from xyplane.ui.mainwindow import dragged_node_ids, iter_nodes
 from xyplane.ui.properties import ElidedLabel, FormatButtons, clipboard
@@ -1530,9 +1530,9 @@ class BoardCanvas(QWidget):
                 self._graph_drag = None
             view.editor.set_tool("pointer")
             self.update()
-        elif view is not None and event.key() == Qt.Key_Delete and view.editor.target[0] == "annot":
+        elif view is not None and is_delete_key(event) and view.editor.target[0] == "annot":
             view.editor.delete_selected()
-        elif event.key() == Qt.Key_Delete and (self.editor.selected or self.editor.selected_notes):
+        elif is_delete_key(event) and (self.editor.selected or self.editor.selected_notes):
             self.editor.remove_selected()
         elif event.key() == Qt.Key_A and event.modifiers() & Qt.ControlModifier:
             self.editor.select_all()

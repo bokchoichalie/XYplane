@@ -3,6 +3,7 @@ import sys
 import traceback
 from pathlib import Path
 
+from PySide6.QtCore import QEvent, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
@@ -126,6 +127,33 @@ def note_console_missing():
         pass
 
 
+class Application(QApplication):
+    """macOS hands over a file opened in Finder as an event, not as an argument."""
+
+    def __init__(self, argv):
+        super().__init__(argv)
+        self._open_file = None
+        self._waiting = []
+
+    def event(self, event):
+        if event.type() == QEvent.FileOpen and event.file():
+            if self._open_file is None:
+                self._waiting.append(event.file())
+            else:
+                # Opening may ask to save first, and a dialog must not run inside the system's callback.
+                QTimer.singleShot(0, lambda path=event.file(): self._open_file(path))
+            return True
+        return super().event(event)
+
+    def take_waiting_file(self):
+        """The last file that arrived before the window could open it, or None."""
+        waiting, self._waiting = self._waiting, []
+        return waiting[-1] if waiting else None
+
+    def open_files_with(self, open_file):
+        self._open_file = open_file
+
+
 def main():
     args = sys.argv[1:]
     own_args = args[:args.index("--")] if "--" in args else args
@@ -144,7 +172,7 @@ def main():
         # python.exe and shows the Python icon in the taskbar.
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("XYplane.App")
 
-    app = QApplication(sys.argv)
+    app = Application(sys.argv)
     guigc.install(app)
     shown = {}
 
@@ -160,7 +188,9 @@ def main():
     except OSError:
         pass
     app.setApplicationName(APP_NAME)
-    app.setWindowIcon(QIcon(str(ICON_PATH)))
+    if sys.platform != "darwin":
+        # On macOS this would replace the Dock icon of the app bundle with the small Windows one.
+        app.setWindowIcon(QIcon(str(ICON_PATH)))
     theme.apply(app)
 
     splash = SplashScreen()
@@ -189,8 +219,11 @@ def main():
 
     step("Ready", 100)
     splash.finish(window)
+    app.open_files_with(lambda path: open_startup_arg(window, [sys.argv[0], path]))
+    waiting = app.take_waiting_file()
+    argv = [*sys.argv, waiting] if waiting else sys.argv
     try:
-        open_startup_project(window, sys.argv, last_path)
+        open_startup_project(window, argv, last_path)
     except Exception:
         crashlog.write_crash_log(*sys.exc_info(), context="startup")
         window.status_message("Could not open the startup project.")

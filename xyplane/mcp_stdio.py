@@ -86,7 +86,8 @@ def _launch_detached(command, env):
 def app_command(path):
     """The command line that opens `path` in a new XYplane window."""
     if getattr(sys, "frozen", False):
-        return [str(Path(sys.executable).with_name("XYplane.exe")), str(path)]
+        name = "XYplane.exe" if sys.platform == "win32" else "XYplane"
+        return [str(Path(sys.executable).with_name(name)), str(path)]
     return [sys.executable, "-m", "xyplane", str(path)]
 
 

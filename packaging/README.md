@@ -17,6 +17,22 @@ Builds the Windows executable with PyInstaller (onedir, no installer).
 
 `build/` and `dist/` are ignored by git.
 
+## macOS
+
+Run on a Mac with Apple Silicon and Python 3.13. The Release workflow does the same on a GitHub runner.
+
+```bash
+python3.13 -m venv .venv
+.venv/bin/python -m pip install -r requirements.lock -r requirements-dev.txt
+bash packaging/build_macos.sh
+bash packaging/smoke_macos.sh   # runs the app from the built disk image
+```
+
+- `dist/XYplane.app` (`Contents/MacOS/XYplane` is the window program, `Contents/MacOS/xyplane-cli` its console twin)
+- `dist/XYplane-<version>-macos-arm64.dmg` and `dist/SHA256SUMS-macos.txt`
+
+The app has an ad-hoc signature, not a Developer ID. macOS blocks the first start of a downloaded copy until the user allows it in System Settings > Privacy & Security > Open Anyway.
+
 ## Reproducible builds
 
 CI installs pinned versions from equirements.lock (runtime) and equirements-dev.txt. Regenerate the lock from a clean venv after changing equirements.txt.

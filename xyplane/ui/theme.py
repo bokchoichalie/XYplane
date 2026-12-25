@@ -1,9 +1,10 @@
+import sys
 import tempfile
 from pathlib import Path
 
 from PySide6 import QtSvg  # noqa: F401  Loads Qt6Svg.dll first; the SVG icon plugin cannot find it on its own.
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPalette, QPen, QPixmap
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import QApplication
 
 APP_NAME = "XYplane"
@@ -40,6 +41,15 @@ PANEL_TITLE_SPACING_PX = 0.44  # .04em of the 11 px title
 
 _icons = {}
 _assets = {}
+
+
+def ui_font():
+    """The interface font: the system font on macOS, where the Segoe families do not exist."""
+    if sys.platform == "darwin":
+        return QFontDatabase.systemFont(QFontDatabase.GeneralFont)
+    font = QFont("Segoe UI Variable Text")
+    font.setFamilies(["Segoe UI Variable Text", "Segoe UI"])
+    return font
 
 
 def title_font(font):
@@ -472,8 +482,7 @@ def apply(app: QApplication):
     palette.setColor(QPalette.Disabled, QPalette.ButtonText, QColor(DISABLED))
     if app.palette() != palette:
         app.setPalette(palette)
-    font = QFont("Segoe UI Variable Text")
-    font.setFamilies(["Segoe UI Variable Text", "Segoe UI"])
+    font = ui_font()
     font.setPixelSize(12)
     if app.font() != font:
         app.setFont(font)

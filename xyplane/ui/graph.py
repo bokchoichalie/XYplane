@@ -340,7 +340,7 @@ class GraphView(QWidget):
         p.resetTransform()
         wpt = self.to_widget(at)
         font = QFont(self.font())
-        font.setPointSize(9)
+        font.setPixelSize(12)
         p.setFont(font)
         fm = QFontMetricsF(font)
         bw = max(fm.horizontalAdvance(t) for t in lines) + 12

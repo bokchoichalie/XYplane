@@ -3,6 +3,7 @@
 import json
 import logging
 import math
+import sys
 from collections import Counter
 from concurrent.futures import Future, TimeoutError as FutureTimeout
 from contextlib import nullcontext
@@ -49,7 +50,9 @@ PROVIDER_LABELS = {"Anthropic": "Anthropic (Claude)", "Google": "Google (Gemini)
 BUBBLE = "#E8F8F4"
 STORED_NOTE ="Stored in Windows Credential Manager"
 SESSION_NOTE = "Key kept for this session only."
-UNAVAILABLE_NOTE = "Credential Manager unavailable. Key kept for this session only."
+KEY_STORE = "Windows Credential Manager" if sys.platform == "win32" else "A system key store"
+UNAVAILABLE_NOTE = ("Credential Manager unavailable. Key kept for this session only." if sys.platform == "win32"
+                    else SESSION_NOTE)
 
 
 def _selected_sheet_columns(editor):
@@ -627,7 +630,7 @@ class Assistant(QWidget):
         self.key_store_failed = not stored
         self.reset()
         if not stored:
-            self.add_message("Windows Credential Manager could not be used. The key stays in memory for this session.",
+            self.add_message(f"{KEY_STORE} could not be used. The key stays in memory for this session.",
                              kind="note")
 
     def forget_key(self, provider):
