@@ -1,4 +1,5 @@
 import os
+import time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_QPA_FONTDIR", "C:/Windows/Fonts")
@@ -428,7 +429,9 @@ def test_copy_button_shows_copied_label():
     assert copy.text() == "Copy"
     copy.show_copied(20)
     assert copy.text() == "Copied"
-    QTest.qWait(80)
+    deadline = time.monotonic() + 5
+    while copy.text() != "Copy" and time.monotonic() < deadline:
+        QTest.qWait(10)
     assert copy.text() == "Copy"
 
 
