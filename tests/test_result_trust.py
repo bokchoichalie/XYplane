@@ -142,6 +142,57 @@ def test_unidentifiable_parameter_is_not_reported_as_converged():
     assert "error" in r or r["diag"]["converged"] is False or r["diag"]["cond"] > analysis_ops.ILL_CONDITIONED
 
 
+def user_fit(expr, names, y, init, x=X, **cfg):
+    return fitter.fit(x, y, {"model": "User", "user": {"name": "T", "expr": expr, "params": names, "init": init}, **cfg})
+
+
+# The result of the rounding error depends on the start values, so one start proves little.
+STARTS = [(0.3, 0.7, 4.0), (1.0, 1.0, 1.0), (2.0, 0.2, 9.0), (5.0, 3.0, 0.6), (0.1, 8.0, 2.5)]
+
+
+@pytest.mark.parametrize("start", STARTS)
+@pytest.mark.parametrize("expr", ["a + b*c*x", "a + (b+c)*x"])
+def test_parameters_that_cannot_be_told_apart_warn_from_any_start(expr, start):
+    for y in (3 * X + 1, 3 * X + 1 + 0.3 * np.sin(7 * X)):
+        assert analysis_ops._fit_warning(user_fit(expr, ["a", "b", "c"], y, list(start)))
+
+
+def test_fixing_one_of_them_removes_the_warning():
+    r = user_fit("a + b*c*x", ["a", "b", "c"], 3 * X + 1, [0.0, 1.0, 2.0], fixed={"c": 2.0})
+    assert analysis_ops._fit_warning(r) == ""
+    assert r["params"][1]["value"] == pytest.approx(1.5)
+
+
+@pytest.mark.parametrize("start", STARTS)
+def test_identifiable_user_fits_do_not_warn(start):
+    a, b, c = start
+    assert analysis_ops._fit_warning(user_fit("a + b*x", ["a", "b"], 3 * X + 1, [a, b])) == ""
+    assert analysis_ops._fit_warning(user_fit("a + b*x", ["a", "b"], 3 * X + 1e6, [a, b])) == ""
+    assert analysis_ops._fit_warning(user_fit("a + b*x + c*x^2", ["a", "b", "c"], X ** 2 + X + 1, [a, b, c])) == ""
+
+
+TRUE = {"ExpDec1": [1, 5, 4], "ExpDec2": [1, 3, 1, 2, 5], "ExpGro1": [1, 5, 4], "Allometric1": [2, 1.5],
+        "Boltzmann": [1, 5, 5, 1], "Logistic": [1, 5, 5, 3], "DoseResp": [1, 5, 5, 0.5], "Hill": [5, 4, 2],
+        "Hill1": [1, 5, 4, 2], "MichaelisMenten": [5, 3], "SGompertz": [5, 4, 0.8], "Slogistic1": [5, 4, 0.8],
+        "Gauss": [1, 5, 2, 6], "GaussAmp": [1, 5, 2, 6], "Lorentz": [1, 5, 2, 6]}
+
+
+@pytest.mark.parametrize("scale", [1e-6, 1.0, 1e6])
+@pytest.mark.parametrize("model", list(fitter.NL_MODELS))
+def test_built_in_models_do_not_warn(model, scale):
+    x = np.linspace(0.2, 12.0, 40)
+    y = fitter.NL_MODELS[model]["f"](x, *TRUE[model]) * scale
+    assert analysis_ops._fit_warning(fitter.fit(x, y, {"model": model})) == ""
+
+
+def test_global_fit_warns_only_when_parameters_cannot_be_told_apart():
+    sets = [(X, 3 * X + 1), (X, 3 * X + 2)]
+    bad = fitter.global_fit(sets, "User", ["b", "c"], user={"name": "T", "expr": "a + b*c*x", "params": ["a", "b", "c"]})
+    good = fitter.global_fit(sets, "User", ["b"], user={"name": "T", "expr": "a + b*x", "params": ["a", "b"]})
+    assert analysis_ops._fit_warning(bad)
+    assert analysis_ops._fit_warning(good) == ""
+
+
 def test_result_sheet_origin_records_app_version(window):
     out = analysis.execute(window, "fit.linear", source(window, "A", "D"))
     assert out.sheet.origin["app_version"] == xyplane.__version__

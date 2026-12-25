@@ -503,7 +503,7 @@
 - 외부 변경: 열거나 저장한 뒤 파일의 수정 시각과 크기를 기억한다. 저장할 때 달라져 있으면 Overwrite, Save As…, Cancel을 묻는다.
 - 처리되지 않은 예외는 크래시 로그에 쓰고 상태 줄에 한 줄로 알린다. 모달은 띄우지 않는다.
 - 긴 작업: 파일 가져오기의 파싱과 분석 Apply의 계산은 작업 스레드에서 돈다(`ui/background.run_with_progress`). 0.5초가 넘으면 Cancel이 있는 진행 창(앱 모달)을 띄운다. 그 전에는 입력을 막는다. 취소하면 아무것도 바꾸지 않는다. 취소한 작업은 데몬 스레드에서 끝까지 돌고 결과를 버리며, 앱 종료를 붙잡지 않는다. 기다리는 동안 창 닫기도 막는다. 미리보기, 자동 재계산, DOE 설계 만들기는 UI 스레드에 둔다.
-- 결과 신뢰 정보: 피팅 결과 표(Linear, Polynomial, Nonlinear, Multiple Regression, Global Fit)에 Condition number를, 비선형과 전역 피팅에는 Converged(1/0)와 Iterations(함수 평가 횟수)를 더한다. 수렴하지 않았거나 조건수가 1e12를 넘으면 방법 설명 줄에 경고를 붙인다. 조건수는 열을 노름으로 나눈 행렬로 구해서 X의 단위를 바꿔도 같다. 결과 시트의 `origin`에 `app_version`을 적는다. 로그 축에서 그리지 못한 점이 있으면 그래프 탭의 상태 줄에 개수를 보인다.
+- 결과 신뢰 정보: 피팅 결과 표(Linear, Polynomial, Nonlinear, Multiple Regression, Global Fit)에 Condition number를, 비선형과 전역 피팅에는 Converged(1/0)와 Iterations(함수 평가 횟수)를 더한다. 수렴하지 않았거나 조건수가 1e12를 넘으면 방법 설명 줄에 경고를 붙인다. 조건수는 열을 노름으로 나눈 행렬로 구해서 X의 단위를 바꿔도 같다. 비선형과 전역 피팅은 야코비안을 수치 미분으로 구하므로, 가장 작은 특이값이 반올림 오차의 1000배보다 작으면 조건수를 inf로 하고 경고한다(`b*c*x`처럼 따로 구할 수 없는 매개변수). 결과 시트의 `origin`에 `app_version`을 적는다. 로그 축에서 그리지 못한 점이 있으면 그래프 탭의 상태 줄에 개수를 보인다.
 - 선형·다항 최소제곱은 열을 스케일한 설계 행렬의 SVD로 계수와 공분산을 구한다. X가 크고 폭이 좁아도 표준오차가 맞다.
 - 릴리스 빌드는 `requirements.lock`의 고정 버전으로 설치한다. `XYPLANE_SIGN_CERT_SHA1`이 있으면 exe와 설치 파일에 서명한다. 업데이트 확인은 XYplane의 GitHub Releases 주소만 연다.
 - macOS판: `packaging/build_macos.sh`가 `XYplane.app`과 DMG를 만들고, `packaging/smoke_macos.sh`가 DMG에서 꺼낸 앱을 실행해 확인한다. macOS에서만 만들 수 있어서 GitHub Actions `release.yml`의 `build-macos`가 만든다.

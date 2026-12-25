@@ -314,15 +314,39 @@ def _cond(A):
     return c if np.isfinite(c) else float("inf")
 
 
+def _grad_step(v):
+    return 1e-6 * max(abs(v), 1e-3)
+
+
 def _num_grad(f, t, p, free):
     G = np.empty((len(t), len(free)))
     for k, j in enumerate(free):
-        h = 1e-6 * max(abs(p[j]), 1e-3)
+        h = _grad_step(p[j])
         pp, pm = list(p), list(p)
         pp[j] += h
         pm[j] -= h
         G[:, k] = (np.asarray(f(t, *pp), float) - np.asarray(f(t, *pm), float)) / (2 * h)
     return G
+
+
+# How far the smallest singular value must stand above the rounding error of the numeric Jacobian.
+# The solver differentiates with a smaller step, so its own Jacobian is much noisier than this one.
+NOISE_MARGIN = 1e3
+
+
+def _grad_cond(f, t, p, free, sw=1.0):
+    """Condition number of the Jacobian, or inf where rounding error alone could explain its smallest singular value.
+
+    Rounding error gives a singular numeric Jacobian a large but finite condition number, so parameters that
+    the data cannot tell apart (b and c in b*c*x) would otherwise look identifiable.
+    """
+    with np.errstate(all="ignore"):
+        G = _num_grad(f, t, p, free) * np.reshape(sw, (-1, 1))
+        c = _cond(G)
+        size = np.linalg.norm(np.asarray(f(t, *p), float) * sw)
+        steps = np.array([_grad_step(p[j]) for j in free])
+        noise = np.linalg.norm(np.finfo(float).eps * size / steps / np.linalg.norm(G, axis=0))
+        return c if c * noise * NOISE_MARGIN < 1 else float("inf")
 
 
 def fit(x, y, cfg, yerr=None):
@@ -444,7 +468,7 @@ def fit(x, y, cfg, yerr=None):
             grad = lambda t: _num_grad(m["f"], np.asarray(t, float), list(popt), free_now)
             # A covariance of inf means the Jacobian was rank deficient: the parameters are not identifiable.
             diag = {"converged": ier in (1, 2, 3, 4) and bool(np.all(np.isfinite(pcov))), "iterations": int(info["nfev"]),
-                    "cond": _cond(grad(x) * np.sqrt(w)[:, None])}
+                    "cond": _grad_cond(m["f"], x, list(popt), free_now, np.sqrt(w))}
             out["equation"] = m["eq"]
         else:
             raise ValueError(f"Unknown model: {model}")
@@ -608,6 +632,8 @@ def global_fit(datasets, model, shared=(), fixed=None, init=None, user=None, max
         se = np.full(npar, np.nan)
     tc = lambda t: float(2 * t_dist.sf(abs(t), dof)) if dof > 0 else None
     P = unpack(q)
+    y_all = np.concatenate([y for _, y in D])
+    cond = _grad_cond(lambda _, *v: resid(v) + y_all, r, list(q), range(npar))
     out, der, per, yh = [], [], [], []
     for i, (x, y) in enumerate(D):
         rows = []
@@ -629,9 +655,8 @@ def global_fit(datasets, model, shared=(), fixed=None, init=None, user=None, max
         ri = float(np.sum((y - yhat) ** 2))
         ti = float(np.sum((y - y.mean()) ** 2))
         per.append({"n": len(y), "rss": ri, "r2": 1 - ri / ti if ti > 0 else float("nan")})
-    ally = np.concatenate([y for _, y in D])
-    tss = float(np.sum((ally - ally.mean()) ** 2))
-    unc = float(np.sum(ally ** 2))
+    tss = float(np.sum((y_all - y_all.mean()) ** 2))
+    unc = float(np.sum(y_all ** 2))
     glob = {"n": n, "dof": dof, "reduced_chisq": red, "rss": rss, "r2": 1 - rss / tss if tss > 0 else float("nan"),
             "adj_r2": 1 - red / (tss / (n - 1)) if tss > 0 and dof > 0 else float("nan"), "converged": bool(sol.success)}
     dfr = npar - 1
@@ -642,4 +667,4 @@ def global_fit(datasets, model, shared=(), fixed=None, init=None, user=None, max
              {"name": "Uncorrected Total", "df": n, "ss": unc}, {"name": "Corrected Total", "df": n - 1, "ss": tss}]
     return {"model": model, "names": names, "shared": shared, "params": out, "derived": der, "stats": {"per": per, "global": glob},
             "anova": anova, "yhat": yh, "data": D, "values": P,
-            "diag": {"converged": bool(sol.success), "iterations": int(sol.nfev), "cond": _cond(J)}}
+            "diag": {"converged": bool(sol.success), "iterations": int(sol.nfev), "cond": cond}}
