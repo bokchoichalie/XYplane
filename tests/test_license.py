@@ -1,4 +1,5 @@
 import struct
+import sys
 from pathlib import Path
 
 from PySide6.QtWidgets import QApplication
@@ -59,7 +60,8 @@ def test_about_dialog_displays_full_symbol_pixmap():
     window = MainWindow()
     try:
         dialog = window._build_about_dialog()
-        assert dialog.windowTitle() == "About XYplane"
+        # Qt drops the title of a message box on macOS, as the system guidelines ask.
+        assert dialog.windowTitle() == ("" if sys.platform == "darwin" else "About XYplane")
         assert dialog.text() == about_text()
         pm = dialog.iconPixmap()
         assert not pm.isNull()

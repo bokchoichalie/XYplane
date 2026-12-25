@@ -7,7 +7,7 @@ from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import QApplication
 
 from xyplane.ui import theme
-from xyplane.ui.commands import TIP_DELAY_MS, Command, CommandButton, CommandPalette, CommandRegistry
+from xyplane.ui.commands import TIP_DELAY_MS, Command, CommandButton, CommandPalette, CommandRegistry, shortcut_text
 
 
 @pytest.fixture(scope="session")
@@ -74,7 +74,7 @@ def test_search_matches_every_word(registry):
 
 
 def test_tip_lines():
-    assert Command("a", "Save", shortcut="Ctrl+S", tip="Save the project").tip_lines() == ("Save   Ctrl+S", "Save the project")
+    assert Command("a", "Save", shortcut="Ctrl+S", tip="Save the project").tip_lines() == (f"Save   {shortcut_text('Ctrl+S')}", "Save the project")
     assert Command("a", "Plain").tip_lines() == ("Plain", "")
 
 
@@ -84,7 +84,7 @@ def test_button_tip_shows_after_delay_with_colors(registry, qapp):
     button.show()
     assert TIP_DELAY_MS == 400
     assert button.size().width() == 32 and button.size().height() == 32
-    assert button.tip_text() == "Save   Ctrl+S\nSave the project"
+    assert button.tip_text() == f"Save   {shortcut_text('Ctrl+S')}\nSave the project"
     button.begin_tip()
     assert button._tip_timer.isActive()
     assert button._tip_timer.interval() == 400
@@ -93,7 +93,7 @@ def test_button_tip_shows_after_delay_with_colors(registry, qapp):
     from xyplane.ui import commands
     popup = commands._popup
     assert popup.isVisible()
-    assert popup.text() == "Save   Ctrl+S\nSave the project"
+    assert popup.text() == f"Save   {shortcut_text('Ctrl+S')}\nSave the project"
     style = popup.styleSheet().lower()
     assert theme.TIP_BG.lower() in style and theme.TIP_BORDER.lower() in style and theme.TIP_TEXT.lower() in style
     assert (theme.TIP_BG, theme.TIP_BORDER, theme.TIP_TEXT) == ("#E8F8F4", "#9ADCCF", "#0B2242")

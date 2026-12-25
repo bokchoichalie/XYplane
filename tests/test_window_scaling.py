@@ -26,7 +26,7 @@ def check_layout(scale):
     app = QApplication([])
     theme.apply(app)
     families = QFontDatabase.families()
-    choices = (("Segoe UI", "DejaVu Sans"), ("Consolas", "DejaVu Sans Mono"))
+    choices = (("Segoe UI", "Helvetica Neue", "DejaVu Sans"), ("Consolas", "Menlo", "DejaVu Sans Mono"))
     for candidates in choices:
         family = next(name for name in candidates if name in families)
         font = QFont(family)

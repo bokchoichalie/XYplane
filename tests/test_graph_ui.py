@@ -1,5 +1,6 @@
 import copy
 import os
+import sys
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_QPA_FONTDIR", "C:/Windows/Fonts")
@@ -872,7 +873,7 @@ def test_page_bar_fields_are_not_cut_when_narrow(window, width):
         if hasattr(w, "edit"):
             assert w.edit.contentsRect().width() >= w.edit.fontMetrics().horizontalAdvance("2400"), w
         elif w is not bar.formats:
-            assert w.width() >= w.sizeHint().width() - 1, w
+            assert w.width() >= w.sizeHint().width() - (2 if sys.platform == "darwin" else 1), w
         assert 0 <= top_left.y() and top_left.y() + w.height() <= bar.height(), w
         rects.append(QRect(top_left, w.size()))
     for i, a in enumerate(rects):
@@ -1719,10 +1720,14 @@ def _fit_bar(window, width):
     return ed, bar
 
 
-@pytest.mark.parametrize("width", [420, 500, 600, 700, 800, 1000, 1600])
+# The system font of macOS is a little wider than the Windows one.
+NARROWEST_BAR = 424 if sys.platform == "darwin" else 420
+
+
+@pytest.mark.parametrize("width", [NARROWEST_BAR, 500, 600, 700, 800, 1000, 1600])
 def test_page_bar_never_overflows_and_keeps_copy_and_export(window, width):
     _, bar = _fit_bar(window, width)
-    assert bar.minimumSizeHint().width() <= 420
+    assert bar.minimumSizeHint().width() <= NARROWEST_BAR
     for w in (bar.copy, bar.export):
         assert w.isVisible()
         assert 0 <= w.mapTo(bar, QPoint(0, 0)).x() and w.mapTo(bar, QPoint(w.width(), 0)).x() <= width

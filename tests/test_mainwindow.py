@@ -509,7 +509,7 @@ def test_new_project_starts_another_program_and_keeps_this_project(window, monke
 def test_new_instance_command_runs_the_package_or_the_frozen_program(monkeypatch):
     from xyplane.ui import mainwindow
     program, args = mainwindow.new_instance_command()
-    assert Path(program).name in ("pythonw.exe", "python.exe") and args == ["-m", "xyplane", "--new"]
+    assert Path(program).name in ("pythonw.exe", "python.exe", "python") and args == ["-m", "xyplane", "--new"]
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "executable", r"C:\Apps\XYplane\XYplane.exe")
     assert mainwindow.new_instance_command() == (r"C:\Apps\XYplane\XYplane.exe", ["--new"])
