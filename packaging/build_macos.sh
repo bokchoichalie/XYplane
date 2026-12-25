@@ -24,11 +24,14 @@ codesign --verify --deep --strict "$app"
 
 # A wheel built for a newer macOS would crash at import on the oldest version the app claims to support.
 minimum="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist")"
-needed="$(find "$app" -type f \( -name '*.so' -o -name '*.dylib' -o -perm -u+x \) -print0 \
-    | xargs -0 -n 50 otool -l 2>/dev/null | awk '$1 == "minos" { print $2 }' | sort -V | tail -n 1 || true)"
+versions="$(find "$app" -type f \( -name '*.so' -o -name '*.dylib' -o -perm -u+x \) -print0 \
+    | xargs -0 -n 50 otool -l 2>/dev/null \
+    | awk '/^[^ ].*:$/ { file = $0 } $1 == "minos" { print $2, file }' | sort -uV || true)"
+needed="$(printf '%s\n' "$versions" | tail -n 1 | cut -d ' ' -f 1)"
 echo "Needs macOS $needed, claims $minimum"
 if [ -z "$needed" ] || [ "$(printf '%s\n' "$needed" "$minimum" | sort -V | tail -n 1)" != "$minimum" ]; then
-    echo "A bundled library needs a newer macOS than LSMinimumSystemVersion." >&2
+    echo "A bundled library needs a newer macOS than LSMinimumSystemVersion:" >&2
+    printf '%s\n' "$versions" | grep "^$needed " >&2 || true
     exit 1
 fi
 
