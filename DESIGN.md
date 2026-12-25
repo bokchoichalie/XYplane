@@ -1,12 +1,12 @@
 # XYplane 설계
 
-최종 수정: 2026-12-16
+최종 수정: 2026-12-25
 
 ## 1. 결정된 사항
 
 ### 기본
 - 이름: XYplane. 부제: Scientific graphing & analysis.
-- 플랫폼: Windows 데스크톱, Python + PySide6(Qt).
+- 플랫폼: Windows 데스크톱이 기준이다. macOS 14 이상(Apple Silicon)용도 같은 소스로 만든다. Python + PySide6(Qt).
 - UI 언어: 영어.
 - 테마: light 하나. 브랜드 자산은 용도에 따라 두 벌로 나눈다.
   - OS·창·파비콘 아이콘(작업표시줄·시작메뉴·바탕화면·창·웹 탭): `branding/windows/xyplane-light.ico`(`16`–`256px` 7프레임), `branding/svg/xyplane-app-icon-light.svg`, `branding/png/app/`, `branding/web/`, `docs/favicon.svg`. `tools/app_icon.py`로 생성하며, 원본 4분할 종이비행기(`3.70x`, 기수 `912, 128`) 앞쪽 우하단(`536, 623`)에 배경색 윤곽선으로 분리한 각진 `XY`(`16`–`32px`·`docs/favicon.svg`는 바깥쪽 `24px`/`stroke-width="48"`, `48px` 이상·`xyplane-app-icon-light.svg`는 바깥쪽 `16px`/`stroke-width="32"`)를 배치해 Windows 바탕화면 바로가기 화살표를 피한다.
@@ -506,6 +506,12 @@
 - 결과 신뢰 정보: 피팅 결과 표(Linear, Polynomial, Nonlinear, Multiple Regression, Global Fit)에 Condition number를, 비선형과 전역 피팅에는 Converged(1/0)와 Iterations(함수 평가 횟수)를 더한다. 수렴하지 않았거나 조건수가 1e12를 넘으면 방법 설명 줄에 경고를 붙인다. 조건수는 열을 노름으로 나눈 행렬로 구해서 X의 단위를 바꿔도 같다. 결과 시트의 `origin`에 `app_version`을 적는다. 로그 축에서 그리지 못한 점이 있으면 그래프 탭의 상태 줄에 개수를 보인다.
 - 선형·다항 최소제곱은 열을 스케일한 설계 행렬의 SVD로 계수와 공분산을 구한다. X가 크고 폭이 좁아도 표준오차가 맞다.
 - 릴리스 빌드는 `requirements.lock`의 고정 버전으로 설치한다. `XYPLANE_SIGN_CERT_SHA1`이 있으면 exe와 설치 파일에 서명한다. 업데이트 확인은 XYplane의 GitHub Releases 주소만 연다.
+- macOS판: `packaging/build_macos.sh`가 `XYplane.app`과 DMG를 만들고, `packaging/smoke_macos.sh`가 DMG에서 꺼낸 앱을 실행해 확인한다. macOS에서만 만들 수 있어서 GitHub Actions `release.yml`의 `build-macos`가 만든다.
+  - 고정한 `cryptography`에 Intel Mac용 wheel이 없어서 Apple Silicon용만 만든다.
+  - Developer ID 인증서가 없어서 ad-hoc 서명만 한다. 사용자는 처음 실행할 때 시스템 설정의 개인정보 보호 및 보안에서 한 번 허용한다.
+  - Finder에서 연 파일은 인자가 아니라 이벤트로 온다. 이미 열린 창이 그 파일을 열고, 저장하지 않은 변경이 있으면 먼저 묻는다.
+  - 메뉴는 Windows와 같이 창 안에 둔다. 글꼴은 시스템 글꼴, 단축키 표기는 macOS 방식(⌘K)이다. `delete` 키(Backspace)도 선택 항목을 지운다.
+  - API 키는 저장하지 않고 앱 세션 메모리에만 둔다. 아이콘은 `branding/macos/xyplane-light.icns`이다.
 - 복구 백업: 설정한 간격(기본 5분)마다 쓰고, 작업이 바뀐 뒤 10초 동안 다른 변경이 없을 때도 쓴다. 다음 실행 때 복구를 묻는다.
   - 닫지 않고 끝난 세션의 백업은 물어보기 전에 문서 폴더의 `XYplane\Recovered`에 복사한다. Recover, Discard, Later 어느 것을 골라도 사본은 남는다.
   - 사본 이름: 한 번 저장한 프로젝트는 `<프로젝트 이름> <날짜> <시간>.xyp`, 아니면 `<날짜> <시간>.xyp`. 시간은 마지막 백업 시각이다(종료 시각과 10초 안팎 차이).
@@ -551,6 +557,41 @@
 | 패널 배경 | `#F8FAFD`, 작업 영역 `#FFFFFF` |
 | 경계선 | `#DDE6F0`, `#CBD8E6` |
 
+### 웹 버전 (`web/`)
+- 데스크톱 코드(`xyplane/`)를 고치지 않고 브라우저에서 그대로 실행한다. 페이지가 Python(Pyodide), NumPy, SciPy, 프로그램을 내려받아 방문자의 컴퓨터에서 돌린다. 서버는 계산하지 않고, 파일은 그 컴퓨터에 남는다.
+- `.xyp`는 데스크톱과 같은 형식이다. 한쪽에서 저장한 파일을 다른 쪽에서 연다.
+- 구조는 세 층이다. 층 사이의 메시지는 `web/PROTOCOL.md`에 적는다.
+  - `web/py/PySide6/`: 순수 Python으로 만든 PySide6 대역. 배치, 스타일 시트, 이벤트, 위젯, QPainter를 Qt와 같게 흉내 낸다. QPainter는 화소를 그리지 않고 그리기 목록을 남긴다.
+  - `web/py/xyweb/`: 브라우저에서의 시작과, 브라우저에 없는 것(스레드, 로컬 서버, 폴더, 새 창)의 대체.
+  - `web/js/`: 페이지. 그리기 목록을 canvas에 그리고, 글자 입력 칸, 파일 선택, 클립보드를 맡는다.
+- Python은 worker에서 돌고 공유 버퍼에서 이벤트를 기다린다. 그래서 `app.exec()`와 `dialog.exec()`가 데스크톱처럼 동작한다. 이 버퍼 때문에 페이지는 cross-origin isolated여야 한다. `web/serve.py`가 그 헤더를 보내고, 헤더를 못 보내는 정적 호스트에서는 `coi-sw.js`가 대신한다.
+- 브라우저용으로 프로그램 파일을 고치지 않는다. 차이는 대역(Qt와 같게 고친다)이나 `web/py/xyweb/patches.py`(브라우저에 없는 것)에 둔다.
+- 대역의 새 비공개 이름은 `_q_`로 시작한다. 프로그램의 하위 클래스 이름과 겹치면 안 되기 때문이다. `web/tools/check_names.py`로 확인한다.
+- 실행: `python web/build.py`, `python web/serve.py`, `http://localhost:8765/`. `xyplane/`이나 `web/py/`를 고치면 `build.py`를 다시 실행한다.
+- 확인: `python -m pytest web/tests`, `node web/tests/display_test.mjs`, `node web/tests/paint_replay_test.mjs`. `web/tools/desktop_suite.py`는 `tests/`의 데스크톱 테스트를 대역 위에서 돌린다. 크기와 화소는 실제 Qt와 비교한다(`web/tools/qtcompare.py`).
+- 데스크톱과 다른 점:
+  - 파일은 브라우저의 파일 선택 창으로 열고 저장한다. 저장 창이 없는 브라우저에서는 내려받기로 저장한다.
+  - 프로그램 폴더(로그, 복구한 프로젝트)는 zip으로 내려받는다. New project는 새 탭을 연다.
+  - PDF 내보내기는 300 dpi 그림을 담는다. SVG 내보내기는 벡터다.
+  - 외부 도구용 MCP 서버와 폴더 선택은 데스크톱 프로그램이 필요하다. 탭을 조종하는 도구는 아래의 스크립트 인터페이스를 쓴다.
+  - Recovered 폴더의 사본은 탭을 닫으면 없어진다.
+- 입력기(한글 등)로 셀에 바로 치면 셀 편집기가 열린다. 조합이 끊기지 않게, 키를 받는 숨은 입력 칸이 편집기 자리에서 편집기 역할을 한다.
+- 스크립트 인터페이스: 브라우저 탭을 조종하는 도구(브라우저 도구를 쓰는 AI 등)가 `window.xyplane`으로 열린 창을 다룬다. `await xyplane.help()`가 도구 목록을 주고, `await xyplane.call(name, args)`가 하나를 실행한다. 결과는 JSON이다.
+  - 화면을 canvas에 그리므로 페이지에 읽을 글자가 거의 없다. 그래서 인터페이스가 있다는 안내를 페이지의 글자와 접근성 트리에 둔다(`index.html`의 `#scripts`).
+  - 데이터와 그래프 도구(`add_data`, `make_graph`, `set_axis`, `set_title`, `open_item`)는 백그라운드 모드(`xyplane/headless.py`)의 검사와 오류 문구를 쓴다. 변경 하나가 Undo 한 단계다.
+  - 명령 도구(`list_commands`, `run_commands`, `approval_status`)는 데스크톱에서 외부 MCP 클라이언트가 가는 길을 그대로 간다. 저장, 내보내기, 삭제, 열기, 새 프로젝트는 창의 승인 카드를 기다린다.
+  - 셀 값을 돌려주는 도구는 없다. 대화상자나 메뉴가 열려 있으면 변경 도구는 `{status: "busy"}`를 준다.
+  - 코드는 `web/py/xyweb/automation.py`와 `web/js/main.js`에 있다.
+- 복구 백업은 방문 사이에 남는다. 페이지가 프로그램의 복구 폴더 파일을 브라우저의 IndexedDB에 보관한다(`web/js/keep.js`, `web/py/xyweb/keep.py`). 저장하지 않은 작업이 있는 탭을 닫거나 새로 고치면, 다음 방문 때 프로그램이 Recover / Discard / Later를 묻는다.
+  - 열려 있는 탭의 백업은 그 탭의 것이다(Web Lock으로 표시한다). 두 번째 탭은 그 백업을 묻지 않는다.
+  - Recover 뒤에는 복구한 작업의 백업을 바로 쓴다. 데스크톱에서는 Recovered 폴더의 사본이 그 사이를 지키지만, 브라우저에서는 그 폴더가 탭과 함께 없어지기 때문이다. Discard는 탭을 닫으면 되돌릴 수 없다.
+  - 보관 장소는 브라우저 프로필과 사이트 주소에 속한다. 다른 브라우저, 시크릿 창, 사이트 데이터 삭제 뒤에는 백업이 없다.
+- 공개: `https://bokchoichalie.github.io/XYplane/app/`. GitHub Pages가 `main`의 `docs/`를 내보내므로 페이지는 `docs/app/`에 둔다.
+  - `python web/publish.py`가 `build.py`를 실행하고 페이지, 스크립트, `dist/app.zip`, 라이선스를 `docs/app/`에 복사한다. 그 폴더를 커밋하고 push하면 공개본이 바뀐다.
+  - `docs/app/`은 결과물이다. 직접 고치지 않는다. `web/`을 고치고 다시 내보낸다.
+  - 압축 파일은 작업 폴더의 `xyplane/`을 담는다. 커밋하지 않은 수정도 같이 공개된다.
+  - GitHub는 헤더를 보낼 수 없다. 서비스 워커(`coi-sw.js`)가 격리 헤더를 붙이고 페이지가 한 번 새로 고친다.
+
 ## 2. 남은 결정
 
 1. (정함) 글자와 도형의 위치 기준: 글자, 사각형, 타원은 Page, 선과 화살표는 Data.
@@ -560,6 +601,11 @@
    - (정함) 3D 보기 각도: 기본은 3D Surface와 같은 각도다. Rotate 3D 도구로 끌어서 돌려 본다.
    - (정함) 3D 글자 크기: 3D Surface를 따라 기본 서식(18/22 pt)보다 작게 둔다. 눈금 줄이 셋이라 크게 하면 겹친다.
    - (정함) Free 스냅: 붙을 변이 없을 때 8 px 격자에 맞추는 동작을 남긴다(Alt로 끔). 작업 공간은 보이는 영역이다.
+4. 웹 버전:
+   - (정함) 공개: 사용자의 GitHub Pages, `docs/app/`. 첫 방문에 Pyodide CDN에서 약 40 MB를 받는다. 소개 페이지(`docs/index.html`)의 Open in the browser 단추가 `app/`을 연다.
+   - Assistant의 네트워크 호출. 브라우저에서는 지금 동작하지 않는다. API 키를 브라우저에 둘지도 같이 정한다.
+   - (정함) 복구 백업은 방문 사이에 남긴다. 남은 것은 최근 파일 목록이다. 브라우저에서는 파일 경로를 다시 열 수 없어서 지금은 남기지 않는다.
+   - 확인할 범위. 지금까지 Windows의 Chromium 계열 브라우저에서만 확인했다. 실제 한글 입력기, 다른 브라우저, Windows 밖의 글꼴은 확인하지 않았다.
 
 ## 3. 진행 순서
 

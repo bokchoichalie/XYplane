@@ -1,0 +1,423 @@
+:root {
+  --ink: #0B2242;
+  --accent: #0992AA;
+  --panel: #F8FAFD;
+  --line: #DDE6F0;
+  --line2: #CBD8E6;
+  --work: #FFFFFF;
+  --text2: #3B5578;
+  --error: #B42318;
+  --ui-font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--work);
+  color: var(--ink);
+  font: 12px var(--ui-font);
+  overscroll-behavior: none;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+html.fixed-cursor,
+html.fixed-cursor * {
+  cursor: var(--fixed-cursor) !important;
+}
+
+#root {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+}
+
+/* Widget boxes: Python hit-tests, so only the native controls take the pointer. */
+.w {
+  position: absolute;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.cv {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+
+.top {
+  position: absolute;
+  pointer-events: none;
+}
+
+.top:not(.dialog) {
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+}
+
+.top.shadow > .w {
+  box-shadow: 0 4px 16px rgba(11, 34, 66, 0.22);
+}
+
+.top.tip {
+  z-index: 1000000;
+}
+
+.dim {
+  position: absolute;
+  inset: 0;
+  background: rgba(11, 34, 66, 0.18);
+  pointer-events: none;
+}
+
+/* Dialog frame: a 32 px title bar above the content box, and a 1 px border outside it. */
+.top.dialog {
+  background: var(--panel);
+  outline: 1px solid var(--line2);
+  box-shadow: 0 8px 28px rgba(11, 34, 66, 0.28);
+}
+
+.dlg-title {
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  padding: 0 4px 0 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.dlg-title.dragging {
+  cursor: default;
+}
+
+.dlg-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+
+.dlg-close {
+  width: 28px;
+  height: 24px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text2);
+  cursor: default;
+}
+
+.dlg-close:hover {
+  background: #E8EEF6;
+  color: var(--ink);
+}
+
+/* Native controls */
+.nc {
+  position: absolute;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  background: transparent;
+  pointer-events: auto;
+  box-sizing: border-box;
+  font: inherit;
+  color: inherit;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+input.nc,
+textarea.nc {
+  cursor: text;
+  -webkit-text-fill-color: currentcolor;
+  opacity: 1;
+}
+
+textarea.nc {
+  resize: none;
+  overflow: auto;
+}
+
+.nc::placeholder {
+  color: var(--ph, #8A9BB2);
+  opacity: 1;
+}
+
+.nc::selection {
+  background: var(--selbg, #C8E8EE);
+  color: var(--selfg, inherit);
+}
+
+.nc.html {
+  overflow: auto;
+  cursor: default;
+  -webkit-user-select: none;
+  user-select: none;
+  overflow-wrap: break-word;
+}
+
+.nc.html.sel {
+  cursor: text;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.nc.html a {
+  color: var(--accent);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.nc.html table {
+  border-collapse: collapse;
+}
+
+.nc.html pre,
+.nc.html code {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+
+/* The note on the script interface: not on screen, but in the text and the accessibility tree of the page,
+   which is where a tool that drives the tab reads. */
+#scripts {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* The key sink: focusable, invisible, takes no space. */
+#sink {
+  position: fixed;
+  left: -10px;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  resize: none;
+  overflow: hidden;
+  pointer-events: none;
+  caret-color: transparent;
+}
+
+/* The sink while it acts for an editor that an input method started (display.js, wear). */
+#sink.worn {
+  opacity: 1;
+  pointer-events: auto;
+  caret-color: auto;
+  z-index: 2147483000;
+}
+
+.nc.lent {
+  visibility: hidden;
+}
+
+/* Loading and fatal screens */
+.screen {
+  position: fixed;
+  inset: 0;
+  z-index: 2000000;
+  display: grid;
+  place-items: center;
+  background: var(--work);
+}
+
+.screen[hidden] {
+  display: none;
+}
+
+.screen-card {
+  width: min(320px, calc(100vw - 48px));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+}
+
+.screen-card.wide {
+  width: min(720px, calc(100vw - 48px));
+  align-items: stretch;
+}
+
+.app-name {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.status {
+  min-height: 16px;
+  color: var(--text2);
+}
+
+.status.error {
+  color: var(--error);
+  font-weight: 600;
+}
+
+.bar {
+  width: 100%;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--line);
+}
+
+#boot-bar {
+  width: 0;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.2s ease-out;
+}
+
+#fatal pre {
+  margin: 0;
+  max-height: 50vh;
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--line2);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink);
+  text-align: left;
+  font: 11px/1.45 ui-monospace, "Cascadia Mono", Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+#fatal pre[hidden] {
+  display: none;
+}
+
+#fatal .screen-card {
+  text-align: left;
+}
+
+#fatal .app-name,
+#fatal .status {
+  text-align: center;
+}
+
+button.primary,
+.prompt button {
+  height: 26px;
+  padding: 0 14px;
+  border: 1px solid var(--line2);
+  border-radius: 4px;
+  background: var(--work);
+  color: var(--ink);
+  font: inherit;
+  cursor: default;
+}
+
+button.primary,
+.prompt button.primary {
+  align-self: center;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+/* The page-side file name prompt, used when the browser has no save picker. */
+.prompt-dim {
+  position: fixed;
+  inset: 0;
+  z-index: 3000000;
+  display: grid;
+  place-items: center;
+  background: rgba(11, 34, 66, 0.18);
+  -webkit-user-select: auto;
+  user-select: auto;
+}
+
+.prompt {
+  position: relative;
+  width: min(360px, calc(100vw - 32px));
+  padding-top: 32px;
+  background: var(--panel);
+  outline: 1px solid var(--line2);
+  box-shadow: 0 8px 28px rgba(11, 34, 66, 0.28);
+}
+
+.prompt-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+}
+
+.prompt label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--text2);
+}
+
+.prompt input {
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--line2);
+  border-radius: 3px;
+  background: var(--work);
+  color: var(--ink);
+  font: inherit;
+  outline: none;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.prompt input:focus {
+  border-color: var(--accent);
+}
+
+.prompt-row {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.prompt-row button.primary {
+  align-self: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #boot-bar {
+    transition: none;
+  }
+}
