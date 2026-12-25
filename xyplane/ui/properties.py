@@ -34,7 +34,7 @@ from xyplane.ui.kit import (
     SEMIBOLD, CheckBox, Dropdown, Lbl, NumberField, Popover, PropertyRow, SectionGrid, SectionTitle, SegmentedButton,
     StackedField, TextField, box_icon_button, keep_panel_edge, push_button,
 )
-from xyplane.ui.kit import PlotTile as KitPlotTile
+from xyplane.ui.kit import PlotTile as KitPlotTile, fit_text
 from xyplane.ui.picker import CATEGORIES, PLOT_TYPES, PlotTile, PlotType, icon_for, plot_settings, unavailable_reason
 
 NAME_WIDTH = 84
@@ -191,7 +191,7 @@ class ElidedLabel(QLabel):
         font = self._paint_font()
         p.setFont(font)
         p.setPen(QColor(self._color))
-        shown = QFontMetrics(font).elidedText(self.text(), Qt.ElideRight, self.width())
+        shown = fit_text(QFontMetrics(font), self.text(), self.width())
         p.drawText(self.rect(), Qt.AlignVCenter | Qt.AlignLeft, shown)
 
 

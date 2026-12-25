@@ -97,6 +97,12 @@ def _font(base, px, weight=NORMAL):
     return font
 
 
+def fit_text(metrics, text, width):
+    """`text`, with an ellipsis only when it does not fit. Qt rounds horizontalAdvance but elides by the exact width,
+    so a text in a widget sized by its own advance would lose its end where glyph widths are fractional (macOS)."""
+    return text if metrics.horizontalAdvance(text) <= width else metrics.elidedText(text, Qt.ElideRight, width)
+
+
 def _as_icon(icon):
     if isinstance(icon, QIcon):
         return icon
@@ -267,7 +273,7 @@ class KitButton(TipButton):
         if text:
             p.setFont(self._text_font())
             p.setPen(QColor(self._foreground()))
-            shown = fm.elidedText(text, Qt.ElideRight, text_w)
+            shown = fit_text(fm, text, text_w)
             p.drawText(QRectF(x, rect.top(), text_w + 1, rect.height()), Qt.AlignVCenter | Qt.AlignLeft, shown)
 
     def paintEvent(self, event):
@@ -884,7 +890,7 @@ class SegmentedButton(QWidget):
             p.setFont(self._font_for(i))
             p.setPen(QColor(theme.INK if enabled else theme.DISABLED))
             inner = max(0, width - 2 * self._pad)
-            text = QFontMetrics(self._font_for(i)).elidedText(self._items[i], Qt.ElideRight, inner)
+            text = fit_text(QFontMetrics(self._font_for(i)), self._items[i], inner)
             p.drawText(QRect(seg.left() + self._pad, seg.top(), inner, seg.height()), Qt.AlignCenter, text)
             edge += width
         p.setClipping(False)

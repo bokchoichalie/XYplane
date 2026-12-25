@@ -838,7 +838,7 @@ class _TabBar(QTabBar):
                 self.tabIcon(index).paint(p, icon)
             p.setFont(font)
             p.setPen(QColor(theme.INK if index == self.currentIndex() else theme.TEXT2))
-            p.drawText(x, baseline, QFontMetrics(font).elidedText(self.tabText(index), Qt.ElideRight, room))
+            p.drawText(x, baseline, kit.fit_text(QFontMetrics(font), self.tabText(index), room))
         p.end()
 
     TOP_LINE = 3
@@ -2041,7 +2041,7 @@ class MainWindow(QMainWindow):
         for command in self.commands:
             win.add_command(command)
         self.commands.registered.connect(win.add_command)
-        bar = QMenuBar()
+        bar = QMenuBar(win)
         bar.setNativeMenuBar(False)
         for menu in self._menus.values():
             # addMenu would hand the menu to this bar, and closing the window would take it from the main window too.
@@ -2972,7 +2972,8 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(8, 0, 8, 0)
         layout.setSpacing(0)
 
-        bar = QMenuBar()
+        # With a parent: on macOS a new menu bar is hidden, and setNativeMenuBar shows it again only inside a widget.
+        bar = QMenuBar(row)
         bar.setNativeMenuBar(False)
         self._menus = {name: bar.addMenu(name) for name in MENU_NAMES}
         layout.addWidget(bar)
