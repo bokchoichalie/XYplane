@@ -110,9 +110,10 @@ Python waits for the answer; reply with the event `{e:"reply", rid, result}`.
   API: `showSaveFilePicker`; keep the handle and return its id. Without it: ask for the file name in a small
   page dialog and return `{name, handle:0}`.
 - `write-handle` `{handle, bytes}` -> `true`, or an error text. Writes the bytes to a kept file handle.
-- `encode-ops` `{ops, w, h, scale, fmt, bg, quality, title}` -> a display list as data Python writes to a file
+- `encode-ops` `{ops, w, h, scale, fmt, bg, quality, title, pw, ph}` -> a display list as data Python writes to a file
   itself: `fmt` `png` or `jpg` gives `{w, h, b64}` (the encoded image; `jpg` is filled with `bg` first), `raw`
-  gives `{w, h, b64}` with the RGBA bytes, `svg` gives `{text}`. null when it fails.
+  gives `{w, h, b64}` with the RGBA bytes, `svg` gives `{text}`, `pdf` gives `{b64}`: a
+  vector page of `pw` by `ph` points (`js/pdf.js`). null when it fails, or when a drawing has no vector form.
 - `clipboard-text` -> the clipboard text ("" when it cannot be read).
 - `fonts` `{candidates:[...]}` -> the font families of the list that the page can show
   (`document.fonts.check("12px <name>")`).

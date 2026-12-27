@@ -122,8 +122,18 @@ export class Services {
   }
 
   // A display list as a file Python can write itself: `png` and `jpg` give the encoded image, `raw` the RGBA
-  // bytes (both as base64), `svg` the document text.
+  // bytes (both as base64), `svg` the document text, `pdf` a vector PDF as base64.
   async encodeOps(req) {
+    if (req.fmt === "pdf") {
+      const { NoVectorForm, toPDF } = await import("./pdf.js");
+      try {
+        return { b64: toBase64(await toPDF(req.ops, req.w, req.h, req.pw, req.ph, req.title || "")) };
+      } catch (err) {
+        if (!(err instanceof NoVectorForm)) throw err;
+        this.log("warn", "the PDF is written as an image: " + err.message);
+        return null;
+      }
+    }
     if (req.fmt === "svg") return { text: this.paint.toSVG(req.ops, req.w, req.h, req.title || "") };
     const jpg = req.fmt === "jpg";
     const canvas = await this.rasterize(req, req.bg || (jpg ? "#ffffff" : null));

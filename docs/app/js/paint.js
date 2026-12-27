@@ -60,8 +60,8 @@ const DEFAULT_FONT = '12px "Segoe UI", sans-serif';
 const CAPS = ["butt", "square", "round"];
 const JOINS = ["miter", "bevel", "round"];
 const PERIODS = 8;
-const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
-const DENSITY = [0.94, 0.88, 0.63, 0.5, 0.37, 0.12, 0.06];
+export const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+export const DENSITY = [0.94, 0.88, 0.63, 0.5, 0.37, 0.12, 0.06];
 
 function makeState() {
   return {
@@ -82,7 +82,7 @@ function makeState() {
 
 // ------------------------------------------------------------------------------------------------- shapes
 
-function rectPath(x, y, w, h) {
+export function rectPath(x, y, w, h) {
   return [0, x, y, 1, x + w, y, 1, x + w, y + h, 1, x, y + h, 3];
 }
 
@@ -182,12 +182,12 @@ function onPixelCorners(p, m) {
   return true;
 }
 
-function penWidth(pen, T) {
+export function penWidth(pen, T) {
   if (pen[7] || !(pen[1] > 0)) return 1 / Math.sqrt(det(T) || 1);
   return pen[1];
 }
 
-function fontPx(font) {
+export function fontPx(font) {
   const m = /(\d+(?:\.\d+)?)px/.exec(font);
   return m ? parseFloat(m[1]) : 12;
 }
@@ -195,7 +195,7 @@ function fontPx(font) {
 // ------------------------------------------------------------------------------------------------- interpreter
 
 // Reads the state ops and hands every drawing op to the backend with the state it draws under.
-function interpret(ops, be) {
+export function interpret(ops, be) {
   let st = makeState();
   let stack = [];
   const clip = (op, entry) => {
@@ -791,7 +791,7 @@ function svgPath(p) {
   return out.join("");
 }
 
-function cssColor(css) {
+export function cssColor(css) {
   // SVG 1.1 readers do not know rgba(); split it into color and opacity.
   const m = /^rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([\d.]+)\s*\)$/.exec(css);
   if (!m) return [css, 1];
@@ -799,7 +799,7 @@ function cssColor(css) {
   return ["#" + hex(m[1]) + hex(m[2]) + hex(m[3]), parseFloat(m[4])];
 }
 
-const BLEND = { multiply: "multiply", screen: "screen", overlay: "overlay", darken: "darken", lighten: "lighten", difference: "difference", exclusion: "exclusion" };
+export const BLEND = { multiply: "multiply", screen: "screen", overlay: "overlay", darken: "darken", lighten: "lighten", difference: "difference", exclusion: "exclusion" };
 
 class SvgBackend {
   constructor(shared, prefix) {

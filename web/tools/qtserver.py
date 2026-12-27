@@ -1101,6 +1101,15 @@ def handle(req):
         if not img.isNull():
             _images[(req["key"], 1)] = (img.convertToFormat(FORMAT), 1.0, img.width(), img.height())
         return True
+    if op == "pdf":
+        # The first page of a PDF as a real reader shows it: its text, and its picture as a PNG file.
+        from PySide6.QtCore import QSize
+        from PySide6.QtPdf import QPdfDocument
+        doc = QPdfDocument()
+        doc.load(req["path"])
+        doc.render(0, QSize(*req["size"])).save(req["png"], "PNG")
+        size = doc.pagePointSize(0)
+        return {"pages": doc.pageCount(), "size": [size.width(), size.height()], "text": doc.getAllText(0).text()}
     if op == "encode":
         # One display list as an image file or as RGBA bytes: what the page's `encode-ops` request gives.
         import base64

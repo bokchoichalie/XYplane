@@ -569,11 +569,11 @@
 - 브라우저용으로 프로그램 파일을 고치지 않는다. 차이는 대역(Qt와 같게 고친다)이나 `web/py/xyweb/patches.py`(브라우저에 없는 것)에 둔다.
 - 대역의 새 비공개 이름은 `_q_`로 시작한다. 프로그램의 하위 클래스 이름과 겹치면 안 되기 때문이다. `web/tools/check_names.py`로 확인한다.
 - 실행: `python web/build.py`, `python web/serve.py`, `http://localhost:8765/`. `xyplane/`이나 `web/py/`를 고치면 `build.py`를 다시 실행한다.
-- 확인: `python -m pytest web/tests`, `node web/tests/display_test.mjs`, `node web/tests/paint_replay_test.mjs`. `web/tools/desktop_suite.py`는 `tests/`의 데스크톱 테스트를 대역 위에서 돌린다. 크기와 화소는 실제 Qt와 비교한다(`web/tools/qtcompare.py`).
+- 확인: `python -m pytest web/tests`, `node web/tests/display_test.mjs`, `node web/tests/paint_replay_test.mjs`, `node web/tests/outline_test.mjs`. `web/tools/desktop_suite.py`는 `tests/`의 데스크톱 테스트를 대역 위에서 돌린다. 크기와 화소는 실제 Qt와 비교한다(`web/tools/qtcompare.py`).
 - 데스크톱과 다른 점:
   - 파일은 브라우저의 파일 선택 창으로 열고 저장한다. 저장 창이 없는 브라우저에서는 내려받기로 저장한다.
   - 프로그램 폴더(로그, 복구한 프로젝트)는 zip으로 내려받는다. New project는 새 탭을 연다.
-  - PDF 내보내기는 300 dpi 그림을 담는다. SVG 내보내기는 벡터다.
+  - PDF와 SVG 내보내기는 벡터다. 브라우저는 글꼴 파일을 주지 않으므로, PDF의 글자는 크게 그린 글자의 윤곽을 따서 글꼴로 넣는다. 글자를 선택하고 검색할 수 있다. 그림이나 그라데이션이 든 페이지는 300 dpi 그림으로 담는다.
   - 외부 도구용 MCP 서버와 폴더 선택은 데스크톱 프로그램이 필요하다. 탭을 조종하는 도구는 아래의 스크립트 인터페이스를 쓴다.
   - Recovered 폴더의 사본은 탭을 닫으면 없어진다.
 - 입력기(한글 등)로 셀에 바로 치면 셀 편집기가 열린다. 조합이 끊기지 않게, 키를 받는 숨은 입력 칸이 편집기 자리에서 편집기 역할을 한다.

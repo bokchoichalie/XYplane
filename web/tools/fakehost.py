@@ -5,6 +5,7 @@ messages. Text is measured and screens are rendered by qtserver.py, a child proc
 child is separate because the stand-in package is also named PySide6. This module imports no Qt.
 """
 
+import base64
 import collections
 import json
 import os
@@ -88,6 +89,21 @@ def _svg_text(msg):
             return run.stdout.decode("utf-8")
     return '<svg xmlns="http://www.w3.org/2000/svg" width="%s" height="%s"><title>%s</title></svg>' % (
         msg.get("w"), msg.get("h"), msg.get("title", ""))
+
+
+def _pdf(msg):
+    """The answer of the page to a PDF request: None when the drawing has no vector form."""
+    node = shutil.which("node")
+    if not node:
+        return None
+    request = json.dumps({key: msg.get(key) for key in ("ops", "w", "h", "pw", "ph", "title")})
+    run = subprocess.run([node, os.path.join(os.path.dirname(os.path.abspath(__file__)), "pdf_of.mjs")],
+                         input=request.encode("utf-8"), capture_output=True)
+    if run.returncode == 3:
+        return None
+    if run.returncode:
+        raise RuntimeError(run.stderr.decode("utf-8", "replace"))
+    return {"b64": base64.b64encode(run.stdout).decode("ascii")}
 
 
 class FakeHost:
@@ -328,6 +344,8 @@ class FakeHost:
         if kind == "encode-ops":
             if msg.get("fmt") == "svg":
                 return {"text": _svg_text(msg)}
+            if msg.get("fmt") == "pdf":
+                return _pdf(msg)
             if not self.use_server:
                 return None
             return self._call({"op": "encode", "ops": msg.get("ops") or [], "w": msg.get("w"), "h": msg.get("h"),

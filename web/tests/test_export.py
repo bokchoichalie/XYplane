@@ -1,10 +1,12 @@
 """Image, PDF and SVG files written through the page's `encode-ops` request."""
 
 import re
+import shutil
 import struct
 
-from PySide6.QtCore import QMarginsF, QRectF, QSize, QSizeF, Qt
-from PySide6.QtGui import QColor, QImage, QImageWriter, QPageLayout, QPageSize, QPainter, QPdfWriter, QPen
+import pytest
+from PySide6.QtCore import QMarginsF, QPointF, QRectF, QSize, QSizeF, Qt
+from PySide6.QtGui import QBrush, QColor, QFont, QImage, QImageWriter, QPageLayout, QPageSize, QPainter, QPdfWriter, QPen
 from PySide6.QtSvg import QSvgGenerator
 
 DPI = 300
@@ -78,24 +80,62 @@ def test_unknown_image_format_fails_with_a_message(session, tmp_path):
     assert "bmp" in writer.errorString().lower()
 
 
-def test_pdf_is_one_page_of_the_asked_size(session, tmp_path):
-    path = tmp_path / "out.pdf"
+def write_pdf(path, draw):
     writer = QPdfWriter(str(path))
     writer.setResolution(1200)
     writer.setPageSize(QPageSize(QSizeF(50.8, 25.4), QPageSize.Millimeter))
     writer.setPageMargins(QMarginsF(0, 0, 0, 0), QPageLayout.Millimeter)
     assert (writer.width(), writer.height()) == (2400, 1200)
     p = QPainter(writer)
-    p.fillRect(QRectF(0, 0, 1200, 1200), QColor("#00AA00"))
+    draw(p)
     p.end()
-    data = path.read_bytes()
+    return path.read_bytes()
+
+
+def check_pdf_file(data):
     assert data.startswith(b"%PDF-1.4")
     assert b"/MediaBox [0 0 144.000 72.000]" in data
-    assert b"/Width 600 /Height 300" in data
     start = int(re.search(rb"startxref\n(\d+)", data).group(1))
     assert data[start:start + 4] == b"xref"
     for offset in re.findall(rb"(\d{10}) 00000 n", data):
         assert re.match(rb"\d+ 0 obj", data[int(offset):int(offset) + 12])
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="the page's PDF writer runs in Node")
+def test_pdf_is_a_vector_page_that_a_reader_shows(session, tmp_path):
+    def draw(p):
+        p.fillRect(QRectF(0, 0, 1200, 1200), QColor("#00AA00"))
+        p.setClipRect(QRectF(1200, 0, 600, 1200))
+        p.fillRect(QRectF(1200, 0, 1200, 300), QColor(255, 0, 0, 128))
+        p.setClipping(False)
+        p.setPen(QPen(QColor("#0000FF"), 60))
+        p.drawLine(QPointF(1200, 600), QPointF(2400, 600))
+        p.fillRect(QRectF(1800, 900, 600, 300), QBrush(QColor("#FF00FF"), Qt.Dense4Pattern))
+        font = QFont("Arial")
+        font.setPixelSize(200)
+        p.setFont(font)
+        p.setPen(QColor("#000000"))
+        p.drawText(QPointF(1300, 1100), "\uc628\ub3c4 AV")
+
+    path, png = tmp_path / "out.pdf", tmp_path / "page.png"
+    data = write_pdf(path, draw)
+    check_pdf_file(data)
+    assert b"/Subtype /Image" not in data
+    host = session.host
+    page = host._call({"op": "pdf", "path": str(path), "png": str(png), "size": [480, 240]})
+    assert page["pages"] == 1 and page["size"] == [144, 72]
+    assert page["text"].strip() == "\uc628\ub3c4 AV"
+    assert host.pixel(png, 100, 100) == [0, 170, 0, 255]
+    assert host.pixel(png, 400, 120) == [0, 0, 255, 255]
+    assert host.pixel(png, 300, 30)[3] in (127, 128)
+    assert host.pixel(png, 420, 30)[3] == 0
+    assert host.pixel(png, 265, 215) == [0, 0, 0, 255]
+
+
+def test_pdf_of_a_drawing_without_a_vector_form_holds_an_image(session, tmp_path):
+    data = write_pdf(tmp_path / "out.pdf", lambda p: p.drawImage(QRectF(0, 0, 1200, 800), picture()))
+    check_pdf_file(data)
+    assert b"/Width 600 /Height 300" in data
 
 
 def test_svg_goes_to_the_file(session, tmp_path):

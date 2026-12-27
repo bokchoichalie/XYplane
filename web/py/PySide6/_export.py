@@ -1,8 +1,8 @@
 """Image, SVG and PDF files from display lists.
 
 Python has the drawing only as a display list. The page turns it into pixels or into an SVG document
-(request `encode-ops`); the file is finished here: resolution fields for PNG and JPEG, a TIFF or a one-page PDF
-built from the pixels.
+(request `encode-ops`); the file is finished here: resolution fields for PNG and JPEG, or a TIFF built from the
+pixels. The page writes a PDF itself, as vector drawing.
 """
 
 import base64
@@ -13,7 +13,7 @@ PT_PER_INCH = 72.0
 PDF_IMAGE_DPI = 300
 
 
-def _encode(ops, width, height, fmt, scale=1.0, bg=None, quality=0.92, title=""):
+def _encode(ops, width, height, fmt, scale=1.0, bg=None, quality=0.92, title="", **more):
     """Ask the page for `ops`, drawn `scale` times as large on `width` x `height` pixels."""
     from ._widget import GUI
     if GUI.host is None:
@@ -22,7 +22,7 @@ def _encode(ops, width, height, fmt, scale=1.0, bg=None, quality=0.92, title="")
         ops = [["s"], ["T", scale, 0, 0, scale, 0, 0], *ops, ["r"]]
     GUI._register_images([{"ops": ops}])
     result = GUI.request("encode-ops", ops=ops, w=int(width), h=int(height), scale=1, fmt=fmt, bg=bg,
-                         quality=quality, title=title)
+                         quality=quality, title=title, **more)
     if not result:
         raise OSError("the page could not encode the image")
     return result
@@ -130,6 +130,16 @@ def tiff_bytes(device):
 
 
 def pdf_bytes(ops, device_w, device_h, page_w_pt, page_h_pt, title=""):
+    """A one-page vector PDF. A drawing that has no vector form in js/pdf.js gives a page with an image. `ops` is in
+    device units of a surface `device_w` x `device_h`."""
+    try:
+        result = _encode(ops, max(1, device_w), max(1, device_h), "pdf", title=title, pw=page_w_pt, ph=page_h_pt)
+    except OSError:
+        return _pdf_with_image(ops, device_w, device_h, page_w_pt, page_h_pt, title)
+    return base64.b64decode(result["b64"])
+
+
+def _pdf_with_image(ops, device_w, device_h, page_w_pt, page_h_pt, title=""):
     """A one-page PDF that shows the drawing as an image of PDF_IMAGE_DPI. `ops` is in device units of a
     surface `device_w` x `device_h`."""
     width = max(1, round(page_w_pt / PT_PER_INCH * PDF_IMAGE_DPI))
