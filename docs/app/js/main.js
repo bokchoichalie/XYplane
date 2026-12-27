@@ -5,6 +5,7 @@ import { Display } from "./display.js";
 import { Services } from "./services.js";
 import { Kept } from "./keep.js";
 import { buttonBit, keyPolicy, keyText, modifierBits, wheelPixels } from "./keys.js";
+import { TouchHold, fitPage } from "./touch.js";
 
 const SAB_BYTES = 16 + 4 * 1024 * 1024;
 const COI_GUARD = "xyplane.coi";
@@ -71,6 +72,7 @@ function isLocal(node) {
 
 async function main() {
   if (!(await ensureIsolation())) return;
+  fitPage(document, window);
   const paint = await import("./paint.js");
 
   const mock = params.has("mock");
@@ -215,17 +217,21 @@ function installInput({ display, send: sendNow, sink, channel }) {
     return false;
   };
 
-  const mouse = (type, ev, b) => send({ e: "mouse", type, x: ev.clientX, y: ev.clientY, b, bs: ev.buttons, m: modifierBits(ev) });
+  const mouseEvent = (type, ev, b) => ({ e: "mouse", type, x: ev.clientX, y: ev.clientY, b, bs: ev.buttons, m: modifierBits(ev) });
+  const mouse = (type, ev, b) => send(mouseEvent(type, ev, b));
+  const hold = new TouchHold(send);
 
   doc.addEventListener(
     "pointerdown",
     (ev) => {
+      if (!ev.isPrimary) hold.drop();
       if (!ev.isPrimary || isLocal(ev.target)) return;
       downButton = buttonBit(ev.button);
       const inControl = display.controlOf(ev.target) !== null;
       display.setPointer(ev.clientX, ev.clientY);
       display.reportComposing(ev.target);
-      mouse("down", ev, downButton);
+      if (ev.pointerType === "touch" && !inControl) hold.down(mouseEvent("down", ev, downButton));
+      else mouse("down", ev, downButton);
       if (inControl) return;
       ev.preventDefault();
       if (!(ev.target instanceof Element && ev.target.closest(".dlg-close"))) {
@@ -253,12 +259,15 @@ function installInput({ display, send: sendNow, sink, channel }) {
     (ev) => {
       if (!ev.isPrimary || isLocal(ev.target)) return;
       display.setPointer(ev.clientX, ev.clientY);
-      mouse("move", ev, 0);
+      const move = mouseEvent("move", ev, 0);
+      if (!hold.move(move)) send(move);
     },
     true,
   );
   const up = (ev) => {
     if (!ev.isPrimary || isLocal(ev.target)) return;
+    if (ev.type === "pointercancel" && hold.drop()) return;
+    hold.flush();
     mouse("up", ev, ev.type === "pointercancel" ? downButton : buttonBit(ev.button));
   };
   doc.addEventListener("pointerup", up, true);

@@ -50,7 +50,7 @@ buffer, so the application's own loops (`app.exec()`, `dialog.exec()`) work as o
 | `py/xyweb/` | `boot.py` (start), `host.py` (the page as Python sees it), `patches.py` (threads, local servers, folders, new window), `keep.py` (the recovery backups the page keeps), `automation.py` (the script interface). |
 | `js/` | `main.js` (input, the script interface), `display.js` (widget boxes), `paint.js` (display lists on canvas and as SVG), `services.js` (files, clipboard, downloads), `keep.js` (kept files in IndexedDB), `worker.js` (Pyodide). |
 | `tools/` | `harness.py` and `fakehost.py` run the toolkit under CPython against a fake page; `qtserver.py` is the real Qt behind that page (text sizes, pixels) and `svg_of.mjs` its SVG writer. `qtcompare.py` compares one widget tree in the real Qt and in the stand-in. `appcheck.py` starts the whole application. `check_names.py` finds private names that clash with the application's. `standin_plugin.py` and `desktop_suite.py` run the desktop test suite on the stand-in. |
-| `tests/` | `python -m pytest web/tests`, `node web/tests/display_test.mjs`, `node web/tests/paint_replay_test.mjs`. |
+| `tests/` | `python -m pytest web/tests`, `node web/tests/display_test.mjs`, `node web/tests/paint_replay_test.mjs`, `node web/tests/touch_test.mjs`. |
 
 ## The desktop tests on the stand-in
 
@@ -117,6 +117,8 @@ See the list at the end of the last report in the development wiki. The short fo
 - A folder of the application (logs, recovered projects) is offered as a zip download. The copies in the
   Recovered folder last until the tab closes.
 - "New project" opens another tab.
+- On a phone or tablet the page is laid out at least 1024 x 640 and shown reduced to fit (`js/touch.js`). One
+  finger works as the mouse; two fingers zoom and move the page.
 - PDF export contains the page as an image of 300 dpi, not as vector drawing. SVG export is vector.
 - The server for outside tools (MCP) and the folder picker need the desktop program. A tool that controls
   the tab uses the script interface instead.
