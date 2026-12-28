@@ -480,6 +480,7 @@
   - 헤드리스 세션(`headless.Session`)은 숨은 MainWindow를 만들고 같은 모델 함수를 쓴다. 헤드리스 전용 계산 경로를 따로 두지 않는다. 그래서 창과 결과가 같다.
   - 가비지 수집(`xyplane/guigc.py`): 자동 수집을 끄고, 화면 스레드가 1초마다 필요한 만큼 수집한다. 작업 스레드에서 수집이 돌면 Qt 객체를 그 스레드에서 지워 프로그램이 죽을 수 있기 때문이다. stdio MCP 서버는 이벤트 루프가 없으므로 도구 호출을 시작할 때 수집한다. 작업 스레드가 신호를 보내는 QObject는 `background.keep_on_gui_thread`로 등록한다.
   - Qt 객체는 만든 스레드에서만 쓴다. QApplication은 하나, GUI 스레드는 메인 스레드 하나다. stdio 서버의 동기 도구는 메인 스레드에서 돌고, app_* 도구는 Qt를 만지지 않는 async 함수다.
+  - Claude 스킬(시제품, `skill/xyplane`): 온라인 Claude의 Linux 실행 공간에서 `--background`로 그래프와 `.xyp`를 만든다. 프로그램 코드는 고치지 않고 그대로 넣는다. claude.ai가 ZIP 속 파일을 200개까지만 받으므로 창에서만 쓰는 아이콘은 뺀다. PySide6는 실행할 때 PyPI에서 받는다. 글꼴(Liberation Sans, NanumGothic)은 스킬에 넣는다. `python tools/build_skill.py`가 홈페이지에서 받는 `docs/skill/xyplane-skill.zip`을 만든다. `xyplane/`이나 `skill/`을 고쳐 공개할 때 다시 만든다.
   - 콘솔 실행 파일 `xyplane-cli.exe`: `--background`와 `--mcp`는 stdin/stdout이 필요하다. 창 없는 `XYplane.exe`에는 콘솔 입출력이 없어서 같은 `_internal`을 쓰는 콘솔판을 따로 둔다. PATH에 넣지 않고 바로가기도 만들지 않는다. 설치판 기본 위치는 `%LOCALAPPDATA%\Programs\XYplane`이다.
 ### 데이터 모델과 `.xyp`
 - 프로젝트 트리 항목: 폴더, Book, 그래프, 보드, 메모. 항목마다 고유 id가 있다.

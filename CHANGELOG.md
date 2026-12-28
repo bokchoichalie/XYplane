@@ -6,6 +6,7 @@ All notable changes to XYplane are documented in this file.
 
 ### Added
 - macOS app for Apple Silicon (macOS 15 or later) as a disk image. It opens `.xyp` files from Finder and has `xyplane-cli` inside for `--background` and `--mcp`. The Assistant keeps an API key for the current session only.
+- Claude skill (`docs/skill/xyplane-skill.zip`): Claude draws XYplane graphs in an online chat and returns an image and a `.xyp` project.
 
 ### Fixed
 - A nonlinear or global fit whose parameters cannot be told apart (such as `b` and `c` in `a + b*c*x`) could be reported without a warning. The fit now says that it is ill-conditioned. Fitted values do not change.

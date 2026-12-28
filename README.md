@@ -78,6 +78,17 @@ Claude Code:
 claude mcp add xyplane -- "C:\Users\<you>\AppData\Local\Programs\XYplane\xyplane-cli.exe" --mcp
 ```
 
+## Claude skill
+
+The skill lets Claude draw XYplane graphs in an online chat, with nothing to install on your computer. Claude runs XYplane without a window and returns an image and a `.xyp` project.
+
+1. Download [`xyplane-skill.zip`](https://bokchoichalie.github.io/XYplane/skill/xyplane-skill.zip). Do not unzip it.
+2. On claude.ai, turn on **Create and edit files** (also named **Code execution and file creation**) in `Settings > Capabilities`. Turn on the internet access setting below it too, because the skill downloads Qt from PyPI.
+3. Upload the file with `Plugins > Add > Upload plugin`, or with `Customize > Skills > + > Create skill > Upload a skill`.
+4. Attach a CSV, Excel or `.xyp` file in a chat and ask, for example, "Plot stress against strain with XYplane."
+
+The source is in `skill/xyplane`. `python tools/build_skill.py` packs it.
+
 ## Run from source
 
 ```powershell

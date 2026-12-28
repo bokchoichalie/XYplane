@@ -252,6 +252,7 @@ footer h3 { font-size: 1.15rem; color: var(--ink); }
       <a href="#graphing">Graphing</a>
       <a href="#analysis">Analysis</a>
       <a href="#llm">Assistant &amp; MCP</a>
+      <a href="#claude-skill">Claude skill</a>
       <a class="opt" href="#workspace">Workspace</a>
       <a href="#get">Install</a>
       <a class="opt" href="#releases">Releases</a>
@@ -463,6 +464,48 @@ approval_status    # Poll ticket status after an approval prompt</pre>
       <li><b>Explicit approval gates.</b> Deletion, file saving or overwriting, exports, and project closing pause until you click Approve.</li>
       <li><b>Single-step Undo &amp; loop guard.</b> Multi-command batches collapse into one Undo entry, and repeated tool failures stop automatically after three tries.</li>
     </ul>
+  </section>
+
+  <section id="claude-skill" aria-labelledby="skill-h">
+    <div class="intro">
+      <h2 id="skill-h">Ask Claude for an XYplane graph</h2>
+      <div class="body">
+        <p>Add the XYplane skill to your Claude account. Then attach a data file in a chat and ask for a graph. Claude runs XYplane without a window and gives you the picture and an editable <code>.xyp</code> project. You do not install XYplane on your computer.</p>
+        <p>Open the project in the <a href="app/">browser version</a> or in the Windows program to change it by hand.</p>
+      </div>
+    </div>
+    <div class="get">
+      <div>
+        <h3>Set up once</h3>
+        <ol class="install">
+          <li><b>Download the skill.</b><span>Keep <code>xyplane-skill.zip</code> as it is. Do not unzip it.</span></li>
+          <li><b>Let Claude create files.</b><span>On claude.ai, open <code>Settings ▸ Capabilities</code> and turn on <em>Create and edit files</em> (also named <em>Code execution and file creation</em>). Turn on the internet access setting below it too, because the skill downloads Qt from PyPI.</span></li>
+          <li><b>Upload the file.</b><span>Open <code>Plugins</code> in the sidebar, then <code>Add ▸ Upload plugin</code>. If your sidebar shows <code>Customize</code> instead, open <code>Customize ▸ Skills ▸ + ▸ Create skill ▸ Upload a skill</code>.</span></li>
+          <li><b>Check that the skill is switched on.</b><span>It appears in your list as <code>xyplane</code>.</span></li>
+        </ol>
+      </div>
+      <div>
+        <h3>Use it in a chat</h3>
+        <dl class="req">
+          <dt>New graph</dt><dd>Attach a CSV or Excel file: “Plot stress against strain with XYplane. Set the Y axis from 0 to 400 MPa.”</dd>
+          <dt>Change one</dt><dd>Attach a <code>.xyp</code> file: “Use the XYplane skill to make the Y axis logarithmic and give me a PDF.”</dd>
+          <dt>You get</dt><dd>PNG, JPG, TIF, SVG or PDF, and the <code>.xyp</code> project</dd>
+          <dt>Graph types</dt><dd>Line, scatter, line + symbol, column, bar, area, drop lines, fill between, grouped columns, floating column</dd>
+          <dt>First graph</dt><dd>The first graph in a chat takes longer, because Claude prepares XYplane first</dd>
+          <dt>Your data</dt><dd>The file goes to Claude, as with any attachment. For private data, use the Windows program without AI.</dd>
+        </dl>
+      </div>
+    </div>
+    <div class="dl">
+      <header>
+        <div>
+          <div class="label">Download · early version</div>
+          <h3>XYplane skill for Claude</h3>
+        </div>
+        <a class="btn primary" href="skill/xyplane-skill.zip" download>Download the skill</a>
+      </header>
+    </div>
+    <p class="note">The skill draws and exports graphs. Curve fitting and the other analyses are in the browser version and the Windows program.</p>
   </section>
 
   <section id="workspace" aria-labelledby="workspace-h">

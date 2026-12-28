@@ -6,4 +6,5 @@ dist/
 build/
 .pytest_cache/
 *.zip
+!docs/skill/xyplane-skill.zip
 .claude/settings.local.json
