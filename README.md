@@ -9,7 +9,7 @@
 
 XYplane is a Windows desktop program for publication-ready scientific graphing and data analysis, built with Python and Qt (PySide6).
 
-Project website & guide: **https://bokchoichalie.github.io/XYplane/**
+Project website & guide: **https://bokchoichalie.github.io/XYplane/** ([한국어](https://bokchoichalie.github.io/XYplane/ko/))
 
 ## Screenshots
 
