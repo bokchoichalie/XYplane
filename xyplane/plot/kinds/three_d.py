@@ -561,7 +561,8 @@ for _kind, _needs, _inputs, _prepare, _draw, _defaults, _option_rows, _title in 
      "3D Waterfall"),
 ):
     kinds.register(kinds.PlotKind(_kind, _needs, _inputs, _prepare, _draw, axes="none", options=dict(_defaults),
-                                  sections=_with_view(kinds.properties_section(_title, _defaults, _option_rows))))
+                                  sections=_with_view(kinds.properties_section(_title, _defaults, _option_rows)),
+                                  rows=_option_rows))
 
 kinds.register(kinds.PlotKind("heatmap", NEEDS_HEATMAP, heatmap_inputs, _prepare_heatmap, _draw_heatmap,
                               options=dict(HEATMAP_OPTIONS), sections=_heatmap_sections))

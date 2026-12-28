@@ -7,21 +7,23 @@ from secrets import compare_digest, token_urlsafe
 from threading import Thread
 from typing import Any
 
-from mcp.server.fastmcp import FastMCP
-from mcp.types import ToolAnnotations
 from PySide6.QtCore import Slot
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QLabel, QLineEdit, QPushButton,
 )
-from starlette.responses import Response
-from uvicorn import Config, Server
-from uvicorn.protocols.http.h11_impl import H11Protocol
 
 from xyplane import mcp_address, prefs
 
 
 class MCPServer:
     def __init__(self, chat):
+        # Imported here because the window also opens in the Claude skill, which does not have these packages.
+        from mcp.server.fastmcp import FastMCP
+        from mcp.types import ToolAnnotations
+        from starlette.responses import Response
+        from uvicorn import Config, Server
+        from uvicorn.protocols.http.h11_impl import H11Protocol
+
         self.token = token_urlsafe(32)
         self.approvals = {}
         self.chat = chat

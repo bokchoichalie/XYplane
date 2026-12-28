@@ -45,6 +45,8 @@ Fields of PlotKind, after `kind`, `needs`, `inputs`, `prepare`, `draw`:
             Change an option with `editor.set_value(("stat_plot", "options", key), value, "Change ...")`
             and read it with `editor.graph.settings["stat_plot"].get("options", {})`.
   defaults  Extra graph settings merged when the graph is created, for example {"all_series": {...}}.
+  rows      The rows of `options` (see `properties_section`). They give the allowed values to callers that have
+            no Properties panel.
 
 Helpers for `draw` live in `xyplane.plot.render` under public names: `draw_markers(p, px, py, marker, size,
 color)`, `height_color(0..1)`, `draw_contour`, `draw_height_key(p, scene, low, high, title)`, `draw_arrow_head`,
@@ -90,6 +92,7 @@ class PlotKind:
     hit: Optional[Callable] = None
     sections: Optional[Callable] = None
     defaults: dict = field(default_factory=dict)
+    rows: tuple = ()
 
 
 def register(plot_kind):

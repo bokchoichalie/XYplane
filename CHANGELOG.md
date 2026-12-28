@@ -7,6 +7,11 @@ All notable changes to XYplane are documented in this file.
 ### Added
 - macOS app for Apple Silicon (macOS 15 or later) as a disk image. It opens `.xyp` files from Finder and has `xyplane-cli` inside for `--background` and `--mcp`. The Assistant keeps an API key for the current session only.
 - Claude skill (`docs/skill/xyplane-skill.zip`): Claude draws XYplane graphs in an online chat and returns an image and a `.xyp` project.
+- The background mode (`xy`), the stdio MCP server and the Claude skill reach the rest of the program: every graph kind with its options, the whole look of a graph, annotations, all analyses, multi-graph boards, sheets, columns and formulas, design tables, notes, folders, `.opju` import and data export.
+- The script interface of the browser version draws every graph kind, changes the look of a graph and runs analyses.
+
+### Changed
+- `plot_kinds` returns `category`, `needs` and `options` in place of `y_columns`.
 
 ### Fixed
 - A nonlinear or global fit whose parameters cannot be told apart (such as `b` and `c` in `a + b*c*x`) could be reported without a warning. The fit now says that it is ill-conditioned. Fitted values do not change.

@@ -82,13 +82,14 @@ def _take(folder, node_id):
 
 def _edit_graph(window, graph, text, edit):
     """Run an edit of the background mode on a copy of the graph's settings, and enter the result as one Undo
-    step. `edit(session, name)` gets a session that holds only that copy."""
+    step. `edit(session, graph_id)` gets a session that holds that copy beside the items of the project."""
     node = _on_project(window)._find(Graph, graph, "graph")
 
     def on_copy(settings):
         scratch = headless.Session()
-        scratch.project.root.children.append(Graph(node.name, settings))
-        edit(scratch, node.name)
+        copied = Graph(node.name, settings)
+        scratch.project.root.children = [copied, *window.project.root.children]
+        edit(scratch, copied.id)
 
     push_settings(window, node, text, on_copy)
     return {"status": "ok"}
@@ -116,8 +117,10 @@ def add_data(window, columns, name=None, units=None, roles=None):
     return {"book": book.id}
 
 
-def make_graph(window, book, y, x=None, kind="line", name=None, sheet=None):
-    graph_id = _on_project(window).plot(book, x, y, kind=kind, name=name, sheet=sheet)
+def make_graph(window, book, y=None, x=None, kind="line", name=None, sheet=None, z=None, label=None, yerr=None,
+               options=None):
+    graph_id = _on_project(window).plot(book, x, y, kind=kind, name=name, sheet=sheet, z=z, label=label, yerr=yerr,
+                                        options=options)
     # The background mode put the graph into the tree itself. It goes in again as a step Undo can take back.
     graph, folder = _take(window.project.root, graph_id)
     window.push_add_nodes([graph], f"Plot {graph.name}", folder=folder)
@@ -133,6 +136,27 @@ def set_axis(window, graph, axis, minimum=None, maximum=None, log=None, title=No
 
 def set_title(window, graph, text):
     return _edit_graph(window, graph, "Set title", lambda session, name: session.set_title(name, text))
+
+
+def get_format(window, graph):
+    return _on_project(window).get_format(graph)
+
+
+def set_format(window, graph, changes):
+    return _edit_graph(window, graph, "Format graph", lambda session, name: session.set_format(name, changes))
+
+
+def list_analyses(window, query=""):
+    return headless.Session.list_analyses(query)
+
+
+def run_analysis(window, analysis, item=None, inputs=None, params=None, sheet=None, series=None, update=None):
+    session = _on_project(window)
+    session._window = window
+    result = session.run_analysis(analysis, item, inputs=inputs, params=params, sheet=sheet, series=series,
+                                  update=update)
+    # The numbers stay on the page, like the cell values.
+    return {key: result[key] for key in ("analysis", "sheet", "columns", "graph", "book") if key in result}
 
 
 def open_item(window, item):
@@ -159,7 +183,8 @@ TOOLS = {
     "project_summary": (project_summary, False,
                         "Books (id, name, sheets, columns with unit, role and length), graphs (id, name, series), "
                         "the file path, unsaved_changes, and 'current': what is open and selected in the window."),
-    "plot_kinds": (plot_kinds, False, "The graph kinds make_graph accepts: kind, label, y_columns."),
+    "plot_kinds": (plot_kinds, False, "The graph kinds make_graph accepts: kind, label, category, the columns it needs, "
+                                      "and its options with the default and the allowed values."),
     "add_data": (add_data, True,
                  "Add a book with one sheet and open it. columns: {column name: list of numbers}, in sheet order "
                  "(null is an empty cell; a list with text stays text). The first column is X and the others are "
@@ -169,8 +194,11 @@ TOOLS = {
                  "units: {Stress: 'MPa'}}."),
     "make_graph": (make_graph, True,
                    "Plot column(s) y (a name or a list of names) against column x of a book, and open the graph. "
-                   "Without x the sheet's X column is used. kind comes from plot_kinds (default 'line'). sheet is "
-                   "a sheet name (default: the first). Returns {graph: id}. "
+                   "Without x the sheet's X column is used. kind comes from plot_kinds (default 'line'), which says "
+                   "what columns it needs. yerr pairs with y in order. z is the height or color of a contour, "
+                   "heatmap or 3D kind, and label a text column. options are those of the kind, or for a kind of "
+                   "series the series keys of set_format. sheet is a sheet name (default: the first). "
+                   "Returns {graph: id}. "
                    "Example: {book: 'Tensile', x: 'Strain', y: 'Stress', kind: 'scatter'}."),
     "set_axis": (set_axis, True,
                  "Change one axis of a graph. axis: 'x' or 'y' (also 'top', 'right'). A range needs both minimum "
@@ -178,6 +206,24 @@ TOOLS = {
                  "hides it. Arguments left out stay as they are. "
                  "Example: {graph: 'Graph 1', axis: 'y', minimum: 0, maximum: 400, title: 'Stress (MPa)'}."),
     "set_title": (set_title, True, "Put a title above the plot of a graph. An empty text removes it."),
+    "get_format": (get_format, False,
+                   "The look of a graph with every value, in the shape set_format takes: page, frame, text, ticks, "
+                   "legend, axes, series, all_series, annotations, options."),
+    "set_format": (set_format, True,
+                   "Change the look of a graph. changes has the shape of get_format with only the values that "
+                   "change. A series is named by its position ('0' is the first), name or Y column. null puts a "
+                   "value back to automatic, or removes a whole series or annotation. "
+                   "Example: {graph: 'Graph 1', changes: {series: {'0': {color: '#C0392B'}}, "
+                   "axes: {x: {grid_major: true}}}}."),
+    "list_analyses": (list_analyses, False,
+                      "The analyses run_analysis accepts: id, title, menu. query is an id or words of the title, and "
+                      "adds the inputs and the parameters with their defaults."),
+    "run_analysis": (run_analysis, True,
+                     "Run an analysis on a book, or on a series of a graph, and open the result, as Apply does in the "
+                     "ANALYSIS panel. item is the book or graph. inputs: {input key: column name or a list}; params: "
+                     "{parameter key: value}; what is left out takes the default. update names an analysis that ran "
+                     "before on this item, to run it again. Returns the names of what it added; read the numbers on "
+                     "the page. Example: {analysis: 'fit.linear', item: 'Graph 1'}."),
     "open_item": (open_item, True, "Make a book or a graph the current tab, so the page shows it."),
     "list_commands": (list_commands, False,
                       "The commands run_commands accepts: command, label, description, enabled (in what is "

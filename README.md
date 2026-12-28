@@ -57,7 +57,7 @@ xyplane-cli.exe --background --python job.py --save tensile.xyp --export tensile
 
 `--save` and `--export` do not replace an existing file unless you add `--overwrite`. The exit code is 0 for success, 1 for an error while running and 2 for a wrong argument.
 
-**MCP server for AI chat** (`xyplane-cli.exe --mcp`) lets Claude, Antigravity and other MCP clients build data, graphs and projects without a window. `show_graph` returns the picture to the chat. A relative path means a file under `Documents\XYplane`, and a file is replaced only with `overwrite=true`. The `app_*` tools control a running XYplane window; turn on its server in `File > Settings`, External MCP, and approve each change on the card in the window.
+**MCP server for AI chat** (`xyplane-cli.exe --mcp`) lets Claude, Antigravity and other MCP clients build data, graphs, analyses, boards and projects without a window. `list_analyses` and `plot_kinds` tell the client what each analysis and graph kind needs. `show_graph` returns the picture to the chat. A relative path means a file under `Documents\XYplane`, and a file is replaced only with `overwrite=true`. The `app_*` tools control a running XYplane window; turn on its server in `File > Settings`, External MCP, and approve each change on the card in the window.
 
 Claude desktop app (`claude_desktop_config.json`) and Antigravity (`mcp_config.json`):
 
@@ -80,7 +80,7 @@ claude mcp add xyplane -- "C:\Users\<you>\AppData\Local\Programs\XYplane\xyplane
 
 ## Claude skill
 
-The skill lets Claude draw XYplane graphs in an online chat, with nothing to install on your computer. Claude runs XYplane without a window and returns an image and a `.xyp` project.
+The skill lets Claude draw XYplane graphs in an online chat, with nothing to install on your computer. Claude runs XYplane without a window and returns an image and a `.xyp` project. It can use every graph kind, every analysis and multi-graph boards.
 
 1. Download [`xyplane-skill.zip`](https://bokchoichalie.github.io/XYplane/skill/xyplane-skill.zip). Do not unzip it.
 2. On claude.ai, turn on **Create and edit files** (also named **Code execution and file creation**) in `Settings > Capabilities`. Turn on the internet access setting below it too, because the skill downloads Qt from PyPI.

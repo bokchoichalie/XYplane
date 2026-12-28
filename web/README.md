@@ -92,8 +92,8 @@ await xyplane.call("set_title", { graph, text: "Tensile test" });
 
 | Tool | Work |
 |---|---|
-| `project_summary`, `plot_kinds` | Read the books, columns (name, unit, role, length), graphs and what is current. No tool returns cell values. |
-| `add_data`, `make_graph`, `set_axis`, `set_title`, `open_item` | Change the open project. Each call is one Undo step. The checks and error texts are those of the background mode (`xyplane/headless.py`). |
+| `project_summary`, `plot_kinds`, `list_analyses`, `get_format` | Read the books, columns (name, unit, role, length), graphs and what is current; the graph kinds and analyses with what each needs; the look of a graph. No tool returns cell values. |
+| `add_data`, `make_graph`, `set_axis`, `set_title`, `set_format`, `run_analysis`, `open_item` | Change the open project. Each call is one Undo step. The checks and error texts are those of the background mode (`xyplane/headless.py`). |
 | `list_commands`, `run_commands`, `approval_status` | The commands an outside MCP client has on the desktop. A command that writes or deletes (save, export, delete, open, new) waits for the approval card in the window. |
 
 A call answers `{error}` when it is wrong and `{status: "busy"}` while a dialog or a menu is open. The page

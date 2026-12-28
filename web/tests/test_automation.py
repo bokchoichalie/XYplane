@@ -34,7 +34,8 @@ def test_help_lists_the_tools_with_their_arguments(window):
     described = call("help")
     tools = {tool["name"]: tool for tool in described["tools"]}
     assert set(tools) == set(automation.TOOLS)
-    assert tools["make_graph"]["arguments"] == ["book", "y", "x?", "kind?", "name?", "sheet?"]
+    assert tools["make_graph"]["arguments"] == [
+        "book", "y?", "x?", "kind?", "name?", "sheet?", "z?", "label?", "yerr?", "options?"]
     assert all(tool["description"] for tool in tools.values())
 
 
@@ -85,12 +86,42 @@ def test_set_axis_and_set_title_change_the_graph_as_undo_steps(window, themed):
     assert "y_range" not in graph.settings.get("layers", [{}])[0]
 
 
+def test_kinds_format_and_analyses_work_on_the_open_window(window, themed):
+    call("add_data", name="Map", columns={"X": [0, 1, 2, 0, 1, 2], "Y": [0, 0, 0, 1, 1, 1], "H": [1, 2, 3, 2, 3, 5]},
+         roles={"H": "Z"})
+    drawn = call("make_graph", book="Map", x="X", y="Y", z="H", kind="contour")["graph"]
+    assert call("get_format", graph=drawn)["kind"] == "contour"
+    call("add_data", **DATA)
+    graph_id = call("make_graph", book="Tensile", x="Strain", y="Stress", kind="scatter")["graph"]
+    before = window.undo_stack.index()
+    changes = {"series": {"0": {"color": "#C0392B", "size_by": "Stress"}}}
+    assert call("set_format", graph=graph_id, changes=changes) == {"status": "ok"}
+    assert window.undo_stack.index() == before + 1
+    assert graph_node(window, graph_id).settings["series"][0]["style"]["color"] == "#C0392B"
+    assert "color must be a color" in call("set_format", graph=graph_id,
+                                           changes={"series": {"0": {"color": "x"}}})["error"]
+    detail, = call("list_analyses", query="fit.linear")
+    assert [i["key"] for i in detail["inputs"]] == ["x", "y"]
+    result = call("run_analysis", analysis="fit.linear", item=graph_id)
+    assert result["analysis"] == "Linear Fit 1" and "table" not in result
+    assert result["graph"] in [g["id"] for g in call("project_summary")["graphs"]]
+    window.undo_stack.undo()
+    assert result["graph"] not in [g["id"] for g in call("project_summary")["graphs"]]
+    fitted = call("run_analysis", analysis="fit.poly", item="Tensile", inputs={"x": "Strain", "y": "Stress"})
+    before = window.undo_stack.index()
+    again = call("run_analysis", analysis="fit.poly", item="Tensile", params={"order": 1}, update=fitted["analysis"])
+    assert again["sheet"] == fitted["sheet"] and window.undo_stack.index() == before + 1
+    assert "has no input 'q'" in call("run_analysis", analysis="fit.poly", item="Tensile", inputs={"q": "x"})["error"]
+    assert window.undo_stack.index() == before + 1
+
+
 def test_a_wrong_call_says_what_to_fix_and_changes_nothing(window):
     call("add_data", **DATA)
     graph_id = call("make_graph", book="Tensile", y="Stress")["graph"]
     before = window.undo_stack.index()
     assert "Unknown tool 'draw'" in call("draw")["error"]
-    assert "Wrong arguments for 'make_graph'" in call("make_graph", book="Tensile")["error"]
+    assert "Wrong arguments for 'make_graph'" in call("make_graph", y="Stress")["error"]
+    assert "y must name" in call("make_graph", book="Tensile")["error"]
     assert "No book 'Missing'" in call("make_graph", book="Missing", y="Stress")["error"]
     assert "No column 'Force'" in call("make_graph", book="Tensile", y="Force")["error"]
     assert "Invalid range" in call("set_axis", graph=graph_id, axis="y", minimum=5, maximum=1)["error"]

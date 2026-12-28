@@ -39,6 +39,15 @@ SERIES_KIND = {"double-y": "line+symbol", "multi-y": "line", "panels": "line", "
 MIN_Y_COLUMNS = {"double-y": 2, "multi-y": 3, "panels": 2, "stacked-panels": 2, "offset-lines": 2, "waterfall": 2,
                  "marginal": 1}
 _COLUMN_WORDS = {1: "a", 2: "two", 3: "three"}
+# The options of each layout kind with their defaults (None is automatic), and the rows with the allowed values,
+# in the form of the rows of `xyplane.plot.kinds`.
+OPTIONS = {"panels": {"cols": None, "gap_mm": GAP_MM["panels"]},
+           "stacked-panels": {"gap_mm": GAP_MM["stacked-panels"], "share_x": True},
+           "marginal": {"bins": None, "ratio": MARGINAL_RATIO, "gap_mm": GAP_MM["marginal"]},
+           "offset-lines": {"x_offset": None, "y_offset": None}, "waterfall": {"x_offset": None, "y_offset": None}}
+OPTION_ROWS = (("num", "cols", "Columns", 1, MAX_LAYERS), ("num", "gap_mm", "Gap", 0.0, 200.0),
+               ("check", "share_x", "Share X"), ("num", "bins", "Bins", 1, 200), ("num", "ratio", "Ratio", 0.05, 0.5),
+               ("num", "x_offset", "X offset", -1e12, 1e12), ("num", "y_offset", "Y offset", -1e12, 1e12))
 
 
 @dataclass(frozen=True)

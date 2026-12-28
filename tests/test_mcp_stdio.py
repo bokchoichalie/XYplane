@@ -4,6 +4,7 @@ import json
 import os
 import sys
 from contextlib import asynccontextmanager
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -123,6 +124,68 @@ def test_relative_paths_stay_inside_the_documents_folder(tmp_path, monkeypatch):
 def call_in_process(workspace, name, arguments):
     server = mcp_stdio.build_server(workspace)
     return asyncio.run(server.call_tool(name, arguments))
+
+
+def test_tools_reach_every_part_of_the_project(tmp_path, monkeypatch):
+    """The chat tools pass their arguments on as the background mode names them."""
+    monkeypatch.setenv("XYPLANE_MCP_HOME", str(tmp_path))
+    ws = mcp_stdio.Workspace()
+
+    def call(tool, **arguments):
+        result = call_in_process(ws, tool, arguments)
+        content, structured = result if isinstance(result, tuple) else (result, None)
+        return structured if structured is not None else content
+
+    try:
+        call("add_data", name="T", columns={"x": [1, 2, 3, 4, 5, 6], "y": [2.1, 3.9, 6.2, 8.0, 9.8, 12.1],
+                                            "e": [0.1] * 6, "z": [1, 4, 2, 5, 3, 6]}, roles={"e": "YErr", "z": "Z"})
+        call("make_graph", book="T", x="x", y="y", kind="scatter", yerr="e", name="G", options={"marker": "circle"})
+        call("make_graph", book="T", y="y", kind="histogram", name="H", options={"bins": 3})
+        call("add_series", graph="G", book="T", y="z", kind="line")
+        call("set_format", graph="G", changes={"series": {"0": {"color": "#C0392B"}}, "axes": {"x": {"step": 1}}})
+        look = call("get_format", graph="G")
+        assert look["series"][0]["color"] == "#C0392B" and look["axes"]["x"]["step"] == 1
+        named = call("annotate", graph="G", kind="text", x=2, y=8, values={"text": "Note"})["annotation"]
+        call("set_format", graph="G", changes={"annotations": {named: None}})
+        call("copy_format", source="G", targets=["H"])
+
+        assert any(a["id"] == "fit.linear" for a in call("list_analyses")["result"])
+        fit = call("run_analysis", analysis="fit.linear", item="G", series="0")
+        assert fit["table"] and fit["graph"]
+        again = call("run_analysis", analysis="fit.linear", item="T", inputs={"x": "x", "y": "z"}, place="sheet",
+                     sheet_name="Line")
+        assert again["sheet"] == "Line"
+        call("delete_analysis", item="T", name=again["analysis"])
+        with pytest.raises(Exception, match="Unknown analysis"):
+            call("run_analysis", analysis="fit.none", item="T")
+
+        call("set_column", book="T", column="double", formula="y * 2", unit="MPa")
+        assert call("read_data", book="T", columns="double", count=1)["columns"][0]["values"] == [4.2]
+        call("edit_rows", book="T", insert_at=0)
+        call("edit_rows", book="T", delete=[0])
+        call("delete_columns", book="T", columns=["double"])
+        call("add_sheet", book="T", columns={"p": [1]}, name="More")
+        call("rename_item", item="T", name="Extra", sheet="More")
+        call("delete_item", item="T", sheet="Extra")
+        design = call("run_analysis", analysis="doe.full", params={"factors": 2})["book"]
+        call("change_design", book=design, center_points=1, randomize=True, seed=1)
+
+        board = call("make_board", graphs=["G", "H"], columns=2, width_mm=90, letters=True)["board"]
+        call("set_board", board=board, gap_mm=1)
+        assert base64.b64decode(call("show_graph", graph=board, dpi=40)[0].data).startswith(PNG)
+        note = call("write_note", text="One")["note"]
+        call("write_note", text="Two", note=note)
+        assert call("read_note", note=note)["text"] == "Two"
+        folder = call("add_folder", name="Old")["folder"]
+        call("move_item", item=note, folder=folder)
+        call("duplicate_item", item="G", name="G2")
+        call("delete_item", item="G2")
+        assert Path(call("export_data", book="T", path="t.csv")["path"]).is_file()
+        assert Path(call("export_graph", graph=board, path="b.png", dpi=40, transparent=True)["path"]).is_file()
+        back = call("import_data", path="t.csv", name="Back", header=2)["book"]
+        assert back in [b["id"] for b in call("project_summary")["books"]]
+    finally:
+        ws.close()
 
 
 def test_open_in_app_builds_a_detached_command_without_the_offscreen_variables(tmp_path, monkeypatch):

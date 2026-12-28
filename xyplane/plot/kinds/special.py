@@ -653,27 +653,30 @@ _section = kinds.properties_section
 
 kinds.register(kinds.PlotKind(
     "polar", "Needs a Y column.", _polar_inputs, _polar_prepare, _draw_polar, axes="none", legend=True,
-    options=dict(POLAR_OPTIONS), hit=_disc_hit(0.0), sections=_section("Polar", POLAR_OPTIONS, POLAR_ROWS)))
+    options=dict(POLAR_OPTIONS), hit=_disc_hit(0.0), sections=_section("Polar", POLAR_OPTIONS, POLAR_ROWS),
+    rows=POLAR_ROWS))
 
 kinds.register(kinds.PlotKind(
     "polar-contour", "Needs numeric X, Y and Z columns.", lambda c: _by_roles(c, ("X", "Y", "Z")),
     _polar_contour_prepare, _draw_polar_contour, axes="none", options=dict(POLAR_CONTOUR_OPTIONS),
     hit=_disc_hit(KEY_STRIP),
-    sections=_section("Polar Contour", POLAR_CONTOUR_OPTIONS, POLAR_CONTOUR_ROWS)))
+    sections=_section("Polar Contour", POLAR_CONTOUR_OPTIONS, POLAR_CONTOUR_ROWS), rows=POLAR_CONTOUR_ROWS))
 
 kinds.register(kinds.PlotKind(
     "smith", "Needs two Y columns.", _smith_inputs, _smith_prepare, _draw_smith, axes="none",
-    options=dict(SMITH_OPTIONS), hit=_disc_hit(0.0), sections=_section("Smith Chart", SMITH_OPTIONS, SMITH_ROWS)))
+    options=dict(SMITH_OPTIONS), hit=_disc_hit(0.0), sections=_section("Smith Chart", SMITH_OPTIONS, SMITH_ROWS),
+    rows=SMITH_ROWS))
 
 kinds.register(kinds.PlotKind(
     "ternary", "Needs three numeric columns.", _ternary_inputs, _ternary_prepare, _draw_ternary, axes="none",
-    options=dict(TERNARY_OPTIONS), hit=_ternary_hit(0.0), sections=_section("Ternary", TERNARY_OPTIONS, TERNARY_ROWS)))
+    options=dict(TERNARY_OPTIONS), hit=_ternary_hit(0.0), sections=_section("Ternary", TERNARY_OPTIONS, TERNARY_ROWS),
+    rows=TERNARY_ROWS))
 
 kinds.register(kinds.PlotKind(
     "ternary-contour", "Needs three component columns and a Z column.", _ternary_contour_inputs,
     _ternary_contour_prepare, _draw_ternary_contour, axes="none", options=dict(TERNARY_OPTIONS),
-    hit=_ternary_hit(KEY_STRIP), sections=_section("Ternary Contour", TERNARY_OPTIONS, TERNARY_ROWS)))
+    hit=_ternary_hit(KEY_STRIP), sections=_section("Ternary Contour", TERNARY_OPTIONS, TERNARY_ROWS), rows=TERNARY_ROWS))
 
 kinds.register(kinds.PlotKind(
     "vector", "Needs angle and length columns.", _vector_inputs, _vector_prepare, _draw_vector,
-    options=dict(VECTOR_OPTIONS), sections=_section("Vector", VECTOR_OPTIONS, VECTOR_ROWS)))
+    options=dict(VECTOR_OPTIONS), sections=_section("Vector", VECTOR_OPTIONS, VECTOR_ROWS), rows=VECTOR_ROWS))

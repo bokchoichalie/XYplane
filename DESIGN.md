@@ -474,10 +474,14 @@
   - 자동 시작: Settings의 External MCP 창에 "Start the MCP server when XYplane starts"를 둔다. 기본은 꺼짐이다(`prefs.mcp_autostart`).
   - 주소 파일: 서버가 켜지면 `%LOCALAPPDATA%\XYplane\mcp.json`에 `url`, `token`, `pid`를 쓴다(`xyplane/mcp_address.py`). 서버가 멈추면 지운다. 자기 pid가 쓴 파일만 지운다. pid가 죽었으면 없는 것으로 읽는다. 창이 여러 개면 먼저 켠 창의 주소가 남는다.
   - stdio MCP 서버(`python -m xyplane --mcp`, `xyplane/mcp_stdio.py`): 창 없이 AI 채팅이 파일로 일한다. 도구는 두 묶음이다.
-    - 파일 도구(add_data, import_data, make_graph, set_axis, set_title, show_graph, export_graph, save_project, open_in_app 등): 승인 카드가 없다. 사용자가 AI 클라이언트에 이 서버를 직접 등록했고, 도구는 파일과 메모리 프로젝트만 건드린다. 덮어쓰기는 `overwrite=true`를 명시해야 한다. 상대 경로는 `Documents\XYplane` 아래로 제한한다. show_graph는 PNG를 채팅에 돌려준다.
+    - 파일 도구(add_data, import_data, make_graph, set_format, run_analysis, make_board, show_graph, export_graph, save_project, open_in_app 등): `headless.Session`의 기능을 모두 내보낸다. 승인 카드가 없다. 사용자가 AI 클라이언트에 이 서버를 직접 등록했고, 도구는 파일과 메모리 프로젝트만 건드린다. 덮어쓰기는 `overwrite=true`를 명시해야 한다. 상대 경로는 `Documents\XYplane` 아래로 제한한다. show_graph는 PNG를 채팅에 돌려준다.
     - 앱 연결 도구(app_*): 실행 중인 창의 External MCP 서버로 전달한다. 바꾸는 명령은 창의 승인 카드를 그대로 거친다. 서버가 꺼져 있으면 켜는 방법을 알려 준다.
   - 백그라운드 모드(`python -m xyplane --background [file] [--python job.py] [--save] [--export] [--overwrite]`, `xyplane/headless.py`): 승인 카드가 없다. 사용자가 스크립트를 직접 실행하기 때문이다. 종료 코드는 0 성공, 1 실행 오류, 2 인자 오류다. `--save`와 `--export`는 `--overwrite` 없이 기존 파일을 덮어쓰지 않는다.
   - 헤드리스 세션(`headless.Session`)은 숨은 MainWindow를 만들고 같은 모델 함수를 쓴다. 헤드리스 전용 계산 경로를 따로 두지 않는다. 그래서 창과 결과가 같다.
+    - 그래프 종류는 Plot 창의 목록(`picker.PLOT_TYPES`)에서, 분석은 분석 목록(`analysis_ops.OPS`)에서 읽는다. 새 종류나 분석을 목록에 더하면 세션, stdio MCP, Claude 스킬에서도 바로 쓴다.
+    - 서식은 `xyplane/plot/formatting.py`가 이름과 값으로 읽고 바꾼다. 값의 범위는 Properties 패널과 같다. 값 하나가 틀리면 아무것도 바꾸지 않고, 맞는 이름과 값을 오류 문구에 적는다.
+    - 그래프가 쓰는 데이터를 지우려면 `force`를 명시해야 한다. 세션의 변경에는 Undo가 없다.
+    - 창에서만 쓰는 기능: 마우스 도구, 확대, 탭, 설정, 보드의 Free 배치와 메모 카드.
   - 가비지 수집(`xyplane/guigc.py`): 자동 수집을 끄고, 화면 스레드가 1초마다 필요한 만큼 수집한다. 작업 스레드에서 수집이 돌면 Qt 객체를 그 스레드에서 지워 프로그램이 죽을 수 있기 때문이다. stdio MCP 서버는 이벤트 루프가 없으므로 도구 호출을 시작할 때 수집한다. 작업 스레드가 신호를 보내는 QObject는 `background.keep_on_gui_thread`로 등록한다.
   - Qt 객체는 만든 스레드에서만 쓴다. QApplication은 하나, GUI 스레드는 메인 스레드 하나다. stdio 서버의 동기 도구는 메인 스레드에서 돌고, app_* 도구는 Qt를 만지지 않는 async 함수다.
   - Claude 스킬(시제품, `skill/xyplane`): 온라인 Claude의 Linux 실행 공간에서 `--background`로 그래프와 `.xyp`를 만든다. 프로그램 코드는 고치지 않고 그대로 넣는다. claude.ai가 ZIP 속 파일을 200개까지만 받으므로 창에서만 쓰는 아이콘은 뺀다. PySide6는 실행할 때 PyPI에서 받는다. 글꼴(Liberation Sans, NanumGothic)은 스킬에 넣는다. `python tools/build_skill.py`가 홈페이지에서 받는 `docs/skill/xyplane-skill.zip`을 만든다. `xyplane/`이나 `skill/`을 고쳐 공개할 때 다시 만든다.
@@ -580,9 +584,9 @@
 - 입력기(한글 등)로 셀에 바로 치면 셀 편집기가 열린다. 조합이 끊기지 않게, 키를 받는 숨은 입력 칸이 편집기 자리에서 편집기 역할을 한다.
 - 스크립트 인터페이스: 브라우저 탭을 조종하는 도구(브라우저 도구를 쓰는 AI 등)가 `window.xyplane`으로 열린 창을 다룬다. `await xyplane.help()`가 도구 목록을 주고, `await xyplane.call(name, args)`가 하나를 실행한다. 결과는 JSON이다.
   - 화면을 canvas에 그리므로 페이지에 읽을 글자가 거의 없다. 그래서 인터페이스가 있다는 안내를 페이지의 글자와 접근성 트리에 둔다(`index.html`의 `#scripts`).
-  - 데이터와 그래프 도구(`add_data`, `make_graph`, `set_axis`, `set_title`, `open_item`)는 백그라운드 모드(`xyplane/headless.py`)의 검사와 오류 문구를 쓴다. 변경 하나가 Undo 한 단계다.
+  - 데이터와 그래프 도구(`add_data`, `make_graph`, `set_axis`, `set_title`, `get_format`, `set_format`, `run_analysis`, `open_item`)는 백그라운드 모드(`xyplane/headless.py`)의 검사와 오류 문구를 쓴다. 변경 하나가 Undo 한 단계다.
   - 명령 도구(`list_commands`, `run_commands`, `approval_status`)는 데스크톱에서 외부 MCP 클라이언트가 가는 길을 그대로 간다. 저장, 내보내기, 삭제, 열기, 새 프로젝트는 창의 승인 카드를 기다린다.
-  - 셀 값을 돌려주는 도구는 없다. 대화상자나 메뉴가 열려 있으면 변경 도구는 `{status: "busy"}`를 준다.
+  - 셀 값을 돌려주는 도구는 없다. 분석 도구도 결과 숫자 대신 추가한 항목의 이름만 준다. 대화상자나 메뉴가 열려 있으면 변경 도구는 `{status: "busy"}`를 준다.
   - 코드는 `web/py/xyweb/automation.py`와 `web/js/main.js`에 있다.
 - 복구 백업은 방문 사이에 남는다. 페이지가 프로그램의 복구 폴더 파일을 브라우저의 IndexedDB에 보관한다(`web/js/keep.js`, `web/py/xyweb/keep.py`). 저장하지 않은 작업이 있는 탭을 닫거나 새로 고치면, 다음 방문 때 프로그램이 Recover / Discard / Later를 묻는다.
   - 열려 있는 탭의 백업은 그 탭의 것이다(Web Lock으로 표시한다). 두 번째 탭은 그 백업을 묻지 않는다.

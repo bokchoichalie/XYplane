@@ -9,4 +9,6 @@ shift
 # A sandbox can lack Arial and Korean letters, so the skill brings its own fonts.
 export FONTCONFIG_FILE="$here/fonts/fonts.conf"
 export PYTHONPATH="$here/app${PYTHONPATH:+:$PYTHONPATH}" PYTHONDONTWRITEBYTECODE=1
+# The skill leaves out the icons of the window, and Qt would warn about each one.
+export QT_LOGGING_RULES="qt.svg.warning=false"
 exec "$home/venv/bin/python" -m xyplane --background --python "$script" -- "$@"

@@ -555,7 +555,7 @@ def _draw_kde(p, scene, geometry):
 
 def _register(kind, needs, inputs, prepare, draw, options, rows, title, legend=False):
     kinds.register(kinds.PlotKind(kind, needs, inputs, prepare, draw, legend=legend, options=dict(options),
-                                  sections=kinds.properties_section(title, options, rows)))
+                                  sections=kinds.properties_section(title, options, rows), rows=rows))
 
 
 def _no_draw(p, scene, geometry):
