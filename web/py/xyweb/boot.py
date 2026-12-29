@@ -103,6 +103,9 @@ def main(settings_json, width, height, dpr, kept_json="[]"):
     gui.raise_errors = False
     sys.argv = ["xyplane"]
     from xyplane import app
+
+    from . import patches
+    patches.add_homepage_item()
     code = app.main()
     host.post({"t": "fatal", "text": CLOSED_TEXT, "details": CLOSED_DETAILS})
     return code

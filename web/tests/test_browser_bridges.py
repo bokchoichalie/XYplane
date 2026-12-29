@@ -60,3 +60,22 @@ def test_a_web_address_still_opens_in_a_tab(session):
     assert QDesktopServices.openUrl(QUrl("https://example.org/"))
     session.pump()
     assert [c["url"] for c in commands(session, "open-url")] == ["https://example.org/"]
+
+
+def test_the_menu_bar_leads_back_to_the_homepage(themed, tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    from PySide6.QtWidgets import QMenuBar
+    from xyplane.app import build_window
+    from xyplane.ui.mainwindow import MainWindow
+    monkeypatch.setattr(MainWindow, "_build_menus", MainWindow._build_menus)
+    patches.add_homepage_item()
+    window = build_window(autostart_mcp=False)
+    window.resize(1280, 800)
+    window.show()
+    themed.pump()
+    bar = window.menuWidget().findChild(QMenuBar)
+    assert [a.text() for a in bar.actions()][-2:] == ["Help", "Go to homepage"]
+    center = bar.mapToGlobal(bar.actionGeometry(bar.actions()[-1]).center())
+    themed.click(center.x(), center.y())
+    themed.pump()
+    assert [c["url"] for c in commands(themed, "open-url")] == [patches.HOMEPAGE_URL]

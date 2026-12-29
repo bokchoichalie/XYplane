@@ -10,6 +10,7 @@ import types
 import zipfile
 
 DESKTOP_ONLY = "This needs the desktop version of XYplane."
+HOMEPAGE_URL = "https://bokchoichalie.github.io/XYplane/"
 
 
 def _of_application(thread):
@@ -160,6 +161,24 @@ def _desktop():
     open_url_or_folder._xy_bridge = True
     _gui.QDesktopServices.openUrl = staticmethod(open_url_or_folder)
     _core.QProcess.startDetached = staticmethod(start_detached)
+
+
+def add_homepage_item():
+    """The menu bar gets a way back to the web site after Help. The site opens in a new tab: the work in this
+    one stays."""
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QDesktopServices
+    from PySide6.QtWidgets import QMenuBar
+    from xyplane.ui.mainwindow import MainWindow
+
+    build_menus = MainWindow._build_menus
+
+    def build_menus_with_homepage(window):
+        build_menus(window)
+        action = window.menuWidget().findChild(QMenuBar).addAction("Go to homepage")
+        action.triggered.connect(lambda _=False: QDesktopServices.openUrl(QUrl(HOMEPAGE_URL)))
+
+    MainWindow._build_menus = build_menus_with_homepage
 
 
 def install(force=False):
