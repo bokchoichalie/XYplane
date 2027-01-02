@@ -141,8 +141,8 @@ TEXT = {
         "XYplane 열기",
     "Windows 10 and 11":
         "Windows 10과 11",
-    "Works offline. Version 0.5.3, 64-bit.":
-        "인터넷이 안 되는 실험실 컴퓨터에서도 쓸 수 있습니다. 버전 0.5.3, 64비트.",
+    "Works offline. Version 0.5.4, 64-bit.":
+        "인터넷이 안 되는 실험실 컴퓨터에서도 쓸 수 있습니다. 버전 0.5.4, 64비트.",
     "Download installer":
         "설치 파일 내려받기",
     "Portable ZIP":

@@ -6,14 +6,26 @@ All notable changes to XYplane are documented in this file.
 
 ### Added
 - macOS app for Apple Silicon (macOS 15 or later) as a disk image. It opens `.xyp` files from Finder and has `xyplane-cli` inside for `--background` and `--mcp`. The Assistant keeps an API key for the current session only.
+
+## [0.5.4] - 2027-01-02
+
+### Added
+- The color panel has a honeycomb of 127 colors and a hex field. An eyedropper picks a color anywhere on the screen, also in other programs.
+- Statistical graphs: a color for each element, and color sets for all of them (`Plot frame ▸ Colors`).
+- Graphs that color by height, such as contour, heatmap and surface: seven color scales, each of which can be reversed (`Plot frame ▸ Color scale`).
+- Axis titles, legend text, legend frame and background, error bars, column borders and symbols take any color.
+- Browser version at https://bokchoichalie.github.io/XYplane/app/, which needs no installation.
 - Claude skill (`docs/skill/xyplane-skill.zip`): Claude draws XYplane graphs in an online chat and returns an image and a `.xyp` project.
 - The background mode (`xy`), the stdio MCP server and the Claude skill reach the rest of the program: every graph kind with its options, the whole look of a graph, annotations, all analyses, multi-graph boards, sheets, columns and formulas, design tables, notes, folders, `.opju` import and data export.
 - The script interface of the browser version draws every graph kind, changes the look of a graph and runs analyses.
 
 ### Changed
 - `plot_kinds` returns `category`, `needs` and `options` in place of `y_columns`.
+- A symbol color that you set stays when you change the color of its series.
+- The selection mark of a series lies behind its curve, so the curve shows its own color while it is selected.
 
 ### Fixed
+- The installed and portable program lacked 16 graph kinds: box plot, grouped box plot, violin, histogram, strip plot, interval plot, Q-Q plot, control chart, 2D density, parallel coordinates, polar, polar contour, ternary, ternary contour, Smith chart and 2D vector. The source and the browser version had them.
 - A nonlinear or global fit whose parameters cannot be told apart (such as `b` and `c` in `a + b*c*x`) could be reported without a warning. The fit now says that it is ill-conditioned. Fitted values do not change.
 
 ## [0.5.3] - 2026-12-22

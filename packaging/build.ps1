@@ -34,6 +34,14 @@ foreach ($name in "XYplane.exe", "xyplane-cli.exe") {
     Sign-File (Join-Path $appDir $name)
 }
 
+# A module that PyInstaller missed shows only in the built program, so its graph kinds must equal those of the source.
+$job = Join-Path $PSScriptRoot "smoke_kinds.py"
+Push-Location $root
+$wanted = "$(& $python -m xyplane --background --python $job)"
+$built = "$(& (Join-Path $appDir "xyplane-cli.exe") --background --python $job)"
+Pop-Location
+if (-not $wanted -or $built -ne $wanted) { throw "The built program lacks graph kinds.`nSource: $wanted`nBuilt: $built" }
+
 # License files go beside the exe so users see them without opening _internal.
 & $python (Join-Path $root "tools\third_party_notices.py")
 if ($LASTEXITCODE -ne 0) { throw "third_party_notices.py failed" }

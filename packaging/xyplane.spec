@@ -49,11 +49,15 @@ excludes = [
     "PySide6.QtWebChannel",
 ]
 
+# The graph kinds are imported by name while the app runs, so PyInstaller does not see them.
+kinds = [f"xyplane.plot.kinds.{path.stem}" for path in (ROOT / "xyplane" / "plot" / "kinds").glob("*.py")
+         if path.stem != "__init__"]
+
 a = Analysis(
     [str(ROOT / "xyplane" / "__main__.py")],
     pathex=[str(ROOT)],
     datas=datas,
-    hiddenimports=["openpyxl", "scipy.special._cdflib"],
+    hiddenimports=["openpyxl", "scipy.special._cdflib", *kinds],
     excludes=excludes,
 )
 pyz = PYZ(a.pure)
