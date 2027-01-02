@@ -9,7 +9,7 @@ os.environ.setdefault("QT_QPA_FONTDIR", "C:/Windows/Fonts")
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QRectF, QSize
+from PySide6.QtCore import QRectF, QSize, Qt
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -261,6 +261,32 @@ def test_line_series_highlight_covers_every_curve():
     graph = Graph("G", plot_settings(book, sheet, columns, "line_series"))
     scene = plot.build_scene(graph, Project(Folder("Project", [book])))
     assert len(scene.series_parts(0)) == 2 and scene.series_by_index(0) is scene.series_parts(0)[0]
+
+
+@pytest.mark.parametrize("kind", ["line", "scatter", "line+symbol", "column"])
+def test_selection_mark_leaves_the_series_color(kind):
+    book, sheet = make_book()
+    graph = Graph("G", plot_settings(book, sheet, [col(sheet, "A"), col(sheet, "B")], kind))
+    graph.settings["series"][0].setdefault("style", {}).update(color="#FF0000", linewidth=4.0, markersize=12.0)
+    scene = plot.build_scene(graph, Project(Folder("Project", [book])))
+
+    def image(**kwargs):
+        out = QImage(round(scene.page_w * 2), round(scene.page_h * 2), QImage.Format_RGB32)
+        out.fill(Qt.white)
+        p = QPainter(out)
+        plot.draw_scene(scene, p, QRectF(out.rect()), **kwargs)
+        p.end()
+        return out
+
+    def red(img):
+        return {(x, y) for x in range(0, img.width(), 2) for y in range(0, img.height(), 2)
+                if img.pixelColor(x, y).name() == "#ff0000"}
+
+    plain, marked = image(), image(selected=0)
+    assert marked != plain and image(selected=5) == plain
+    assert red(plain)
+    if kind != "column":
+        assert red(plain) <= red(marked)
 
 
 def test_plot_into_keeps_the_picker_options(window):

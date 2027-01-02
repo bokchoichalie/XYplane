@@ -1598,13 +1598,13 @@ def test_series_color_section_has_palette_and_free_picker(window):
     sec = props.section("Color")
     palette = sec.palette
     assert palette.color() == st.PALETTE[1]
-    assert set(palette.rows) == {"Default", "Rainbow", "Pastel", "Deep", "Grays", "Shades of this color"}
+    assert set(palette.rows) == {"Default", "Grays", "Shades of this color"}
     ed.set_value(("series", 1, "style", "marker_color"), "#999999", "Change symbol color")
-    palette.rows["Pastel"].pick(3)
-    assert graph.settings["series"][1]["style"] == {"color": palette.rows["Pastel"].colors()[3]}
-    assert ed.scene.series[1].style["marker_color"] == palette.rows["Pastel"].colors()[3]
-    palette.picker.hex.setText("#112233")
-    palette.picker.hex.textEdited.emit("#112233")
+    palette.rows["Default"].pick(3)
+    assert graph.settings["series"][1]["style"] == {"color": palette.rows["Default"].colors()[3]}
+    assert ed.scene.series[1].style["marker_color"] == palette.rows["Default"].colors()[3]
+    palette.hex.setText("#112233")
+    palette.hex.textEdited.emit("#112233")
     assert graph.settings["series"][1]["style"]["color"] == "#112233"
     palette.picker.square.changed.emit(1.0, 1.0)
     assert graph.settings["series"][1]["style"]["color"] == QColor_name_of(palette.picker)

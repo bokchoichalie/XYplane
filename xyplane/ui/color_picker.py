@@ -1,13 +1,14 @@
-"""Color choosing parts for Properties: rows of preset colors, a honeycomb of fine steps, and the free picker
-(a saturation and brightness square, a hue bar and a hex field).
+"""Color choosing parts for Properties: the current color with a hex field, rows of preset colors, a honeycomb of
+fine steps, and the free picker (a saturation and brightness square and a hue bar).
 
 ColorPalette holds all of them for one color and is used inline in the Color sections. ColorButton opens
 ColorPalette without the free picker in its menu and the free picker (ColorPicker) in a kit.Popover."""
 
+import math
 import re
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QToolTip, QVBoxLayout, QWidget
 
 from xyplane.plot import settings as st
@@ -34,14 +35,24 @@ COLOR_PRESETS = (
     ("Grays", _twelve(lambda i: _hsl(0, 0.0, i / 12))),
 )
 
-HONEYCOMB_ROWS = (
-    ("#FFFFFF", "#F2F4F8", "#DCE3EC", "#B8C4D4", "#6E7F96"),
-    ("#FCE4E4", "#F7B2B2", "#F14040", "#C92A2A", "#7D1D1D", "#FFE8CC"),
-    ("#FFF3BF", "#FCC419", "#CC9900", "#FB6501", "#D9480F", "#8E8E00", "#7D4E4E"),
-    ("#E6FCF5", "#69DB7C", "#37AD6B", "#6FB802", "#2B8A3E", "#087F5B"),
-    ("#E7F5FF", "#74C0FC", "#00CBCC", "#6699CC", "#1A6FDF", "#1864AB", "#0B2242"),
-    ("#F3D9FA", "#DA77F2", "#B177DE", "#7950F2", "#4B308E"),
-)
+# The honeycomb has the colors of the other presets.
+PALETTE_PRESETS = ("Default", "Grays")
+
+HONEYCOMB_RINGS = 6
+RING_LIGHTNESS = (0.92, 0.83, 0.73, 0.62, 0.5, 0.34)
+
+
+def honeycomb_cells():
+    """(x, y, '#RRGGBB') of every cell, row by row. x and y count from the middle in cell widths."""
+    cells = []
+    for row in range(-HONEYCOMB_RINGS, HONEYCOMB_RINGS + 1):
+        for col in range(max(-HONEYCOMB_RINGS, -HONEYCOMB_RINGS - row), min(HONEYCOMB_RINGS, HONEYCOMB_RINGS - row) + 1):
+            ring = max(abs(row), abs(col), abs(row + col))
+            x, y = col + row / 2, row * math.sqrt(3) / 2
+            color = "#FFFFFF" if ring == 0 else _hsl(math.degrees(math.atan2(-y, x)), 0.55 + 0.06 * ring,
+                                                     RING_LIGHTNESS[ring - 1])
+            cells.append((x, y, color))
+    return cells
 
 
 def preset_colors(name):
@@ -142,26 +153,24 @@ class SwatchRow(QWidget):
 
 
 class Honeycomb(QWidget):
-    """Round cells in staggered rows, centered. A click picks a cell."""
+    """Hexagon cells around a white one. The angle sets the hue, and each ring outward is stronger, the last one dark.
+    A click picks a cell. The cells follow the width of the widget."""
 
     picked = Signal(str)
-    CELL = 18
-    GAP = 4
-    ROW_GAP = 3
+    MAX_WIDTH = 260
 
-    def __init__(self, rows=HONEYCOMB_ROWS, parent=None):
+    def __init__(self, parent=None):
         super().__init__(parent)
-        self._rows = [list(r) for r in rows]
+        self._cells = honeycomb_cells()
         self._current = ""
-        widest = max(len(r) for r in self._rows)
-        self.setFixedSize(widest * self.CELL + (widest - 1) * self.GAP,
-                          len(self._rows) * self.CELL + (len(self._rows) - 1) * self.ROW_GAP)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.setFixedHeight(self._height_for(self.MAX_WIDTH))
         self.setCursor(Qt.PointingHandCursor)
         self.setMouseTracking(True)
         self.setAccessibleName("Fine steps")
 
     def colors(self):
-        return [c for row in self._rows for c in row]
+        return [color for _, _, color in self._cells]
 
     def set_current(self, color):
         color = (color or "").upper()
@@ -169,16 +178,32 @@ class Honeycomb(QWidget):
             self._current = color
             self.update()
 
-    def cell_rect(self, row, col):
-        n = len(self._rows[row])
-        left = (self.width() - (n * self.CELL + (n - 1) * self.GAP)) / 2
-        return QRectF(left + col * (self.CELL + self.GAP), row * (self.CELL + self.ROW_GAP), self.CELL, self.CELL)
+    def _cell_width(self, width):
+        return (min(width, self.MAX_WIDTH) - 2) / (2 * HONEYCOMB_RINGS + 1)
+
+    def _height_for(self, width):
+        # Rows overlap by a quarter of a cell.
+        return math.ceil((3 * HONEYCOMB_RINGS + 2) * self._cell_width(width) / math.sqrt(3)) + 2
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.setFixedHeight(self._height_for(self.width()))
+
+    def cell_center(self, index):
+        x, y, _ = self._cells[index]
+        w = self._cell_width(self.width())
+        return QPointF(self.width() / 2 + x * w, self.height() / 2 + y * w)
+
+    def cell_shape(self, index):
+        center = self.cell_center(index)
+        r = self._cell_width(self.width()) / math.sqrt(3)
+        return QPolygonF([center + QPointF(r * math.sin(math.radians(60 * i)), -r * math.cos(math.radians(60 * i)))
+                          for i in range(6)])
 
     def color_at(self, pos):
-        for r, row in enumerate(self._rows):
-            for c, color in enumerate(row):
-                if self.cell_rect(r, c).contains(pos):
-                    return color
+        for i, (_, _, color) in enumerate(self._cells):
+            if self.cell_shape(i).containsPoint(pos, Qt.OddEvenFill):
+                return color
         return None
 
     def mouseReleaseEvent(self, event):
@@ -200,18 +225,23 @@ class Honeycomb(QWidget):
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        for r, row in enumerate(self._rows):
-            for c, color in enumerate(row):
-                rect = self.cell_rect(r, c)
-                p.setPen(QPen(QColor(0, 0, 0, 50), 1))
-                p.setBrush(QColor(color))
-                p.drawEllipse(rect.adjusted(0.5, 0.5, -0.5, -0.5))
-                if color.upper() == self._current:
-                    p.setBrush(Qt.NoBrush)
-                    p.setPen(QPen(QColor("#FFFFFF"), 2))
-                    p.drawEllipse(rect.adjusted(2, 2, -2, -2))
-                    p.setPen(QPen(QColor(theme.INK), 1.2))
-                    p.drawEllipse(rect.adjusted(0.5, 0.5, -0.5, -0.5))
+        current = None
+        for i, (_, _, color) in enumerate(self._cells):
+            p.setPen(QPen(QColor("#FFFFFF"), 1))
+            p.setBrush(QColor(color))
+            p.drawPolygon(self.cell_shape(i))
+            if color == self._current:
+                current = i
+        p.setBrush(Qt.NoBrush)
+        # The middle cell is white on a white panel.
+        p.setPen(QPen(QColor(0, 0, 0, 50), 1))
+        p.drawPolygon(self.cell_shape(self.colors().index("#FFFFFF")))
+        # Neighbors would cover a part of the outline, so it comes last.
+        if current is not None:
+            p.setPen(QPen(QColor("#FFFFFF"), 4))
+            p.drawPolygon(self.cell_shape(current))
+            p.setPen(QPen(QColor(theme.INK), 1.8))
+            p.drawPolygon(self.cell_shape(current))
 
 
 class _Square(QWidget):
@@ -309,12 +339,57 @@ class _HueBar(QWidget):
         p.drawEllipse(QPointF(min(max(x, 7), self.width() - 7), self.height() / 2), 6, 6)
 
 
-class ColorPicker(QWidget):
-    """A saturation and brightness square, a hue bar and a hex field. `picked` sends '#RRGGBB'."""
+class HexField(TextField):
+    """A field for '#RRGGBB'. `picked` sends the color as soon as the text is one."""
 
     picked = Signal(str)
 
     def __init__(self, parent=None):
+        super().__init__(placeholder="#RRGGBB", parent=parent)
+        self._color = "#000000"
+        self.setAccessibleName("Hex code")
+        self.textEdited.connect(self._typed)
+        self.editingFinished.connect(lambda: self.setText(self._color))
+
+    def set_color(self, color):
+        """Show a color without sending `picked`. Text that the user is typing stays."""
+        self._color = color
+        if not self.hasFocus():
+            self.setText(color)
+
+    def _typed(self, text):
+        color = parse_hex(text)
+        if color:
+            self._color = color
+            self.picked.emit(color)
+
+
+class _Chip(QWidget):
+    """The current color."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._color = "#000000"
+        self.setAccessibleName("Current color")
+
+    def set_color(self, color):
+        self._color = color
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor(0, 0, 0, 60), 1))
+        p.setBrush(QColor(self._color))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 4, 4)
+
+
+class ColorPicker(QWidget):
+    """A saturation and brightness square, a hue bar and (when `with_hex`) a hex field. `picked` sends '#RRGGBB'."""
+
+    picked = Signal(str)
+
+    def __init__(self, parent=None, with_hex=True):
         super().__init__(parent)
         self._hue = 0.0
         self._color = "#000000"
@@ -323,22 +398,22 @@ class ColorPicker(QWidget):
         layout.setSpacing(6)
         self.square = _Square()
         self.hue_bar = _HueBar()
-        self.hex = TextField(placeholder="#RRGGBB")
-        self.hex.setAccessibleName("Hex code")
         layout.addWidget(self.square)
         layout.addWidget(self.hue_bar)
-        row = QHBoxLayout()
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(0)
-        name = Lbl("Hex")
-        name.setFixedWidth(84)
-        row.addWidget(name)
-        row.addWidget(self.hex, 1)
-        layout.addLayout(row)
+        self.hex = None
+        if with_hex:
+            self.hex = HexField()
+            row = QHBoxLayout()
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(0)
+            name = Lbl("Hex")
+            name.setFixedWidth(84)
+            row.addWidget(name)
+            row.addWidget(self.hex, 1)
+            layout.addLayout(row)
+            self.hex.picked.connect(self._from_hex)
         self.square.changed.connect(self._from_square)
         self.hue_bar.changed.connect(self._from_hue)
-        self.hex.textEdited.connect(self._from_text)
-        self.hex.editingFinished.connect(lambda: self.hex.setText(self._color))
         self.set_color(self._color)
 
     def color(self):
@@ -356,8 +431,8 @@ class ColorPicker(QWidget):
         self._color = c.name().upper()
         self.square.set_hsv(self._hue, s, v)
         self.hue_bar.set_hue(self._hue)
-        if not self.hex.hasFocus():
-            self.hex.setText(self._color)
+        if self.hex is not None:
+            self.hex.set_color(self._color)
 
     def _emit(self, h, s, v):
         self._hue = h
@@ -365,8 +440,8 @@ class ColorPicker(QWidget):
         self._color = color
         self.square.set_hsv(h, s, v)
         self.hue_bar.set_hue(h)
-        if not self.hex.hasFocus():
-            self.hex.setText(color)
+        if self.hex is not None:
+            self.hex.set_color(color)
         self.picked.emit(color)
 
     def _from_square(self, s, v):
@@ -375,15 +450,14 @@ class ColorPicker(QWidget):
     def _from_hue(self, hue):
         self._emit(hue, self.square.sat, self.square.val)
 
-    def _from_text(self, text):
-        color = parse_hex(text)
-        if color:
-            self.set_color(color)
-            self.picked.emit(color)
+    def _from_hex(self, color):
+        self.set_color(color)
+        self.picked.emit(color)
 
 
 class ColorPalette(QWidget):
-    """Preset rows, shades of the current color, the honeycomb and (when `free`) the free picker.
+    """The current color with its hex field, preset rows, shades of the color, the honeycomb and (when `free`)
+    the free picker.
     `picked` sends '#RRGGBB' for every choice."""
 
     picked = Signal(str)
@@ -395,18 +469,28 @@ class ColorPalette(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
+        self.chip = _Chip()
+        self.hex = HexField()
+        self.hex.picked.connect(self._from_hex)
+        self.chip.setFixedSize(40, self.hex.sizeHint().height())
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(8)
+        top.addWidget(self.chip)
+        top.addWidget(self.hex, 1)
+        layout.addLayout(top)
         self.rows = {}
-        for name, colors in COLOR_PRESETS:
-            self._add_row(layout, name, colors, f"{label}, {name}")
+        for name in PALETTE_PRESETS:
+            self._add_row(layout, name, preset_colors(name), f"{label}, {name}")
         self._add_row(layout, "Shades of this color", [], f"{label}, shades")
         layout.addWidget(Lbl("Fine steps"))
         self.honeycomb = Honeycomb()
         self.honeycomb.picked.connect(self.picked)
-        layout.addWidget(self.honeycomb, 0, Qt.AlignHCenter)
+        layout.addWidget(self.honeycomb)
         self.picker = None
         if free:
             layout.addWidget(Lbl("Custom"))
-            self.picker = ColorPicker()
+            self.picker = ColorPicker(with_hex=False)
             self.picker.picked.connect(self._from_picker)
             layout.addWidget(self.picker)
         self.set_color(self._color)
@@ -422,6 +506,10 @@ class ColorPalette(QWidget):
         # A shade is rounded to whole bytes, so the row keeps its base while the color is one of its cells.
         if from_shades:
             self._shade_base = self._current_base()
+        self.picked.emit(color)
+
+    def _from_hex(self, color):
+        self.set_color(color)
         self.picked.emit(color)
 
     def _from_picker(self, color):
@@ -445,6 +533,8 @@ class ColorPalette(QWidget):
             self._refresh()
 
     def _refresh(self, skip_picker=False):
+        self.chip.set_color(self._color)
+        self.hex.set_color(self._color)
         base = self._current_base()
         self._shade_base = base
         self.rows["Shades of this color"].set_colors(shade_row(*base))

@@ -7,6 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from xyplane.model import Board, Folder, Graph, Project
@@ -60,16 +61,34 @@ def test_color_button_honeycomb_swatches_pick_and_close(qapp):
     picked = []
     btn = ColorButton(lambda c: picked.append(c))
     honey = btn._panel.findChild(Honeycomb)
-    assert len(honey.colors()) == 36
-    # The menu shows every preset row and the shades row, but not the free picker.
+    assert len(honey.colors()) == len(set(honey.colors())) == 127
+    # The menu shows the preset rows and the shades row, but not the free picker.
     assert [r.accessibleName() for r in btn._panel.findChildren(SwatchRow)] == [
-        "Color, Default", "Color, Rainbow", "Color, Pastel", "Color, Deep", "Color, Grays", "Color, shades"]
+        "Color, Default", "Color, Grays", "Color, shades"]
     assert btn._panel.findChild(ColorPicker) is None
 
     honey.picked.emit("#0B2242")
     assert picked == ["#0B2242"]
     assert btn.color() == "#0B2242"
     btn.deleteLater()
+
+
+def test_honeycomb_click_picks_the_cell_at_every_width(qapp):
+    honey = Honeycomb()
+    picked = []
+    honey.picked.connect(picked.append)
+    honey.show()
+    for width in (200, 260, 340):
+        honey.resize(width, honey.height())
+        qapp.processEvents()
+        for i, color in enumerate(honey.colors()):
+            assert honey.rect().contains(honey.cell_shape(i).boundingRect().toAlignedRect())
+            assert honey.color_at(honey.cell_center(i)) == color
+        picked.clear()
+        QTest.mouseClick(honey, Qt.LeftButton, pos=honey.cell_center(63).toPoint())
+        assert picked == ["#FFFFFF"]
+        assert honey.color_at(QPointF(1, 1)) is None
+    honey.close()
 
 
 def test_color_button_custom_opens_a_popover_with_square_hue_and_hex(qapp):

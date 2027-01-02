@@ -1499,6 +1499,15 @@ def highlight_series(p, ss):
                 p.drawEllipse(QPointF(px[j], py[j]), r, r)
 
 
+def _draw_selection(p, scene, ss):
+    p.save()
+    # A panel graph clips each series to its own panel. The mark may reach a little over the frame.
+    area = ss.frame if ss.frame is not None else scene.frame
+    p.setClipRect(area.adjusted(-8, -8, 8, 8))
+    highlight_series(p, ss)
+    p.restore()
+
+
 def _layer_options(scene, ax):
     layers = scene.eff["layers"]
     return layers[ax.layer] if ax.layer < len(layers) else {}
@@ -2222,10 +2231,11 @@ make_pen = _pen
 make_brush = _fill_brush
 
 
-def draw_scene(scene, p, rect, overlays=(), transparent=False):
+def draw_scene(scene, p, rect, overlays=(), transparent=False, selected=None):
     """Paint the scene on `p`, scaled to fit `rect` and centered in it. `rect` is in device units.
     `overlays` are temporary curves for the screen; export never passes them. `transparent` leaves the page
-    background unpainted."""
+    background unpainted. `selected` is the index of the series that gets the selection mark, also only on the
+    screen."""
     s, origin = scene.fit(QRectF(rect))
     p.save()
     p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing | QPainter.SmoothPixmapTransform)
@@ -2240,11 +2250,17 @@ def draw_scene(scene, p, rect, overlays=(), transparent=False):
         _draw_grid(p, scene, layer.grid)
         replaced = _replacing(scene, overlays)
         members = [ss for ss in scene.series if ss.layer == layer.index]
-        members = [m for m in (_without(ss, replaced[ss.index]) if ss.index in replaced else ss for ss in members)
-                   if m is not None]
         # A Waterfall paints the farthest curve first, so each nearer curve hides what lies behind it.
         for ss in (reversed(members) if behind_first else members):
-            _draw_series(p, ss)
+            marked = selected is not None and ss.index == selected
+            # The halo lies behind the curve, so the curve shows its own color. Columns get an outline on top.
+            if marked and ss.kind not in COLUMN_KINDS:
+                _draw_selection(p, scene, ss)
+            shown = _without(ss, replaced[ss.index]) if ss.index in replaced else ss
+            if shown is not None:
+                _draw_series(p, shown)
+            if marked and ss.kind in COLUMN_KINDS:
+                _draw_selection(p, scene, ss)
         p.restore()
     p.save()
     p.setClipRect(scene.frame)

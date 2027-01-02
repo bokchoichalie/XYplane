@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QInputDialog, QLineEdit,
 
 from xyplane import plot, prefs
 from xyplane.model import Book, Graph, legend_text
-from xyplane.plot.render import hidden_point_count, highlight_series, mark_positions, overlay_axes, tilt_limits, view_3d_numbers
+from xyplane.plot.render import hidden_point_count, mark_positions, overlay_axes, tilt_limits, view_3d_numbers
 from xyplane.plot.data import ColumnIndex
 from xyplane.plot.export import pixel_size
 from xyplane.plot import scale as axis_scale
@@ -234,7 +234,9 @@ class GraphView(QWidget):
         page = QRectF(origin, QSizeF(scene.page_w * s, scene.page_h * s))
         p.setPen(QColor(theme.LINE2))
         p.drawRect(page.adjusted(-1, -1, 1, 1))
-        plot.draw_scene(scene, p, page, self.editor.overlays)
+        ed = self.editor
+        selected = ed.target[1] if ed.show_selection and ed.target[0] == "series" else None
+        plot.draw_scene(scene, p, page, ed.overlays, selected=selected)
         p.setRenderHints(QPainter.Antialiasing)
         p.translate(origin)
         p.scale(s, s)
@@ -246,17 +248,8 @@ class GraphView(QWidget):
         accent = QColor(theme.ACCENT)
         if ed.show_selection:
             t = ed.target
-            if t[0] == "series":
-                parts = scene.series_parts(t[1])
-                if parts:
-                    p.save()
-                    for ss in parts:
-                        # A panel graph clips each series to its own panel.
-                        area = ss.frame if ss.frame is not None else scene.frame
-                        p.setClipRect(area.adjusted(-8, -8, 8, 8))
-                        highlight_series(p, ss)
-                    p.restore()
-            else:
+            # draw_scene marks a series itself, behind its curve.
+            if t[0] != "series":
                 rect = scene.bounds(t)
                 if rect is not None:
                     pen = QPen(accent, 1.0, Qt.DashLine)
