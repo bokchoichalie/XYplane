@@ -10,6 +10,7 @@ from scipy.spatial import Delaunay, QhullError
 from xyplane.calc import multivariate, reliability
 from xyplane.plot import kinds
 from xyplane.plot.data import SeriesData
+from xyplane.plot.settings import series_style
 
 
 PCA_KINDS = {"biplot", "pca-scores", "pca-loadings", "pca-scree"}
@@ -102,8 +103,28 @@ class PlotData:
     extents: tuple = ((), ())
     # The registered kind that made this data (see xyplane.plot.kinds); it draws `geometry` itself.
     plot_kind: object = None
+    # Graph.settings["stat_plot"]["colors"], and {element key: (label, automatic color, drawn color)} of the elements
+    # whose color the user can pick, in the order of the Colors section.
+    picked: object = None
+    slots: dict = field(default_factory=dict)
 
-    def add(self, name, x, y, kind, style=None):
+    def color(self, key, label, automatic):
+        """Offer the color of one element in Properties and return the color to draw: the picked one, else `automatic`.
+        The key of an element that stands for a column is the column id, so the color stays with the column."""
+        picked = self.picked.get(key) if isinstance(self.picked, dict) else None
+        self.slots[key] = (label, automatic, kinds.color_text(picked, automatic))
+        return self.slots[key][2]
+
+    def shown(self, key, default):
+        return self.slots[key][2] if key in self.slots else default
+
+    def add(self, name, x, y, kind, style=None, key=None):
+        """A series of the graph. With `key` the user can pick its color."""
+        if key is not None:
+            automatic = series_style({"style": style or {}}, len(self.series), kind)["color"]
+            color = self.color(key, name, automatic)
+            if color != automatic:
+                style = {**(style or {}), "color": color}
         data = SeriesData(np.asarray(x, float), np.asarray(y, float), None, None, None)
         self.series.append((None, {"name": name, "style": style or {}}, kind, data))
 
@@ -115,7 +136,7 @@ def prepare(spec, columns):
         data = registered.prepare(spec, columns)
         data.plot_kind = registered
         return data
-    data = PlotData()
+    data = PlotData(picked=spec.get("colors"))
     if kind in ("pareto", "effects-pareto"):
         _pareto(data, columns, kind == "effects-pareto", report)
     elif kind == "probability":
@@ -125,8 +146,8 @@ def prepare(spec, columns):
             t = columns[0].values
             t = t[np.isfinite(t)]
             fit = reliability.probability_plot(t)
-            data.add("Failures", fit["x"], fit["y"], "scatter")
-            data.add("Fit", fit["line"]["x"], fit["line"]["y"], "line")
+            data.add("Failures", fit["x"], fit["y"], "scatter", key="data")
+            data.add("Fit", fit["line"]["x"], fit["line"]["y"], "line", key="fit")
     elif kind in ("contour", "surface"):
         xyz = _complete(columns)
         xy, inverse, counts = np.unique(xyz[:, :2], axis=0, return_inverse=True, return_counts=True)
@@ -143,6 +164,7 @@ def prepare(spec, columns):
     elif kind == "scatter-matrix":
         if len(columns) < 2 or any(not c.is_numeric for c in columns):
             raise ValueError(NEEDS[kind])
+        data.color("data", "Bars and symbols", "#26738B")
         data.geometry = (kind, (columns,))
     elif kind in PCA_KINDS:
         _pca(data, columns, kind, report)
@@ -169,14 +191,15 @@ def _pareto(data, columns, effects, report):
     data.x_labels = (x, labels)
     title = "Absolute effect" if effects else "Count"
     data.titles = ("Term" if effects else columns[0].name, title)
-    data.add(title, x, values, "column", {"color": "#26738B"})
+    data.add(title, x, values, "column", {"color": "#26738B"}, key="data")
     if not effects:
+        data.color("cumulative", "Cumulative line", "#BE5030")
         data.cumulative = (x, np.cumsum(values) * (100.0 / sum(values)))
     elif report and len(columns) >= 3:
         for i, name in ((1, "ME"), (2, "SME")):
             refs = columns[2].values
             if i < len(refs) and np.isfinite(refs[i]):
-                data.add(name, [0.5, len(x) + 0.5], [refs[i], refs[i]], "line", {"dash": "dash", "linewidth": 1.25})
+                data.add(name, [0.5, len(x) + 0.5], [refs[i], refs[i]], "line", {"dash": "dash", "linewidth": 1.25}, key=name)
 
 
 def _pca(data, columns, kind, report):
@@ -191,7 +214,7 @@ def _pca(data, columns, kind, report):
         data.titles = ("Component", "Eigenvalue")
         data.x_labels = (components, [f"PC{v:g}" for v in components])
         data.extents = ((), [0])
-        data.add("Eigenvalue", components, values, "line+symbol", {"markersize": 5.0})
+        data.add("Eigenvalue", components, values, "line+symbol", {"markersize": 5.0}, key="data")
         return
 
     if kind == "pca-loadings":
@@ -204,7 +227,7 @@ def _pca(data, columns, kind, report):
         scores = _complete(columns[:2])
     else:
         scores = (fit["biplot_scores"] if kind == "biplot" else fit["scores"])[:, :2]
-    data.add("Scores", scores[:, 0], scores[:, 1], "scatter", {"markersize": 5.0})
+    data.add("Scores", scores[:, 0], scores[:, 1], "scatter", {"markersize": 5.0}, key="data")
     if kind == "biplot":
         loadings = _paired(columns[2:4]) if report else fit["biplot_loadings"][:, :2]
         names = columns[4].values if report else [c.name for c in columns]
@@ -212,6 +235,8 @@ def _pca(data, columns, kind, report):
 
 
 def _loading_vectors(data, loadings, names):
+    data.color("vectors", "Vectors", "#BE5030")
+    data.color("vector_labels", "Vector names", "#87341D")
     data.labels = [(x, y, str(name)) for (x, y), name in zip(loadings, names)
                    if np.isfinite(x) and np.isfinite(y) and str(name).strip()]
     # Reserve room inside the axes for the labels at the arrow tips.
@@ -229,7 +254,7 @@ def _dendrogram(data, columns, report):
         fit = multivariate.hcluster(a[rows], n_clusters=min(3, len(rows)))
         x, y = fit["dendrogram_x"], fit["dendrogram_y"]
         labels = rows[fit["leaves"]] + 1
-    data.add("Clusters", x, y, "line", {"linewidth": 1.2})
+    data.add("Clusters", x, y, "line", {"linewidth": 1.2}, key="data")
     data.x_labels = (5 + 10 * np.arange(len(labels)), [str(v) for v in labels])
     data.titles = ("Sheet row", "Linkage distance")
 
@@ -244,5 +269,6 @@ def _effects(data, columns, interaction):
         observations = a if group is None else a[a[:, 1] == group]
         means = {v: observations[observations[:, 0] == v, -1].mean() for v in np.unique(observations[:, 0])}
         name = columns[-1].name if group is None else f"{columns[1].name} = {group:g}"
-        data.add(name, levels, [means.get(v, np.nan) for v in levels], "line+symbol")
+        data.add(name, levels, [means.get(v, np.nan) for v in levels], "line+symbol",
+                 key="data" if group is None else f"{group:g}")
     data.titles = (columns[0].name, f"Mean {columns[-1].name}")

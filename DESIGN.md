@@ -266,6 +266,11 @@
   - 프리셋 줄: Default(기본 12색), Grays, Shades of this color(지금 색의 색상과 채도로 밝기만 12단계). Rainbow, Pastel, Deep은 벌집과 색이 겹치므로 All series의 색 목록에만 둔다.
   - Fine steps: 육각형 127칸 벌집. 가운데가 흰색이고 바깥으로 갈수록 채도가 오르며, 각도가 색상이다. 맨 바깥 줄은 어두운 색이다. 색은 계산해서 만든다. 고른 칸은 테두리로 표시한다.
   - Custom: 채도·밝기 사각형(누르거나 끌기), 색상 슬라이더. 회색에서는 슬라이더가 마지막 색상을 유지한다.
+  - 정해진 말과 직접 고른 색을 함께 쓰는 칸(오차 막대, 막대 테두리, 기호)은 목록 옆에 색 단추를 둔다. 단추로 고르면 목록에 Custom으로 보인다.
+  - 기호 색: Line + Symbol과 Drop Lines는 Symbol 섹션의 Color에서 선과 다른 색을 준다(`marker_color`). 따로 정한 기호 색은 계열 색을 바꿔도 남는다.
+  - 축 제목 색은 축의 Title 섹션(`x_title_color`)에서 정한다. 비어 있으면 축 색이나 글자 색을 따른다. 범례는 Text color, Frame color, Background(기본 끔)와 Fill color를 둔다.
+- 통계 그래프 색: Plot frame의 Colors 섹션에 요소마다(상자, 바이올린, 기준선, 누적선 등) 색 칸을 두고, 아래에 All series와 같은 색 묶음을 둔다. `stat_plot["colors"] = {요소 키: hex}`로 저장한다. 열을 나타내는 요소의 키는 열 id라서, 다른 열이 비어 순서가 바뀌어도 색이 열을 따라간다. 종류 모듈은 `PlotData.color(key, label, automatic)`으로 색을 묻는다.
+- 높이 색: Plot frame의 Color scale 섹션에서 그래프마다 하나를 고른다(`color_scale = {map, reverse}`, `xyplane/plot/color_scale.py`). Contour, Heatmap, 3D, 2D Kernel Density, Parallel, Color by가 함께 쓴다. 높이로 칠하는 것이 없으면 섹션을 숨긴다. 기본은 Spectrum이다. 나머지는 OKLCH로 계산한다. Blue to yellow, Red to yellow, Blues, Grays는 밝기가 한 방향으로 변해 흑백 인쇄와 색각 이상에서도 읽힌다. Blue and red, Purple and green은 범위의 가운데가 가장 밝다. Density 표시는 이 색을 쓰지 않는다.
 - All series: Selection 목록의 한 항목이다. 레이어의 모든 계열에 한 번에 적용하는 값을 둔다.
   - 섹션: Series(계열마다 모양 견본, 이름, 플롯 종류, 그 종류에 맞는 요약, 어디서 온 값인지, Edit, Use All series), Plot type(계열과 같은 타일 판. 자기 종류를 가진 계열은 그 종류를 유지한다고 위에 적는다), Color(색 목록을 고른다. 계열 순서대로 목록의 색을 받는다), Symbol, Line, Columns, Fill, Error bars.
   - 섹션은 쓰이는 플롯 종류에 따라 보인다. 어느 한 계열이라도 그 요소를 그리면 보인다. Symbol은 심볼, Line은 선, Columns는 막대, Fill은 선 아래 채움(Area, Fill Between), Error bars는 오차 막대를 그리는 종류일 때다. 그리지 않는 요소의 설정은 보이지 않는다.

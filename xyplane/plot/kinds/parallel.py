@@ -93,7 +93,7 @@ def draw(p, scene, geometry):
     ys = bottom - units * (bottom - top)
     first = units[:, 0]
     for row in np.argsort(first):
-        p.setPen(make_pen(height_color(float(first[row])).name(), LINE_WIDTH, alpha=0.8))
+        p.setPen(make_pen(height_color(float(first[row]), scene.eff["color_scale"]).name(), LINE_WIDTH, alpha=0.8))
         p.drawPolyline(QPolygonF([QPointF(xs[k], ys[row, k]) for k in range(n)]))
     for k in range(n):
         p.setPen(make_pen(frame["color"], frame["line_width"]))
@@ -113,4 +113,5 @@ def draw(p, scene, geometry):
     TextItem(note, f.right() - GAP, f.bottom() - 2, tick_pt, "br", family=family, color=NOTE_COLOR).draw(p)
 
 
-kinds.register(kinds.PlotKind("parallel", "Needs three numeric columns.", inputs, prepare, draw, axes="none"))
+kinds.register(kinds.PlotKind("parallel", "Needs three numeric columns.", inputs, prepare, draw, axes="none",
+                             color_scale=True))

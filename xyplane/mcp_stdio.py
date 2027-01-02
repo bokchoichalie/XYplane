@@ -316,7 +316,8 @@ def build_server(workspace=None):
     @mcp.tool(annotations=_RO)
     def get_format(graph: str) -> dict[str, Any]:
         """Read the look of a graph with every value, in the shape that set_format takes: page, frame, text, ticks,
-        legend, axes, series, all_series, annotations, and the options of the kind. Sizes ending in _mm are
+        legend, color_scale (the colors of heights), axes, series, all_series, annotations, the options of the kind, and
+        colors (the elements of a statistical graph by name). Sizes ending in _mm are
         millimeters and those ending in _pt are points."""
         return ws.need().get_format(graph)
 

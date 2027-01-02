@@ -4,7 +4,8 @@ Keys (all optional, missing keys take the defaults below):
   page {width_mm, height_mm, background}
   frame {left_mm, top_mm, width_mm, height_mm, line_width, color}
   text {family, tick_pt, title_pt, color}      ticks {major_pt, minor_pt, width_pt, label_gap_pt}
-  legend {show, place, font_pt, line_width}
+  legend {show, place, font_pt, line_width, line_color, text_color, fill, fill_color}
+  color_scale {map, reverse}  The colors of heights (see xyplane.plot.color_scale).
   series [{book, sheet, x, y, y_err, x_id, y_id, y_err_id, kind, style{}, name, layer, hidden,
            y2, y2_id (Fill Between, Floating Column), label, label_id (Line Series)}]
     `hidden` True keeps the series in the graph but does not draw it. Missing is shown.
@@ -15,7 +16,8 @@ Keys (all optional, missing keys take the defaults below):
   layout {kind, ...}  Several Y axes or several frames (see LAYOUT_KINDS and xyplane.plot.layout). Series choose
     their layer with `layer`. Without this key only layers[0] is drawn and series on other layers are ignored.
   annotations [{id, type, name, ...}]
-  stat_plot {kind, columns: [column id, ...], report}  Statistical graph inputs. Report plots use analysis output.
+  stat_plot {kind, columns: [column id, ...], report, options, colors}  Statistical graph inputs. Report plots use
+    analysis output. `colors` {element key: hex} holds the picked colors (see PlotData.color).
   view_3d {turn, tilt}  Degrees from the default view of a 3D graph. Missing or 0, 0 is the default view.
   floor_grid_3d  False hides the floor grid of a 3D graph. Missing is on.
 An axis of layer n > 0 is named like its layer-0 axis plus the number n + 1 ("y2", "x3"). Its options are the
@@ -23,6 +25,7 @@ An axis of layer n > 0 is named like its layer-0 axis plus the number n + 1 ("y2
 """
 
 import copy
+import re
 import uuid
 
 from xyplane.model import x_for
@@ -46,6 +49,7 @@ SERIES_DASHES = ("solid", "dash", "dot", "dashdot", "longdash")
 _SERIES_DASH_ALIASES = {"dashdotdot": "dashdot", "shortdash": "dash", "shortdot": "dot", "shortdashdot": "dashdot"}
 ERR_STYLES = ("bars", "band")
 ERR_DIRECTIONS = ("both", "plus", "minus")
+# The error bar color and the border color are one of these words or a hex color.
 ERR_COLORS = ("series", "black")
 LIST_MAX = 10
 ERR_DEFAULTS = {"err_show": True, "err_style": "bars", "err_dir": "both", "err_cap": 6.0, "err_color": "series"}
@@ -86,11 +90,13 @@ DEFAULTS = {
               "line_width": 1.5, "color": "#000000"},
     "text": {"family": "Arial", "tick_pt": 18.0, "title_pt": 22.0, "color": "#000000"},
     "ticks": {"major_pt": 8.0, "minor_pt": 4.0, "width_pt": 1.5, "label_gap_pt": 10.0},
-    "legend": {"show": True, "place": "inside_top_left", "font_pt": 22.0, "line_width": 0.5},
+    "legend": {"show": True, "place": "inside_top_left", "font_pt": 22.0, "line_width": 0.5,
+               "line_color": "#000000", "text_color": "#000000", "fill": False, "fill_color": "#FFFFFF"},
+    "color_scale": {"map": "spectrum", "reverse": False},
 }
 AXIS_DEFAULTS = {
     "scale": "linear", "minor": 1, "ticks": True, "line": True, "reverse": False,
-    "tick_dir": "in", "tick_color": "",
+    "tick_dir": "in", "tick_color": "", "title_color": "",
     "label_format": "decimal", "label_decimals": -1, "label_rotation": 0.0,
     "label_color": "", "label_bold": False, "label_italic": False,
     "grid_major": False, "grid_major_color": "#DCE4EC", "grid_major_dash": "solid", "grid_major_width": 0.5,
@@ -112,6 +118,7 @@ ANNOTATION_DEFAULTS = {
 }
 
 _MISSING = object()
+_HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
 def canon_kind(kind):
@@ -194,6 +201,15 @@ def canon_pattern(value):
     return value if value in FILL_PATTERNS else "none"
 
 
+def _word_or_hex(value, words, default):
+    return value if value in words or (isinstance(value, str) and _HEX.match(value)) else default
+
+
+def drawn_color(value, series_color):
+    """The color that a border or error bar color setting draws: a hex color, or the word for one."""
+    return {"series": series_color, "black": "#000000"}.get(value, value)
+
+
 def canon_series_dash(value):
     value = _SERIES_DASH_ALIASES.get(value, value)
     return value if value in SERIES_DASHES else "solid"
@@ -259,14 +275,15 @@ def series_style(series, index, kind=None, all_series=None):
         "err_width": pick("err_width", max(linewidth, 0.75)),
         "err_color": pick("err_color", ERR_DEFAULTS["err_color"]),
     }
-    for key, allowed in (("err_style", ERR_STYLES), ("err_dir", ERR_DIRECTIONS), ("err_color", ERR_COLORS)):
+    for key, allowed in (("err_style", ERR_STYLES), ("err_dir", ERR_DIRECTIONS)):
         if out[key] not in allowed:
             out[key] = ERR_DEFAULTS[key]
     for key, allowed, fallback in (("bar_dir", BAR_DIRECTIONS, "horizontal" if kind == "bar" else "vertical"),
-                                   ("border_color", BORDER_COLORS, "black"),
                                    ("drop_to", DROP_TARGETS, "x")):
         if out[key] not in allowed:
             out[key] = fallback
+    out["err_color"] = _word_or_hex(out["err_color"], ERR_COLORS, ERR_DEFAULTS["err_color"])
+    out["border_color"] = _word_or_hex(out["border_color"], BORDER_COLORS, "black")
     return out
 
 
@@ -388,7 +405,8 @@ def extract_format(settings, scope):
     fmt = {"scope": scope,
            "text": copy.deepcopy(eff["text"]), "ticks": copy.deepcopy(eff["ticks"]),
            "frame": {k: eff["frame"][k] for k in ("line_width", "color")},
-           "legend": {k: eff["legend"][k] for k in ("show", "font_pt", "line_width")},
+           "legend": {k: eff["legend"][k] for k in DEFAULTS["legend"] if k != "place"},
+           "color_scale": copy.deepcopy(eff["color_scale"]),
            "axes": {ax: {k: layer[f"{ax}_{k}"] for k in _STYLE_AXIS_KEYS if f"{ax}_{k}" in layer} for ax in AXES},
            "series": [copy.deepcopy(s.get("style") or {}) for s in eff["series"]]}
     # The axes of the other layers of a multi-axis or panel graph are named "y2", "x3" and so on.
@@ -414,7 +432,7 @@ def extract_format(settings, scope):
 
 def apply_format(settings, fmt):
     """Paste a format onto settings (in place). Series styles go on in order; extra series go back to automatic."""
-    for key in ("text", "ticks", "frame", "legend", "page"):
+    for key in ("text", "ticks", "frame", "legend", "color_scale", "page"):
         if key in fmt:
             settings.setdefault(key, {}).update(copy.deepcopy(fmt[key]))
     layers = settings.setdefault("layers", [])

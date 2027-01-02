@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from xyplane import plot
 from xyplane.model import Board, Book, Column, Folder, Graph, Project, Sheet
+from xyplane.plot import settings as st
 from xyplane.plot import kinds, settings as st
 from xyplane.plot.kinds import three_d
 from xyplane.plot.render import Box3D, TextItem, box_label_items, surface_projection, view_3d_numbers
@@ -587,7 +588,7 @@ def test_properties_view_rows_set_the_view_and_reset_it(window, kind):
     editor.select(("frame",))
     name = {"surface": "3D Surface", "scatter-3d": "3D Scatter", "bars-3d": "3D Bars", "trajectory-3d": "3D Trajectory",
             "vector-3d": "3D Vector", "waterfall-3d": "3D Waterfall"}[kind]
-    assert editor.properties.section_names()[-1] == name
+    assert name in editor.properties.section_names()
     editor.properties.show_section(name)
     section = editor.properties.section(name)
     undo = window.undo_stack
@@ -826,7 +827,7 @@ def test_a_tall_bar_far_behind_is_painted_before_a_short_bar_in_front(monkeypatc
     cols = [Column(n, np.array(v), role=r) for n, v, r in
             (("a", [1.0, 1.0], "X"), ("b", [1.0, 2.0], "Y"), ("c", [1.0, 1000.0], "Z"))]
     data = kinds.get("bars-3d").prepare({"options": {}}, cols)
-    scene = SimpleNamespace(frame=QRectF(0, 0, 400, 300), statistical=data)
+    scene = SimpleNamespace(frame=QRectF(0, 0, 400, 300), statistical=data, eff=st.effective({}))
     order = []
     real = three_d.bar_face
     monkeypatch.setattr(three_d, "bar_face", lambda normal, x0, x1, y0, y1, z0, z1: (

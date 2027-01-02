@@ -234,6 +234,7 @@ def _prepare_scatter(spec, columns):
 
 def _draw_scatter(p, scene, g):
     view, o = _view(scene, g), g["options"]
+    scale = scene.eff["color_scale"]
     a = g["points"]
     sx, sy = view.point(a[:, 0], a[:, 1], a[:, 2])
     w = unit(a[:, 2], *g["ranges"][2])
@@ -244,7 +245,7 @@ def _draw_scatter(p, scene, g):
         for i in range(len(a)):
             p.drawLine(QPointF(sx[i], sy[i]), QPointF(fx[i], fy[i]))
     for i in np.argsort(-view.depth(a[:, 0], a[:, 1], a[:, 2]), kind="stable"):
-        color = height_color(w[i]).name() if o["color_by_height"] else o["color"]
+        color = height_color(w[i], scale).name() if o["color_by_height"] else o["color"]
         draw_markers(p, [sx[i]], [sy[i]], "square", o["size"], color)
     _box_front(p, scene, view, g)
 
@@ -305,6 +306,7 @@ def bar_face(normal, x0, x1, y0, y1, z0, z1):
 
 def _draw_bars(p, scene, g):
     view, o = _view(scene, g), g["options"]
+    scale = scene.eff["color_scale"]
     bx, by, bz = g["bars"]
     hx, hy = bar_footprint(g["xs"], o["bar_width"]), bar_footprint(g["ys"], o["bar_width"])
     zlo, zhi = g["ranges"][2]
@@ -316,7 +318,7 @@ def _draw_bars(p, scene, g):
     # be painted over a short bar in front of it.
     for i in np.argsort(-view.depth(bx, by, np.full(len(bx), base)), kind="stable"):
         x, y, z = bx[i], by[i], bz[i]
-        color = height_color(float(unit(z, zlo, zhi))) if o["color_by_height"] else QColor(o["color"])
+        color = height_color(float(unit(z, zlo, zhi)), scale) if o["color_by_height"] else QColor(o["color"])
         box = (x - hx, x + hx, y - hy, y + hy, min(base, z), max(base, z))
         for normal in faces:
             p.setBrush(color.darker(FACE_SHADE[normal]))
@@ -346,6 +348,7 @@ def _prepare_trajectory(spec, columns):
 
 def _draw_trajectory(p, scene, g):
     view, o = _view(scene, g), g["options"]
+    scale = scene.eff["color_scale"]
     a, ok = g["points"], g["ok"]
     sx, sy = view.point(a[:, 0], a[:, 1], a[:, 2])
     w = unit(a[:, 2], *g["ranges"][2])
@@ -355,7 +358,7 @@ def _draw_trajectory(p, scene, g):
         # A row with a missing value breaks the line, as in the 2D line kinds.
         if not (ok[i] and ok[i + 1]):
             continue
-        color = height_color((w[i] + w[i + 1]) / 2).name() if o["color_by_height"] else o["color"]
+        color = height_color((w[i] + w[i + 1]) / 2, scale).name() if o["color_by_height"] else o["color"]
         p.setPen(make_pen(color, o["line_width"], cap=Qt.RoundCap))
         p.drawLine(QPointF(sx[i], sy[i]), QPointF(sx[i + 1], sy[i + 1]))
     _box_front(p, scene, view, g)
@@ -387,6 +390,7 @@ def _prepare_vector(spec, columns):
 
 def _draw_vector(p, scene, g):
     view, o = _view(scene, g), g["options"]
+    scale = scene.eff["color_scale"]
     s, e = g["start"], g["end"]
     sx, sy = view.point(s[:, 0], s[:, 1], s[:, 2])
     ex, ey = view.point(e[:, 0], e[:, 1], e[:, 2])
@@ -394,7 +398,7 @@ def _draw_vector(p, scene, g):
     _box_back(p, view)
     for i in np.argsort(-view.depth((s[:, 0] + e[:, 0]) / 2, (s[:, 1] + e[:, 1]) / 2,
                                     (s[:, 2] + e[:, 2]) / 2), kind="stable"):
-        color = height_color(float(unit(g["length"][i], low, high))).name() if o["color_by_length"] else o["color"]
+        color = height_color(float(unit(g["length"][i], low, high)), scale).name() if o["color_by_length"] else o["color"]
         tail, tip = QPointF(sx[i], sy[i]), QPointF(ex[i], ey[i])
         p.setPen(make_pen(color, o["line_width"], cap=Qt.RoundCap))
         p.drawLine(tail, tip)
@@ -435,6 +439,7 @@ def _prepare_waterfall(spec, columns):
 
 def _draw_waterfall(p, scene, g):
     view, o = _view(scene, g), g["options"]
+    scale = scene.eff["color_scale"]
     floor = g["ranges"][2][0]
     _box_back(p, view)
     # Far curves paint first, and a white fill under each curve hides what stands behind it.
@@ -450,7 +455,7 @@ def _draw_waterfall(p, scene, g):
         p.setBrush(Qt.NoBrush)
         w = unit(z, *g["ranges"][2])
         for i in range(len(x) - 1):
-            color = height_color((w[i] + w[i + 1]) / 2).name() if o["color_by_height"] else o["color"]
+            color = height_color((w[i] + w[i + 1]) / 2, scale).name() if o["color_by_height"] else o["color"]
             p.setPen(make_pen(color, o["line_width"], cap=Qt.RoundCap))
             p.drawLine(QPointF(sx[i], sy[i]), QPointF(sx[i + 1], sy[i + 1]))
     _box_front(p, scene, view, g)
@@ -502,12 +507,13 @@ def color_range(low, high, options):
 def _draw_heatmap(p, scene, g):
     x, y = scene.axes["x"], scene.axes["y"]
     cells, low, high = g["cells"], g["low"], g["high"]
+    scale = scene.eff["color_scale"]
     xp, yp = x.pos(g["xe"]), y.pos(g["ye"])
     p.setPen(Qt.NoPen)
     for j in range(cells.shape[0]):
         for i in range(cells.shape[1]):
             if np.isfinite(cells[j, i]):
-                p.setBrush(height_color(float(unit(cells[j, i], low, high))))
+                p.setBrush(height_color(float(unit(cells[j, i], low, high)), scale))
                 # A quarter pt of overlap hides the seams that antialiasing leaves between cells.
                 p.drawRect(QRectF(QPointF(xp[i], yp[j]), QPointF(xp[i + 1], yp[j + 1])).normalized()
                            .adjusted(-0.25, -0.25, 0.25, 0.25))
@@ -562,7 +568,7 @@ for _kind, _needs, _inputs, _prepare, _draw, _defaults, _option_rows, _title in 
 ):
     kinds.register(kinds.PlotKind(_kind, _needs, _inputs, _prepare, _draw, axes="none", options=dict(_defaults),
                                   sections=_with_view(kinds.properties_section(_title, _defaults, _option_rows)),
-                                  rows=_option_rows))
+                                  rows=_option_rows, color_scale=True))
 
 kinds.register(kinds.PlotKind("heatmap", NEEDS_HEATMAP, heatmap_inputs, _prepare_heatmap, _draw_heatmap,
-                              options=dict(HEATMAP_OPTIONS), sections=_heatmap_sections))
+                              options=dict(HEATMAP_OPTIONS), sections=_heatmap_sections, color_scale=True))

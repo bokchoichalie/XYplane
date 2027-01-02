@@ -16,10 +16,12 @@ from xyplane.plot import layout as lay
 from xyplane.plot import scale as sc
 from xyplane.calc.reliability import prob_transform
 from xyplane.model import legend_text
+from xyplane.plot.color_scale import height_color
 from xyplane.plot.data import ColumnIndex, SeriesData, resolve_series
 from xyplane.plot.settings import (
     COLUMN_KINDS, FILL_KINDS, LINE_KINDS, NO_ERROR_KINDS, OFFSET_LAYOUTS, PT_PER_MM, SYMBOL_KINDS, Y_AXIS_LAYOUTS,
-    axis_name, axis_option, canon_kind, canon_marker_fill, canon_pattern, draw_kind, effective, series_style,
+    axis_name, axis_option, canon_kind, canon_marker_fill, canon_pattern, draw_kind, drawn_color,
+    effective, series_style,
 )
 from xyplane.calc.analysis import density_colors
 from xyplane.plot.statistical import is_stat_kind, prepare
@@ -211,6 +213,9 @@ class LegendScene:
     pt: float
     family: str
     line_width: float
+    line_color: str = "#000000"
+    text_color: str = "#000000"
+    fill_color: str = ""
 
 
 @dataclass
@@ -416,8 +421,7 @@ def _border_pen(st, width=None):
     """The outline of a column. Black is the default; Series color follows the fill; None draws no outline."""
     if st["border_color"] == "none":
         return Qt.NoPen
-    color = st["color"] if st["border_color"] == "series" else "#000000"
-    return _pen(color, st["border_width"] if width is None else width, st["border_dash"])
+    return _pen(drawn_color(st["border_color"], st["color"]), st["border_width"] if width is None else width, st["border_dash"])
 
 
 def _min_spacing(pos):
@@ -489,7 +493,7 @@ def build_scene(graph, project):
         shifts.extend([(0.0, 0.0)] * len(statistical.series))
     styles = [series_style(s_raw, _style_index(i, j, d), kind, all_series=all_s)
               for j, (i, s_raw, kind, d) in enumerate(items)]
-    curve_keys = _color_curves(items, styles, all_s, index)
+    curve_keys = _color_curves(items, styles, all_s, index, eff["color_scale"])
 
     # Every layer: its series, extent arrays and scales. Layers that follow another layer's axis join its arrays.
     plans = []
@@ -604,7 +608,7 @@ def build_scene(graph, project):
             ss.cover = eff["page"]["background"]
         series.append(ss)
         if i is not None and kind in ("scatter", "line+symbol"):
-            series[-1].marks = _marks(s, all_s, d, index)
+            series[-1].marks = _marks(s, all_s, d, index, eff["color_scale"])
         elif j in curve_keys:
             series[-1].marks = {"size": None, "size_key": None, "color": None, "color_key": curve_keys[j],
                                 "density": False}
@@ -828,6 +832,7 @@ def _place_axis_texts(axes, frame, eff, layout=None):
                 label_w, label_h = max(label_w, r.width()), max(label_h, r.height())
                 ax.texts.append(item)
         if ax.title:
+            color = axis_option(layer, name, "title_color") or color
             cx, cy = f.center().x(), f.center().y()
             if side == "bottom":
                 item = TextItem(ax.title, cx, f.bottom() + gap + label_h + TITLE_GAP, tpt, "tc", family=family, color=color)
@@ -870,7 +875,7 @@ def _label_curves(d):
     return out
 
 
-def _color_curves(items, styles, all_s, index):
+def _color_curves(items, styles, all_s, index, scale):
     """Color by of a Line Series (style key color_by, the id of a Z column): each curve takes the height color of
     the mean Z of its rows, on the scale of the means of that series. Changes `styles` in place and returns
     {item position: (low, high, column)}, the key to draw for each colored curve."""
@@ -890,7 +895,7 @@ def _color_curves(items, styles, all_s, index):
     for i, group in means.items():
         low, high = min(m for _, m, _ in group), max(m for _, m, _ in group)
         for j, mean, col in group:
-            color = _height_color((mean - low) / (high - low) if high > low else 0.5).name()
+            color = height_color((mean - low) / (high - low) if high > low else 0.5, scale).name()
             styles[j] = {**styles[j], "color": color, "marker_color": color}
             keys[j] = (low, high, col)
     return keys
@@ -1024,7 +1029,7 @@ def _series_scene(i, s, kind, st, d, axes, frame, yscale, xscale, span=None, slo
 MARK_SIZE_RANGE = (0.4, 2.0)
 
 
-def _marks(s, all_s, d, index):
+def _marks(s, all_s, d, index, scale):
     """What Size by, Color by and Display = Density (style keys size_by, color_by, display) change for each
     point of one series, or None when none is set. `size` and `color_u` run from 0 to 1 over the Z column, and
     NaN marks a point with no Z value."""
@@ -1055,7 +1060,7 @@ def _marks(s, all_s, d, index):
     marks = {"size": size[0] if size else None, "size_key": size[1:] if size else None,
              "color": None, "color_key": None, "density": density}
     if color is not None:
-        marks["color"] = [None if not math.isfinite(u) else _height_color(u).name() for u in color[0]]
+        marks["color"] = [None if not math.isfinite(u) else height_color(u, scale).name() for u in color[0]]
         marks["color_key"] = color[1:]
     if density:
         marks["color"] = density_colors(d.x, d.y)
@@ -1105,7 +1110,8 @@ def _make_legend(eff, series, items, frame):
     else:
         x, y = frame.left() + inset_x, frame.top() + inset_y
     rows = [(ss, QRectF(x + LEGEND_PAD, y + LEGEND_PAD + n * row_h, w - 2 * LEGEND_PAD, row_h)) for n, ss in enumerate(ordered)]
-    return LegendScene(QRectF(x, y, w, h), rows, pt, family, lg["line_width"])
+    return LegendScene(QRectF(x, y, w, h), rows, pt, family, lg["line_width"], lg["line_color"],
+                       lg["text_color"], lg["fill_color"] if lg["fill"] else "")
 
 
 def _annotation_scene(a, scene):
@@ -1427,7 +1433,7 @@ def _draw_error_bars(p, ss):
     st = ss.style
     if not st["err_show"]:
         return
-    color = "#000000" if st["err_color"] == "black" else st["color"]
+    color = drawn_color(st["err_color"], st["color"])
     centre = ss.px if ss.swapped else ss.py
     # Screen y grows downward, so err_a is the minus side and err_b the plus side.
     err_a = centre if st["err_dir"] == "plus" else ss.err_a
@@ -1586,8 +1592,8 @@ def _draw_axes(p, scene):
 
 
 def _draw_legend(p, lg):
-    p.setBrush(Qt.NoBrush)
-    p.setPen(_pen("#000000", lg.line_width, cap=Qt.SquareCap))
+    p.setBrush(_qcolor(lg.fill_color) if lg.fill_color else Qt.NoBrush)
+    p.setPen(_pen(lg.line_color, lg.line_width, cap=Qt.SquareCap))
     p.drawRect(lg.rect)
     for ss, row in lg.rows:
         st = ss.style
@@ -1603,7 +1609,7 @@ def _draw_legend(p, lg):
             if ss.kind in SYMBOL_KINDS:
                 _draw_markers(p, [x0 + LEGEND_SAMPLE / 2], [cy], st["marker"], st["markersize"],
                               st["marker_color"], st.get("marker_fill", "solid"), st.get("marker_pattern", "none"))
-        TextItem(ss.name, x0 + LEGEND_SAMPLE + 8, cy, lg.pt, "ml", family=lg.family).draw(p)
+        TextItem(ss.name, x0 + LEGEND_SAMPLE + 8, cy, lg.pt, "ml", family=lg.family, color=lg.text_color).draw(p)
 
 
 def _arrow_head(p, tip, frm, size, color):
@@ -1811,25 +1817,22 @@ def _draw_statistical(p, scene):
     if data.cumulative is not None:
         positions, percentages = data.cumulative
         xx, yy = x.pos(positions), scene.axes["right"].pos(percentages)
-        color = "#BE5030"
+        color = data.shown("cumulative", "#BE5030")
         p.setBrush(Qt.NoBrush)
         p.setPen(_pen(color, 1.8))
         p.drawPolyline(_polyline(xx, yy, range(len(xx))))
         _draw_markers(p, xx, yy, "circle", 6, color)
+    vector_color, label_color = data.shown("vectors", "#BE5030"), data.shown("vector_labels", "#87341D")
     for vx, vy, label in data.labels:
         origin, end = QPointF(x.pos(0), y.pos(0)), QPointF(x.pos(vx), y.pos(vy))
-        p.setPen(_pen("#BE5030", 1.5))
+        p.setPen(_pen(vector_color, 1.5))
         p.drawLine(origin, end)
-        _arrow_head(p, end, origin, 7, "#BE5030")
+        _arrow_head(p, end, origin, 7, vector_color)
         TextItem(label, end.x() + (4 if vx >= 0 else -4), end.y(), 12,
-                 "ml" if vx >= 0 else "mr", color="#87341D").draw(p)
+                 "ml" if vx >= 0 else "mr", color=label_color).draw(p)
     if data.geometry:
         kind, args = data.geometry
         {"contour": _draw_contour, "surface": _draw_surface, "scatter-matrix": _draw_matrix}[kind](p, scene, *args)
-
-
-def _height_color(frac):
-    return QColor.fromHsvF(0.64 * (1 - float(np.clip(frac, 0, 1))), 0.72, 0.72)
 
 
 def _draw_contour(p, scene, xy, z, triangles, title):
@@ -1851,7 +1854,7 @@ def _draw_contour(p, scene, xy, z, triangles, title):
             t = (level - za[mask]) / (zb[mask] - za[mask])
             points[mask] = vertices[mask, a] + t[:, None] * (vertices[mask, b] - vertices[mask, a])
             edges.append(points)
-        p.setPen(QPen(_height_color(frac), 1.5))
+        p.setPen(QPen(height_color(frac, scene.eff["color_scale"]), 1.5))
         segments = np.stack(edges, axis=1)
         valid = np.isfinite(segments).all(axis=2)
         for ends in segments[valid.sum(axis=1) == 2]:
@@ -1865,7 +1868,8 @@ def _draw_height_key(p, scene, low, high, title):
     x, y = f.right() - 12, f.top() + 20
     height = min(90, f.height() * 0.45)
     for i in range(30):
-        p.fillRect(QRectF(x - 10, y + i * height / 30, 10, height / 30 + 0.2), _height_color(1 - i / 29))
+        p.fillRect(QRectF(x - 10, y + i * height / 30, 10, height / 30 + 0.2), 
+                   height_color(1 - i / 29, scene.eff["color_scale"]))
     for value, pos in ((high, y), (low, y + height)):
         TextItem(f"{value:.4g}", x - 14, pos, 10, "mr").draw(p)
     TextItem(title, x, y - 7, 10, "br").draw(p)
@@ -2179,7 +2183,7 @@ def _draw_surface(p, scene, xy, z, triangles, title):
     # Far faces paint first.
     depth = box.depth(u, v, w)
     for tri in triangles[np.argsort(-np.mean(depth[triangles], axis=1))]:
-        p.setBrush(_height_color(w[tri].mean()))
+        p.setBrush(height_color(w[tri].mean(), scene.eff["color_scale"]))
         p.drawPolygon(QPolygonF([QPointF(sx[i], sy[i]) for i in tri]))
     draw_box_front(p, box, list(zip(xy.min(axis=0), xy.max(axis=0))), scene.statistical.titles)
     _draw_height_key(p, scene, z.min(), z.max(), title)
@@ -2191,6 +2195,7 @@ def _draw_matrix(p, scene, columns):
     width, height = f.width() / n, f.height() / n
     pt = min(13, height / 5)
     ranges = [sc.auto_range(*(sc.data_extent([c.values]) or (None, None))) for c in columns]
+    color = scene.statistical.shown("data", "#26738B")
     for row, cy in enumerate(columns):
         for col, cx in enumerate(columns):
             cell = QRectF(f.left() + col * width, f.top() + row * height, width, height)
@@ -2209,7 +2214,7 @@ def _draw_matrix(p, scene, columns):
                     bar = area.width() / len(freq)
                     for i, count in enumerate(freq):
                         h = count / max(freq) * area.height() * 0.62
-                        p.fillRect(QRectF(area.left() + i * bar, area.bottom() - h, bar, h), QColor("#26738B"))
+                        p.fillRect(QRectF(area.left() + i * bar, area.bottom() - h, bar, h), QColor(color))
                 TextItem(cx.name, area.center().x(), area.top(), pt, "tc").draw(p)
             else:
                 size = min(len(cx.values), len(cy.values))
@@ -2217,13 +2222,12 @@ def _draw_matrix(p, scene, columns):
                 valid = np.isfinite(xx) & np.isfinite(yy)
                 px = area.left() + sc.to_unit(xx[valid], *ranges[col]) * area.width()
                 py = area.bottom() - sc.to_unit(yy[valid], *ranges[row]) * area.height()
-                _draw_markers(p, px, py, "circle", min(3.5, pt / 2), "#26738B")
+                _draw_markers(p, px, py, "circle", min(3.5, pt / 2), color)
             p.restore()
 
 
 # Public names of the drawing helpers, for the modules of xyplane.plot.kinds.
 draw_markers = _draw_markers
-height_color = _height_color
 draw_contour = _draw_contour
 draw_height_key = _draw_height_key
 draw_arrow_head = _arrow_head

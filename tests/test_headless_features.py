@@ -510,3 +510,123 @@ def test_edits_reach_an_open_window(session):
     assert session.get_format(graph)["axes"]["x"]["range"] == [1.0, 3.0]
     session.delete(graph)
     assert graph not in window._tree_items and all(e.graph.id != graph for e in window.all_editors("graph"))
+
+def plotted(session, kind, run, grid):
+    if kind in GRID_KINDS:
+        return session.plot(grid, kind=kind, **{"x": "X", "y": "Y", "z": "Z", **GRID_KINDS[kind]})
+    return session.plot(run, kind=kind, **KIND_COLUMNS.get(kind, {"x": "t", "y": ["a", "b", "c"]}))
+
+
+def test_the_color_of_every_element_of_a_statistical_graph_can_be_picked(session):
+    from xyplane.plot import statistical
+
+    run, grid = add_run(session), add_grid(session)
+    # These draw by height alone, or have a Color option of their own.
+    without = {"contour", "surface", "heatmap", "polar-contour", "ternary-contour", "parallel", "scatter-3d", "bars-3d",
+               "trajectory-3d", "vector-3d", "waterfall-3d"}
+    for info in session.plot_kinds():
+        kind = info["kind"]
+        if not statistical.is_stat_kind(kind):
+            continue
+        graph = plotted(session, kind, run, grid)
+        colors = session.get_format(graph).get("colors", {})
+        assert bool(colors) == (kind not in without), kind
+        for name in colors:
+            before = session.render_png(graph, dpi=40)
+            session.set_format(graph, {"colors": {name: "#12AB34"}})
+            assert session.get_format(graph)["colors"][name] == "#12AB34", (kind, name)
+            assert session.render_png(graph, dpi=40) != before, (kind, name)
+            session.set_format(graph, {"colors": {name: None}})
+            assert session.get_format(graph)["colors"] == colors
+            assert session.render_png(graph, dpi=40) == before, (kind, name)
+
+
+def test_a_picked_color_stays_with_its_column(session):
+    from xyplane.plot.data import ColumnIndex
+
+    book = session.add_book("B", {"p": [1.0, 2.0, 4.0], "q": [2.0, 3.0, 5.0]}, roles={"p": "Y"})
+    graph = session.plot(book, y=["p", "q"], kind="box-plot")
+    session.set_format(graph, {"colors": {"q": "#12AB34"}})
+    column = graph_node(session, graph).settings["stat_plot"]["columns"][0]
+    ColumnIndex(session.project).by_id[column].values[:] = np.nan
+    # The empty column leaves the plot, and the other one moves to the first place but keeps its color.
+    assert session.get_format(graph)["colors"] == {"q": "#12AB34"}
+
+
+def test_color_names_that_do_not_fit_change_nothing(session):
+    run = add_run(session)
+    box, line = session.plot(run, y=["a", "b"], kind="box-plot"), session.plot(run, x="t", y="a", kind="line")
+    before = copy.deepcopy(graph_node(session, box).settings)
+    for graph, colors, message in ((box, {"nope": "#123456"}, "Elements: a, b"), (box, {"a": "nope"}, "must be a color"),
+                                   (line, {"a": "#123456"}, "statistical graph")):
+        with pytest.raises(HeadlessError, match=message):
+            session.set_format(graph, {"colors": colors})
+    assert graph_node(session, box).settings == before
+
+
+def test_the_color_scale_reaches_every_kind_that_colors_by_height(session):
+    from xyplane.plot import kinds
+
+    run, grid = add_run(session), add_grid(session)
+    by_height = ["contour", "surface"] + sorted(k for k in kinds.names() if kinds.get(k).color_scale)
+    assert {"heatmap", "kde-2d", "parallel", "polar-contour", "ternary-contour", "bars-3d"} <= set(by_height)
+    for kind in by_height:
+        graph = plotted(session, kind, run, grid)
+        options = session.get_format(graph)["options"]
+        for key in ("color_by_height", "color_by_length"):
+            if key in options:
+                session.set_format(graph, {"options": {key: True}})
+        pictures = [session.render_png(graph, dpi=40)]
+        for scale in ({"map": "blue_yellow"}, {"reverse": True}):
+            session.set_format(graph, {"color_scale": scale})
+            pictures.append(session.render_png(graph, dpi=40))
+        assert len(set(pictures)) == 3, kind
+    points = session.plot(run, x="t", y="a", z="z", kind="scatter", options={"color_by": "z"})
+    before = session.render_png(points, dpi=40)
+    session.set_format(points, {"color_scale": {"map": "grays"}})
+    assert session.render_png(points, dpi=40) != before
+    with pytest.raises(HeadlessError, match="map must be one of"):
+        session.set_format(points, {"color_scale": {"map": "jet"}})
+
+
+def test_color_scales_keep_their_promise_on_lightness():
+    from PySide6.QtGui import QColor
+
+    from xyplane.plot.color_scale import LABELS, height_color, sample
+
+    def luminance(color):
+        def linear(v):
+            return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+        c = QColor(color)
+        return 0.2126 * linear(c.redF()) + 0.7152 * linear(c.greenF()) + 0.0722 * linear(c.blueF())
+    for name in LABELS:
+        steps = np.diff([luminance(c) for c in sample(name, 41)])
+        if name in ("blue_yellow", "red_yellow"):
+            assert (steps > 0).all(), name
+        elif name in ("blues", "grays"):
+            assert (steps < 0).all(), name
+        elif name != "spectrum":
+            assert (steps[:20] > 0).all() and (steps[20:] < 0).all(), name
+        assert sample(name, 9, reverse=True) == sample(name, 9)[::-1]
+    # A file can hold any value; an unknown scale draws the default one.
+    for bad in (None, "grays", {"map": ["grays"]}, {"map": "none"}):
+        assert height_color(0.3, bad) == height_color(0.3)
+
+
+def test_legend_title_error_bar_border_and_symbol_take_any_color(session):
+    run = add_run(session)
+    graph = session.plot(run, x="t", y="a", yerr="ea", kind="line+symbol")
+    column = session.plot(run, x="t", y="a", kind="column")
+    for target, changes in ((graph, {"axes": {"x": {"title_color": "#12AB34"}}}), (graph, {"legend": {"text_color": "#12AB34"}}),
+                            (graph, {"legend": {"line_color": "#12AB34"}}), (graph, {"legend": {"fill": True, "fill_color": "#12AB34"}}),
+                            (graph, {"series": {"0": {"err_color": "#12AB34"}}}), (graph, {"series": {"0": {"marker_color": "#12AB34"}}}),
+                            (column, {"series": {"0": {"border_color": "#12AB34"}}})):
+        before = session.render_png(target, dpi=40)
+        session.set_format(target, changes)
+        assert session.render_png(target, dpi=40) != before, changes
+    with pytest.raises(HeadlessError, match="series, black"):
+        session.set_format(graph, {"series": {"0": {"err_color": "odd"}}})
+    fmt = session.get_format(graph)
+    other = session.plot(run, x="t", y="b", kind="line")
+    session.copy_format(graph, other)
+    assert session.get_format(other)["legend"]["fill_color"] == fmt["legend"]["fill_color"] == "#12AB34"

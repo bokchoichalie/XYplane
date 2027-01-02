@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QStyledItemDelegate, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QWidgetAction,
 )
 
+from xyplane.plot import color_scale
 from xyplane.plot import layout as plot_layout
 from xyplane.plot import scale as axis_scale
 from xyplane.plot import settings as st
@@ -62,7 +63,7 @@ USE_ALL_TIP = "Drop the value set on this series and use the All series value"
 # The style keys behind each section of a series. They decide whether the section says "Set on this series."
 SERIES_KEYS = {
     "Error bars": tuple(k for k in ("err_show", "err_style", "err_dir", "err_cap", "err_width", "err_color")),
-    "Symbol": ("marker", "markersize", "marker_fill", "marker_pattern"),
+    "Symbol": ("marker", "markersize", "marker_fill", "marker_pattern", "marker_color"),
     "Line": ("linewidth", "dash"),
     "Drop lines": ("drop_to", "drop_width", "drop_dash"),
     "Fill": ("opacity", "fill_pattern"),
@@ -71,6 +72,9 @@ SERIES_KEYS = {
     "Color": ("color", "marker_color"),
 }
 BAR_DIR_LABELS = {"vertical": "Vertical (Column)", "horizontal": "Horizontal (Bar)"}
+# Kinds that draw a line in the series color beside the symbols, so the symbols can have a color of their own.
+LINE_AND_SYMBOL_KINDS = ("line+symbol", "drop_lines")
+SYMBOL_COLOR_LABELS = {"series": "Series color"}
 BORDER_COLOR_LABELS = {"black": "Black", "series": "Series color", "none": "None"}
 DROP_TO_LABELS = {"x": "X axis", "y": "Y axis", "both": "Both axes"}
 PLACE_LABELS = {"inside_top_left": "Inside top left", "inside_top_right": "Inside top right",
@@ -348,15 +352,17 @@ class ColorButton(QToolButton):
     """A swatch button. Its menu shows the preset rows and the honeycomb; Custom opens the free picker
     (square, hue bar and hex field) in a popover below the button."""
 
-    def __init__(self, on_change, parent=None):
+    def __init__(self, on_change, parent=None, compact=False):
         super().__init__(parent)
         self._color = "#000000"
         self._on_change = on_change
         self._popover = None
         self.setPopupMode(QToolButton.InstantPopup)
-        self.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.setToolButtonStyle(Qt.ToolButtonIconOnly if compact else Qt.ToolButtonTextBesideIcon)
         self.setFixedHeight(26)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        if compact:
+            self.setFixedWidth(36)
         self.setStyleSheet("QToolButton { border: 1px solid %s; border-radius: 4px; padding: 0 8px;"
                            " text-align: left; background: #FFFFFF; } QToolButton::menu-indicator { image: none; }" % theme.LINE2)
         menu = QMenu(self)
@@ -567,9 +573,10 @@ class _PresetButton(QToolButton):
     HEIGHT = 30
     NAME_WIDTH = 56
 
-    def __init__(self, name, colors, parent=None):
+    def __init__(self, name, colors, parent=None, name_width=NAME_WIDTH):
         super().__init__(parent)
         self._name = name
+        self._name_width = name_width
         self._colors = list(colors)
         self.setCheckable(True)
         self.setAutoExclusive(False)
@@ -578,6 +585,10 @@ class _PresetButton(QToolButton):
         self.setCursor(Qt.PointingHandCursor)
         self.setAccessibleName(name)
         self.setToolTip(f"{name}: {len(colors)} colors")
+
+    def set_colors(self, colors):
+        self._colors = list(colors)
+        self.update()
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -591,8 +602,8 @@ class _PresetButton(QToolButton):
         font.setWeight(SEMIBOLD if self.isChecked() else QFont.Weight.Normal)
         p.setFont(font)
         p.setPen(QColor(theme.INK))
-        p.drawText(QRectF(8, 0, self.NAME_WIDTH, self.height()), Qt.AlignVCenter | Qt.AlignLeft, self._name)
-        left = 8 + self.NAME_WIDTH
+        p.drawText(QRectF(8, 0, self._name_width, self.height()), Qt.AlignVCenter | Qt.AlignLeft, self._name)
+        left = 8 + self._name_width
         cell = max((self.width() - left - 8) / max(len(self._colors), 1), 1.0)
         p.setPen(Qt.NoPen)
         for n, color in enumerate(self._colors):
@@ -737,6 +748,37 @@ class _Section(QWidget):
         w = ColorButton(put)
         self.row(label, w, lambda: w.set_color(get()))
         return w
+
+    def color_choice(self, label, items, get, put, drawn):
+        """A color that is one of a few named choices or any other color: a list with a swatch button beside it.
+        `get` gives the word or the hex color, and `drawn` the color on the graph. A color picked with the swatch
+        shows in the list as Custom."""
+        host = QWidget()
+        layout = QHBoxLayout(host)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        combo = Dropdown()
+        for value, text in items:
+            combo.addItem(text, value)
+        button = ColorButton(put, compact=True)
+        button.setAccessibleName(f"Custom {label.lower()}")
+        layout.addWidget(combo, 1)
+        layout.addWidget(button)
+
+        def load():
+            combo.blockSignals(True)
+            value = get()
+            if combo.count() > len(items):
+                combo.removeItem(len(items))
+            if combo.findData(value) < 0:
+                combo.addItem("Custom", value)
+            combo.setCurrentIndex(combo.findData(value))
+            combo.blockSignals(False)
+            button.set_color(drawn())
+        combo.currentIndexChanged.connect(lambda i: put(combo.itemData(i)))
+        self.add(PropertyRow(label, host, name_width=NAME_WIDTH), load)
+        self.rows += [(label, combo), (f"Custom {label.lower()}", button)]
+        return combo
 
     def info(self, label, get):
         w = ElidedLabel()
@@ -1051,7 +1093,9 @@ class PropertiesPanel(QWidget):
             kind = self._registered_kind()
         layout = st.active_layout(self.editor.graph.settings)
         # The layout decides which axes follow another axis and which sections the Frame has.
-        return (t, kind, layout["kind"] if layout else None, t[0] == "frame" and self._is_surface())
+        frame = (self._is_surface(), self._colors_by_height(), tuple(self._color_slots().items())) \
+            if t[0] == "frame" else ()
+        return (t, kind, layout["kind"] if layout else None, frame)
 
     def _registered_kind(self):
         spec = self.editor.graph.settings.get("stat_plot")
@@ -1061,6 +1105,26 @@ class PropertiesPanel(QWidget):
         """The 3D Surface is a statistical kind that no kind module registers, so the Frame adds its section here."""
         spec = self.editor.graph.settings.get("stat_plot")
         return isinstance(spec, dict) and spec.get("kind") == "surface"
+
+    def _color_slots(self):
+        """{element key: label} of the elements of a statistical graph whose color can be picked."""
+        scene = self.editor.scene
+        data = scene.statistical if scene is not None else None
+        return {key: slot[0] for key, slot in data.slots.items()} if data is not None else {}
+
+    def _colors_by_height(self):
+        """True when something in the graph takes its color from a height, so a color scale has an effect."""
+        settings = self.editor.graph.settings
+        spec = settings.get("stat_plot")
+        if isinstance(spec, dict):
+            registered = plot_kinds.get(spec.get("kind"))
+            if registered is None:
+                return spec.get("kind") in ("contour", "surface")
+            # Most 3D kinds color by height only when a check of theirs says so.
+            options = plot_kinds.read_options(spec, registered.options, registered.rows)
+            return registered.color_scale and options.get("color_by_height", options.get("color_by_length", True))
+        styles = [s.get("style") for _, s in self._layer0()] + [(settings.get("all_series") or {}).get("style")]
+        return any(isinstance(style, dict) and style.get("color_by") for style in styles)
 
     def _rebuild(self, key):
         target, kind = key[:2]
@@ -1119,6 +1183,10 @@ class PropertiesPanel(QWidget):
                 out += list(kind.sections(self.editor))
             elif self._is_surface():
                 out.append(("3D Surface", lambda s: three_d.view_rows(s, self.editor)))
+            if self._color_slots():
+                out.append(("Colors", self._stat_colors))
+            if self._colors_by_height():
+                out.append(("Color scale", self._color_scale))
             return out
         if k == "axis":
             ax = target[1]
@@ -1202,6 +1270,67 @@ class PropertiesPanel(QWidget):
         self._num(s, "Width", ("page", "width_mm"), d["width_mm"], 20, 2000, 1, 2, " mm")
         self._num(s, "Height", ("page", "height_mm"), d["height_mm"], 20, 2000, 1, 2, " mm")
         self._clr(s, "Background", ("page", "background"), d["background"])
+
+    def _stat_colors(self, s):
+        """The color of each element of a statistical graph, and the color sets that go to them in order."""
+        ed = self.editor
+        slots = self._color_slots()
+        path = ("stat_plot", "colors")
+
+        def slot(key):
+            return ed.scene.statistical.slots.get(key) if ed.scene is not None and ed.scene.statistical else None
+        for key, label in slots.items():
+            s.color(label, lambda key=key: (slot(key) or ("", "", "#000000"))[2],
+                    self._put((*path, key), f"Change {label} color"))
+        if len(slots) == 1:
+            s.button("Automatic color", lambda: ed.set_value(path, st.DELETE, "Reset color"))
+            return
+        s.heading("Color sets")
+        s.note("The colors go to the elements in order.")
+        s.presets = []
+
+        def pick(name):
+            colors = preset_colors(name)
+            value = st.DELETE if name == "Default" else {k: colors[n % len(colors)] for n, k in enumerate(slots)}
+            # Not set_value: it joins quick changes of one value, and each color set is an Undo step of its own.
+            ed.edit("Change colors", lambda settings: st.set_path(settings, path, value))
+        for name, colors in COLOR_PRESETS:
+            button = _PresetButton(name, colors)
+            button.clicked.connect(lambda _=False, name=name: pick(name))
+            s.add(button)
+            s.presets.append((name, button))
+
+        def load():
+            current = self._get(path, None) or None
+            for name, button in s.presets:
+                colors = preset_colors(name)
+                button.setChecked(current is None if name == "Default" else
+                                  current == {k: colors[n % len(colors)] for n, k in enumerate(slots)})
+        s.loaders.append(load)
+        load()
+
+    def _color_scale(self, s):
+        """The colors of heights. The scales show from the lowest height to the highest."""
+        d = st.DEFAULTS["color_scale"]
+        path = ("color_scale", "map")
+        s.note("Low values take the color on the left and high values the color on the right.")
+        s.scales = []
+        for name, label in color_scale.LABELS.items():
+            button = _PresetButton(label, color_scale.sample(name, 24), name_width=100)
+            button.setToolTip(label)
+            button.clicked.connect(lambda _=False, name=name: self.editor.edit(
+                "Change color scale", lambda settings: st.set_path(settings, path, name)))
+            s.add(button)
+            s.scales.append((name, button))
+
+        def load():
+            reverse = self._get(("color_scale", "reverse"), d["reverse"])
+            for name, button in s.scales:
+                button.set_colors(color_scale.sample(name, 24, reverse))
+                button.setChecked(self._get(path, d["map"]) == name)
+        s.loaders.append(load)
+        load()
+        self._chk(s, "Direction", ("color_scale", "reverse"), d["reverse"], "Reverse color scale", "Reverse")
 
     def _frame_geometry(self):
         ed = self.editor
@@ -1493,6 +1622,10 @@ class PropertiesPanel(QWidget):
         s.text("Text", lambda: self._get(path, ed.scene.axes[ax].title if ed.scene else ""),
                lambda v: ed.set_value(path, v, "Change axis title"), "Automatic")
         self._num(s, "Size", ("text", "title_pt"), st.DEFAULTS["text"]["title_pt"], 4, 100, 0.5, 1, " pt", "Change title size")
+        s.color("Color",
+                lambda: self._get(self._lp(ax, "title_color"), "") or self._axis_color(ax)
+                or self._get(("text", "color"), st.DEFAULTS["text"]["color"]),
+                self._put(self._lp(ax, "title_color"), "Change title color"))
         s.button("Automatic title", lambda: ed.set_value(path, st.DELETE, "Reset axis title"))
 
     def _axis_ticks(self, s, ax):
@@ -1552,7 +1685,11 @@ class PropertiesPanel(QWidget):
         self._chk(s, "Show", ("legend", "show"), d["show"], "Show legend")
         self._cmb(s, "Place", list(PLACE_LABELS.items()), ("legend", "place"), d["place"], "Move legend")
         self._num(s, "Font size", ("legend", "font_pt"), d["font_pt"], 4, 100, 0.5, 1, " pt")
+        self._clr(s, "Text color", ("legend", "text_color"), d["text_color"], "Change legend text color")
         self._num(s, "Frame width", ("legend", "line_width"), d["line_width"], 0, 10, 0.5, 2, " pt")
+        self._clr(s, "Frame color", ("legend", "line_color"), d["line_color"], "Change legend frame color")
+        self._chk(s, "Background", ("legend", "fill"), d["fill"], "Fill legend", "Fill")
+        self._clr(s, "Fill color", ("legend", "fill_color"), d["fill_color"], "Change legend fill color")
 
     def _legend_items(self, s):
         ed = self.editor
@@ -2092,8 +2229,9 @@ class PropertiesPanel(QWidget):
         return out or ["solid"]
 
     def _all_series_border(self, s):
-        s.combo("Color", list(BORDER_COLOR_LABELS.items()), lambda: self._all_get("border_color", "black"),
-                self._put(self._all_style_path("border_color"), "Change all series border color"))
+        s.color_choice("Color", list(BORDER_COLOR_LABELS.items()), lambda: self._all_get("border_color", "black"),
+                       self._put(self._all_style_path("border_color"), "Change all series border color"),
+                       lambda: self._border_drawn(self._all_get("border_color", "black"), self._tint(0)))
         self._all_num(s, "Width", "border_width", 0.5, 0, 10, 0.5, 2, " pt")
         s.note("Series take these border styles in turn, like the line styles.")
 
@@ -2128,7 +2266,7 @@ class PropertiesPanel(QWidget):
             add.setVisible(any(self._error_candidate(i, ser) is not None for i, ser in self._layer0()))
         s.loaders.append(load)
         load()
-        self._error_rows(s, self._all_get, self._all_style_path, "all series ")
+        self._error_rows(s, self._all_get, self._all_style_path, lambda: self._tint(0), "all series ")
 
     def _error_candidate(self, i, ser):
         """The YErr column that series `ser` would take: the first one right of its Y column in the same sheet,
@@ -2173,7 +2311,7 @@ class PropertiesPanel(QWidget):
         if self.editor.edit("Add error columns to every series", fn):
             self.editor.main_window.status_message(f"Added error columns to {len(plan)} of {total} series")
 
-    def _error_rows(self, s, get, path_of, who=""):
+    def _error_rows(self, s, get, path_of, series_color, who=""):
         """Show, direction, style, cap, line width and color, for one series or for All series."""
         d = st.ERR_DEFAULTS
         put = lambda key, text: self._put(path_of(key), f"Change {who}{text}")
@@ -2185,8 +2323,9 @@ class PropertiesPanel(QWidget):
         s.num("Cap width", lambda: get("err_cap", d["err_cap"]), put("err_cap", "error bar cap"), 0, 30, 1, 1, " pt")
         s.num("Line width", lambda: get("err_width", 0.75), put("err_width", "error bar line width"), 0.05, 10, 0.25, 2,
               " pt")
-        s.combo("Color", list(ERR_COLOR_LABELS.items()), lambda: get("err_color", d["err_color"]),
-                put("err_color", "error bar color"))
+        s.color_choice("Color", list(ERR_COLOR_LABELS.items()), lambda: get("err_color", d["err_color"]),
+                       put("err_color", "error bar color"),
+                       lambda: st.drawn_color(get("err_color", d["err_color"]), series_color()))
 
     def _series_type(self, s, i):
         self._own_bar(s, i, ("kind",))
@@ -2521,7 +2660,8 @@ class PropertiesPanel(QWidget):
         s.row("Y error", combo, load_errors)
         first = len(s.rows)
         self._error_rows(s, lambda key, default: self._series_style_default(i, key),
-                         lambda key: self._series_path(i, "style", key))
+                         lambda key: self._series_path(i, "style", key),
+                         lambda: self._series_style_default(i, "color"))
         details = [field for _, field in s.rows[first:]]
 
         def enable():
@@ -2558,6 +2698,13 @@ class PropertiesPanel(QWidget):
         self._style_num(s, "Size", i, "markersize", 1, 60, 1, 1, " pt")
         self._style_combo(s, "Fill", i, "marker_fill", list(MARKER_FILL_LABELS.items()))
         self._style_combo(s, "Pattern", i, "marker_pattern", list(FILL_PATTERN_LABELS.items()))
+        if self._series_kind(i) in LINE_AND_SYMBOL_KINDS:
+            drawn = lambda: self._series_style_default(i, "marker_color")
+            path = self._series_path(i, "style", "marker_color")
+            s.color_choice("Color", list(SYMBOL_COLOR_LABELS.items()),
+                           lambda: "series" if drawn() == self._series_style_default(i, "color") else drawn(),
+                           lambda v: self.editor.set_value(path, st.DELETE if v == "series" else v,
+                                                           "Change symbol color"), drawn)
 
     def _series_fill(self, s, i):
         self._own_bar(s, i, SERIES_KEYS["Fill"])
@@ -2593,9 +2740,17 @@ class PropertiesPanel(QWidget):
             self.editor.edit("Change grouped columns width", fn, key=("set", "grouped", "bar_width"))
         s.num("Width", lambda: self._series_style_default(i, "bar_width"), put, 1, 100, 5, 0, " %")
 
+    @staticmethod
+    def _border_drawn(value, series_color):
+        # No border has no color to show; the swatch starts from black then.
+        return st.drawn_color("black" if value == "none" else value, series_color)
+
     def _series_border(self, s, i):
         self._own_bar(s, i, SERIES_KEYS["Border"])
-        self._style_combo(s, "Color", i, "border_color", list(BORDER_COLOR_LABELS.items()))
+        value = lambda: self._series_style_default(i, "border_color")
+        s.color_choice("Color", list(BORDER_COLOR_LABELS.items()), value,
+                       self._put(self._series_path(i, "style", "border_color"), "Change border color"),
+                       lambda: self._border_drawn(value(), self._series_style_default(i, "color")))
         self._style_num(s, "Width", i, "border_width", 0, 10, 0.5, 2, " pt")
         self._style_combo(s, "Style", i, "border_dash", list(SERIES_DASH_LABELS.items()))
 
@@ -2606,16 +2761,21 @@ class PropertiesPanel(QWidget):
         self._style_combo(s, "Style", i, "drop_dash", list(SERIES_DASH_LABELS.items()))
 
     def _series_color(self, s, i):
-        """The series color: presets, shades of it, fine steps and the free picker. The symbol follows the color."""
+        """The series color: presets, shades of it, fine steps and the free picker. The symbol follows the color
+        unless it has a color of its own beside a line."""
         self._own_bar(s, i, SERIES_KEYS["Color"])
         palette = ColorPalette(label="Series color")
         palette.setAccessibleName("Series color")
 
         def put(color):
+            own_symbol = (self._series_kind(i) in LINE_AND_SYMBOL_KINDS and
+                          self._series_style_default(i, "marker_color") != self._series_style_default(i, "color"))
+
             def fn(settings):
                 style = settings["series"][i].setdefault("style", {})
                 style["color"] = color
-                style.pop("marker_color", None)
+                if not own_symbol:
+                    style.pop("marker_color", None)
             self.editor.edit("Change series color", fn, key=("set", "series", i, "style", "color"))
 
         def load():

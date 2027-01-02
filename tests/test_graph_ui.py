@@ -1601,8 +1601,12 @@ def test_series_color_section_has_palette_and_free_picker(window):
     assert set(palette.rows) == {"Default", "Grays", "Shades of this color"}
     ed.set_value(("series", 1, "style", "marker_color"), "#999999", "Change symbol color")
     palette.rows["Default"].pick(3)
-    assert graph.settings["series"][1]["style"] == {"color": palette.rows["Default"].colors()[3]}
-    assert ed.scene.series[1].style["marker_color"] == palette.rows["Default"].colors()[3]
+    # A symbol color of its own stays when the line beside it changes; a symbol in the series color follows.
+    assert graph.settings["series"][1]["style"] == {"color": palette.rows["Default"].colors()[3], "marker_color": "#999999"}
+    ed.set_value(("series", 1, "style", "marker_color"), palette.rows["Default"].colors()[3], "Change symbol color")
+    palette.rows["Default"].pick(2)
+    assert graph.settings["series"][1]["style"] == {"color": palette.rows["Default"].colors()[2]}
+    assert ed.scene.series[1].style["marker_color"] == palette.rows["Default"].colors()[2]
     palette.hex.setText("#112233")
     palette.hex.textEdited.emit("#112233")
     assert graph.settings["series"][1]["style"]["color"] == "#112233"
@@ -1799,3 +1803,87 @@ def test_selection_of_a_one_layer_graph_has_no_layer_headings(window):
     ed = open_graph(window, graph_with_series(window, "B", "C"))
     box = ed.properties.selection
     assert not [box.itemText(i) for i in range(box.count()) if box.itemText(i).startswith("Layer")]
+
+def stat_graph(window, kind="box-plot"):
+    sheet = window.sheet
+    return create_graph(window, window.book, sheet, [sheet.columns[1], sheet.columns[2]], kind)
+
+
+def test_statistical_graph_has_a_colors_section(window):
+    from xyplane.ui.color_picker import preset_colors
+
+    graph = stat_graph(window)
+    ed = open_graph(window, graph)
+    ed.select(("frame",))
+    props = ed.properties
+    assert "Color scale" not in props.section_names()
+    props.show_section("Colors")
+    sec = props.section("Colors")
+    assert [sec.field(n).color() for n in ("B", "C")] == list(st.PALETTE[:2])
+    sec.field("C")._pick("#12ab34")
+    assert list(graph.settings["stat_plot"]["colors"].values()) == ["#12ab34"]
+    assert [b["color"] for b in ed.scene.statistical.geometry[0]] == [st.PALETTE[0], "#12ab34"]
+    dict(sec.presets)["Rainbow"].click()
+    assert [b["color"] for b in ed.scene.statistical.geometry[0]] == preset_colors("Rainbow")[:2]
+    assert dict(sec.presets)["Rainbow"].isChecked()
+    dict(sec.presets)["Default"].click()
+    assert "colors" not in graph.settings["stat_plot"] and dict(sec.presets)["Default"].isChecked()
+    window.undo_stack.undo()
+    assert sec.field("B").color() == preset_colors("Rainbow")[0]
+
+
+def test_color_scale_section_shows_only_when_heights_have_colors(window):
+    graph = graph_with_series(window, "B", kind="scatter")
+    ed = open_graph(window, graph)
+    ed.select(("frame",))
+    props = ed.properties
+    assert not {"Colors", "Color scale"} & set(props.section_names())
+    ed.set_value(("series", 0, "style", "color_by"), window.sheet.columns[4].id, "Change color by")
+    props.show_section("Color scale")
+    sec = props.section("Color scale")
+    first = ed.scene.series[0].marks["color"][0]
+    dict(sec.scales)["blue_yellow"].click()
+    assert graph.settings["color_scale"]["map"] == "blue_yellow" and dict(sec.scales)["blue_yellow"].isChecked()
+    low, high = ed.scene.series[0].marks["color"][0], ed.scene.series[0].marks["color"][-1]
+    assert low != first
+    sec.field("Direction").setChecked(True)
+    assert (ed.scene.series[0].marks["color"][0], ed.scene.series[0].marks["color"][-1]) == (high, low)
+
+
+def test_error_bar_and_symbol_color_take_a_custom_color(window):
+    graph = graph_with_series(window, "B")
+    ed = open_graph(window, graph)
+    graph.settings["series"][0]["y_err"] = "D"
+    ed.select(("series", 0))
+    props = ed.properties
+    style = graph.settings["series"][0]["style"]
+    for section, key, word in (("Error bars", "err_color", "black"), ("Symbol", "marker_color", "series")):
+        props.show_section(section)
+        sec = props.section(section)
+        combo, button = sec.field("Color"), sec.field("Custom color")
+        button._pick("#12ab34")
+        assert graph.settings["series"][0]["style"][key] == "#12ab34"
+        assert combo.currentText() == "Custom" and button.color() == "#12ab34"
+        combo.setCurrentIndex(combo.findData(word))
+        assert combo.findText("Custom") < 0 and combo.currentData() == word
+    style = graph.settings["series"][0]["style"]
+    assert style["err_color"] == "black" and "marker_color" not in style
+    assert button.color() == st.PALETTE[0]
+
+
+def test_axis_title_and_legend_colors(window):
+    graph = graph_with_series(window, "B")
+    ed = open_graph(window, graph)
+    ed.select(("axis", "x"))
+    ed.properties.show_section("Title")
+    ed.properties.section("Title").field("Color")._pick("#12ab34")
+    assert ed.scene.axes["x"].texts[-1].color == "#12ab34" and ed.scene.axes["x"].texts[0].color == "#000000"
+    ed.select(("legend",))
+    sec = ed.properties.section("Legend")
+    sec.field("Text color")._pick("#12ab34")
+    sec.field("Frame color")._pick("#ab1234")
+    sec.field("Fill color")._pick("#eeeeff")
+    assert ed.scene.legend.fill_color == ""
+    sec.field("Background").setChecked(True)
+    assert (ed.scene.legend.text_color, ed.scene.legend.line_color, ed.scene.legend.fill_color) == (
+        "#12ab34", "#ab1234", "#eeeeff")

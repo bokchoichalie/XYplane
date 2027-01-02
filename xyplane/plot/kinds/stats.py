@@ -67,8 +67,9 @@ def _options(spec, defaults, rows):
     return kinds.read_options(spec, defaults, rows)
 
 
-def _color(i):
-    return PALETTE[i % len(PALETTE)]
+def _color(data, i, column):
+    """The color of the element that stands for a column, the i-th of the graph."""
+    return data.color(column.id, column.name, PALETTE[i % len(PALETTE)])
 
 
 def _px(axis, value):
@@ -168,9 +169,9 @@ def _inputs_grouped(columns):
 def _prepare_box(spec, columns):
     o = _options(spec, BOX_OPTIONS, BOX_ROWS)
     groups = _group_data(columns)
-    boxes = [{"x": i + 1.0, "w": o["box_width"] / 100, "color": _color(i), "stats": box_stats(v, o["whisker"])}
-             for i, (_, v) in enumerate(groups)]
-    data = PlotData(titles=("", _single_title([c for c, _ in groups])))
+    data = PlotData(titles=("", _single_title([c for c, _ in groups])), picked=spec.get("colors"))
+    boxes = [{"x": i + 1.0, "w": o["box_width"] / 100, "color": _color(data, i, c),
+              "stats": box_stats(v, o["whisker"])} for i, (c, v) in enumerate(groups)]
     data.x_labels = (np.arange(1, len(groups) + 1), [c.name for c, _ in groups])
     data.extents = (_category_extent(len(groups)), _box_values(boxes))
     data.geometry = (boxes, o)
@@ -187,23 +188,25 @@ def _prepare_grouped_box(spec, columns):
         raise ValueError("No nonempty labels to group by.")
     names = np.array(names)
     width = o["box_width"] / 100 / len(ys)
+    data = PlotData(picked=spec.get("colors"))
+    colors = [_color(data, j, c) for j, c in enumerate(ys)]
     boxes, drawn = [], set()
     for i, category in enumerate(categories):
         for j, c in enumerate(ys):
             stats = box_stats(c.values[:rows][names == category], o["whisker"])
             if stats is not None:
                 drawn.add(j)
-                boxes.append({"x": i + 1.0 + (j - (len(ys) - 1) / 2) * width, "w": width, "color": _color(j),
+                boxes.append({"x": i + 1.0 + (j - (len(ys) - 1) / 2) * width, "w": width, "color": colors[j],
                               "stats": stats})
     if not boxes:
         raise ValueError("No numeric values to plot.")
-    data = PlotData(titles=(_title(label), _single_title([c for j, c in enumerate(ys) if j in drawn])))
+    data.titles = (_title(label), _single_title([c for j, c in enumerate(ys) if j in drawn]))
     data.x_labels = (np.arange(1, len(categories) + 1), categories)
     data.extents = (_category_extent(len(categories)), _box_values(boxes))
     data.geometry = (boxes, o)
     for j, c in enumerate(ys):
         # An empty series gives the legend its row and swatch without drawing anything.
-        data.add(c.name, [np.nan], [np.nan], "scatter", {"color": _color(j), "marker": "square",
+        data.add(c.name, [np.nan], [np.nan], "scatter", {"color": colors[j], "marker": "square",
                                                          "marker_fill": "light"})
     return data
 
@@ -252,15 +255,15 @@ def violin_density(values, bandwidth=1.0, points=100):
 def _prepare_violin(spec, columns):
     o = _options(spec, VIOLIN_OPTIONS, VIOLIN_ROWS)
     groups = _group_data(columns)
+    data = PlotData(titles=("", _single_title([c for c, _ in groups])), picked=spec.get("colors"))
     shapes = []
-    for i, (_, v) in enumerate(groups):
+    for i, (c, v) in enumerate(groups):
         q1, median, q3 = (float(q) for q in np.percentile(v, (25, 50, 75)))
         shape = violin_density(v, o["bandwidth"])
         if shape is not None:
             shape = (shape[0], shape[1] / shape[1].max())
-        shapes.append({"x": i + 1.0, "color": _color(i), "shape": shape, "value": float(v[0]),
+        shapes.append({"x": i + 1.0, "color": _color(data, i, c), "shape": shape, "value": float(v[0]),
                        "q1": q1, "median": median, "q3": q3})
-    data = PlotData(titles=("", _single_title([c for c, _ in groups])))
     data.x_labels = (np.arange(1, len(groups) + 1), [c.name for c, _ in groups])
     data.extents = (_category_extent(len(groups)), _y_span([v for _, v in groups]))
     data.geometry = (shapes, o)
@@ -315,10 +318,11 @@ def _prepare_histogram(spec, columns):
         heights, title = counts / (v.size * np.diff(edges)), "Density"
     else:
         heights, title = counts.astype(float), "Count"
-    data = PlotData(titles=(_title(columns[0]), title))
+    data = PlotData(titles=(_title(columns[0]), title), picked=spec.get("colors"))
     data.extents = ((edges[0], edges[-1]), ())
     # Touching columns make a histogram, so the bar width fills the whole bin.
-    data.add(title, (edges[:-1] + edges[1:]) / 2, heights, "column", {"color": _color(0), "bar_width": 100})
+    data.add(title, (edges[:-1] + edges[1:]) / 2, heights, "column", {"color": PALETTE[0], "bar_width": 100},
+             key=columns[0].id)
     return data
 
 
@@ -327,16 +331,17 @@ def _prepare_histogram(spec, columns):
 def _prepare_strip(spec, columns):
     o = _options(spec, STRIP_OPTIONS, STRIP_ROWS)
     groups = _group_data(columns)
-    data = PlotData(titles=("", _single_title([c for c, _ in groups])))
+    data = PlotData(titles=("", _single_title([c for c, _ in groups])), picked=spec.get("colors"))
     data.x_labels = (np.arange(1, len(groups) + 1), [c.name for c, _ in groups])
     data.extents = (_category_extent(len(groups)), ())
     means = []
     for i, (c, v) in enumerate(groups):
         # A fixed seed keeps the points where they were on every redraw.
         offsets = (np.random.default_rng(i).random(v.size) - 0.5) * o["jitter"] / 100
+        color = _color(data, i, c)
         data.add(c.name, i + 1 + offsets, v, "scatter",
-                 {"color": _color(i), "marker": "circle", "markersize": 7, "marker_fill": "light"})
-        means.append((i + 1.0, float(v.mean()), _color(i)))
+                 {"color": color, "marker": "circle", "markersize": 7, "marker_fill": "light"})
+        means.append((i + 1.0, float(v.mean()), color))
     data.geometry = (means, o)
     return data
 
@@ -372,8 +377,9 @@ def interval_stats(values, interval="ci", level=95.0):
 def _prepare_interval(spec, columns):
     o = _options(spec, INTERVAL_OPTIONS, INTERVAL_ROWS)
     groups = _group_data(columns)
-    points = [(i + 1.0, *interval_stats(v, o["interval"], o["level"]), _color(i)) for i, (_, v) in enumerate(groups)]
-    data = PlotData(titles=("", _single_title([c for c, _ in groups])))
+    data = PlotData(titles=("", _single_title([c for c, _ in groups])), picked=spec.get("colors"))
+    points = [(i + 1.0, *interval_stats(v, o["interval"], o["level"]), _color(data, i, c))
+              for i, (c, v) in enumerate(groups)]
     data.x_labels = (np.arange(1, len(groups) + 1), [c.name for c, _ in groups])
     data.extents = (_category_extent(len(groups)), _y_span([p[1:4] for p in points]))
     data.geometry = points
@@ -405,15 +411,17 @@ def _prepare_qq(spec, columns):
     theory, v = qq_points(columns[0].values)
     if v.size < 3:
         raise ValueError("Needs at least three values.")
-    data = PlotData(titles=("Theoretical quantiles (normal)", _title(columns[0])))
-    data.add(columns[0].name, theory, v, "scatter", {"color": _color(0), "marker": "circle", "marker_fill": "light"})
+    data = PlotData(titles=("Theoretical quantiles (normal)", _title(columns[0])), picked=spec.get("colors"))
+    data.add(columns[0].name, theory, v, "scatter",
+             {"color": PALETTE[0], "marker": "circle", "marker_fill": "light"}, key=columns[0].id)
     if o["line"]:
         # The line through the quartiles resists outliers, unlike a least-squares line.
         q1, q3 = np.percentile(v, (25, 75))
         z1, z3 = sps.norm.ppf((0.25, 0.75))
         slope = (q3 - q1) / (z3 - z1)
         ends = np.array([theory[0], theory[-1]])
-        data.add("Reference", ends, q1 + slope * (ends - z1), "line", {"color": LIMIT_COLOR, "linewidth": 1.0})
+        data.add("Reference", ends, q1 + slope * (ends - z1), "line", {"color": LIMIT_COLOR, "linewidth": 1.0},
+                 key="reference")
     return data
 
 
@@ -448,12 +456,13 @@ def _prepare_control(spec, columns):
     # The observation number is the sheet row, so a missing value leaves a gap instead of renumbering the rest.
     x = np.arange(1, v.size + 1, dtype=float)
     ends = [float(present[0] + 1), float(present[-1] + 1)]
-    data = PlotData(titles=("Observation", _title(columns[0])))
+    data = PlotData(titles=("Observation", _title(columns[0])), picked=spec.get("colors"))
     data.add(columns[0].name, x, v, "line+symbol",
-             {"color": _color(0), "marker": "circle", "marker_fill": "light"})
-    data.add("Center line", ends, [center] * 2, "line", {"color": CENTER_COLOR, "linewidth": 1.0})
-    data.add("Lower limit", ends, [lower] * 2, "line", {"color": LIMIT_COLOR, "dash": "dash", "linewidth": 1.0})
-    data.add("Upper limit", ends, [upper] * 2, "line", {"color": LIMIT_COLOR, "dash": "dash", "linewidth": 1.0})
+             {"color": PALETTE[0], "marker": "circle", "marker_fill": "light"}, key=columns[0].id)
+    data.add("Center line", ends, [center] * 2, "line", {"color": CENTER_COLOR, "linewidth": 1.0}, key="center")
+    limit_color = data.color("limits", "Limits", LIMIT_COLOR)
+    data.add("Lower limit", ends, [lower] * 2, "line", {"color": limit_color, "dash": "dash", "linewidth": 1.0})
+    data.add("Upper limit", ends, [upper] * 2, "line", {"color": limit_color, "dash": "dash", "linewidth": 1.0})
     data.geometry = (x, v, center, lower, upper)
     return data
 
@@ -470,12 +479,14 @@ def limit_decimals(*values):
 def _draw_control(p, scene, geometry):
     x, v, center, lower, upper = geometry
     ax, ay, frame = scene.axes["x"], scene.axes["y"], scene.frame
+    limit_color = scene.statistical.shown("limits", LIMIT_COLOR)
+    center_color = scene.statistical.shown("center", CENTER_COLOR)
     out = (v < lower) | (v > upper)
     if out.any():
-        draw_markers(p, ax.pos(x[out]), ay.pos(v[out]), "circle", 9, LIMIT_COLOR)
+        draw_markers(p, ax.pos(x[out]), ay.pos(v[out]), "circle", 9, limit_color)
     text = scene.eff["text"]
     decimals = limit_decimals(upper, center, lower)
-    for name, value, color in (("UCL", upper, LIMIT_COLOR), ("CL", center, CENTER_COLOR), ("LCL", lower, LIMIT_COLOR)):
+    for name, value, color in (("UCL", upper, limit_color), ("CL", center, center_color), ("LCL", lower, limit_color)):
         TextItem(f"{name} = {value:.{decimals}f}", frame.right() - 4, _px(ay, value) - 2, text["tick_pt"], "br",
                  family=text["family"], color=color).draw(p)
 
@@ -483,6 +494,7 @@ def _draw_control(p, scene, geometry):
 # 2D Kernel Density
 
 KDE_REACH = 3.0
+POINT_COLOR = "#A0A0A0"
 # draw_contour puts its lowest line at a tenth of the range above the minimum, and the minimum here is 0.
 KDE_LOWEST_LEVEL = 0.1
 
@@ -531,7 +543,9 @@ def _prepare_kde(spec, columns):
     pairs = pairs[np.isfinite(pairs).all(axis=1)]
     gx, gy, z = kde2d_grid(pairs[:, 0], pairs[:, 1], o["bandwidth"])
     mx, my = np.meshgrid(gx, gy, indexing="ij")
-    data = PlotData(titles=(_title(columns[0]), _title(columns[1])))
+    data = PlotData(titles=(_title(columns[0]), _title(columns[1])), picked=spec.get("colors"))
+    if o["show_points"]:
+        data.color("points", "Points", POINT_COLOR)
     data.extents = kde_extents(pairs, gx, gy, z)
     # The tails fall to 1e-50 and below, which would print as the low end of the density key.
     z = np.where(z < 1e-3 * z.max(), 0.0, z)
@@ -542,20 +556,22 @@ def _prepare_kde(spec, columns):
 def _draw_kde(p, scene, geometry):
     pairs, xy, z, triangles, o = geometry
     if o["show_points"]:
-        draw_markers(p, scene.axes["x"].pos(pairs[:, 0]), scene.axes["y"].pos(pairs[:, 1]), "circle", 4, "#A0A0A0")
+        draw_markers(p, scene.axes["x"].pos(pairs[:, 0]), scene.axes["y"].pos(pairs[:, 1]), "circle", 4,
+                     scene.statistical.shown("points", POINT_COLOR))
     # The key of `draw_contour` stands inside the frame, over the data. A stand-in frame far to the right sends that
     # key outside the clip, and the color bar of the kinds package draws the key beside the frame instead.
     far = scene.frame.translated(1e5, 0)
-    draw_contour(p, SimpleNamespace(frame=far, axes=scene.axes), xy, z, triangles, "Density")
+    draw_contour(p, SimpleNamespace(frame=far, axes=scene.axes, eff=scene.eff), xy, z, triangles, "Density")
     if z.max() > z.min():
         kinds.draw_color_bar(p, scene, float(z.min()), float(z.max()), "Density")
 
 
 # Registration
 
-def _register(kind, needs, inputs, prepare, draw, options, rows, title, legend=False):
+def _register(kind, needs, inputs, prepare, draw, options, rows, title, legend=False, color_scale=False):
     kinds.register(kinds.PlotKind(kind, needs, inputs, prepare, draw, legend=legend, options=dict(options),
-                                  sections=kinds.properties_section(title, options, rows), rows=rows))
+                                  sections=kinds.properties_section(title, options, rows), rows=rows,
+                                  color_scale=color_scale))
 
 
 def _no_draw(p, scene, geometry):
@@ -576,4 +592,4 @@ _register("qq-plot", "Needs a Y column.", _inputs_first, _prepare_qq, _no_draw, 
 _register("control-chart", "Needs a Y column.", _inputs_first, _prepare_control, _draw_control, CONTROL_OPTIONS,
           CONTROL_ROWS, "Control Chart")
 _register("kde-2d", "Needs X and Y columns, or two Y columns.", _inputs_xy, _prepare_kde, _draw_kde, KDE_OPTIONS,
-          KDE_ROWS, "2D Kernel Density")
+          KDE_ROWS, "2D Kernel Density", color_scale=True)

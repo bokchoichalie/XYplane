@@ -839,8 +839,24 @@ class Session:
 
     def get_format(self, graph):
         """The look of a graph with every value, in the shape that `set_format` takes: page, frame, text, ticks,
-        legend, axes, series, all_series, annotations, and the options of the kind."""
-        return formatting.describe(self._find(Graph, graph, "graph").settings)
+        legend, axes, series, all_series, annotations, the options of the kind, and the colors of the elements of a
+        statistical graph."""
+        graph = self._find(Graph, graph, "graph")
+        look = formatting.describe(graph.settings)
+        slots = self._color_slots(graph)
+        if slots:
+            look["colors"] = {name: color for name, (_key, color) in slots.items()}
+        return look
+
+    def _color_slots(self, graph):
+        """{name: (key, drawn color)} of the elements of a statistical graph whose color can be set. Of two elements
+        with one name, the later one goes by its key."""
+        from xyplane.plot.render import build_scene
+        data = build_scene(graph, self.project).statistical
+        out = {}
+        for key, (label, _automatic, color) in (data.slots if data is not None else {}).items():
+            out[key if label in out else label] = (key, color)
+        return out
 
     def set_format(self, graph, changes):
         """Change the look of a graph. `changes` has the shape of `get_format` with only the values that change:
@@ -853,8 +869,15 @@ class Session:
         name. None puts a value back to automatic; for a whole series or annotation it removes it. Nothing changes
         when one value is wrong."""
         graph = self._find(Graph, graph, "graph")
+        changes = _native(changes)
+        if isinstance(changes, dict) and isinstance(changes.get("colors"), dict) and graph.settings.get("stat_plot"):
+            slots = self._color_slots(graph)
+            unknown = next((name for name in changes["colors"] if name not in slots), None)
+            if unknown is not None:
+                raise HeadlessError(f"No element is named '{unknown}'. Elements: {', '.join(slots) or 'none'}.")
+            changes = {**changes, "colors": {slots[name][0]: c for name, c in changes["colors"].items()}}
         try:
-            formatting.change(graph.settings, _native(changes), self._series_column)
+            formatting.change(graph.settings, changes, self._series_column)
         except ValueError as e:
             raise HeadlessError(str(e)) from e
         self._changed(graph)

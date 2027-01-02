@@ -47,9 +47,13 @@ Fields of PlotKind, after `kind`, `needs`, `inputs`, `prepare`, `draw`:
   defaults  Extra graph settings merged when the graph is created, for example {"all_series": {...}}.
   rows      The rows of `options` (see `properties_section`). They give the allowed values to callers that have
             no Properties panel.
+  color_scale  True when the kind colors by height, so Properties offers the color scales.
+
+A kind lets the user pick a color by asking `data.color(key, label, automatic)` for it in `prepare`, with
+`PlotData(picked=spec.get("colors"))`.
 
 Helpers for `draw` live in `xyplane.plot.render` under public names: `draw_markers(p, px, py, marker, size,
-color)`, `height_color(0..1)`, `draw_contour`, `draw_height_key(p, scene, low, high, title)`, `draw_arrow_head`,
+color)`, `height_color(0..1, scene.eff["color_scale"])`, `draw_contour`, `draw_height_key(p, scene, low, high, title)`, `draw_arrow_head`,
 `surface_projection(frame)`, `TextItem`, `text_size`, `make_pen`, `make_brush`, `marker_path`.
 Import them with `from xyplane.plot.render import ...`. Each kind module can import `render` and `statistical`
 at its top, because modules load only after both exist. Do not edit render.py, statistical.py, picker.py or
@@ -93,6 +97,7 @@ class PlotKind:
     sections: Optional[Callable] = None
     defaults: dict = field(default_factory=dict)
     rows: tuple = ()
+    color_scale: bool = False
 
 
 def register(plot_kind):
@@ -234,7 +239,7 @@ def draw_color_bar(p, scene, low, high, title):
     left, width, steps = f.right() + 14, 12.0, 60
     for i in range(steps):
         p.fillRect(QRectF(left, f.top() + i * f.height() / steps, width, f.height() / steps + 0.2),
-                   height_color(1 - i / (steps - 1)))
+                   height_color(1 - i / (steps - 1), scene.eff["color_scale"]))
     p.setBrush(Qt.NoBrush)
     p.setPen(make_pen("#617181", 0.75))
     p.drawRect(QRectF(left, f.top(), width, f.height()))

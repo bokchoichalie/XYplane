@@ -322,7 +322,8 @@ def test_each_kind_adds_its_section_to_the_frame(window, kind):
     editor = window.current_editor()
     editor.select(("frame",))
     names = editor.properties.section_names()
-    assert names[:2] == ["Frame", "Position"] and names[2:] == [SECTIONS[kind]]
+    assert names[:2] == ["Frame", "Position"] and names[2:] == [
+        SECTIONS[kind], "Colors"] + (["Color scale"] if kind == "kde-2d" else [])
 
 
 # Values, not only shapes

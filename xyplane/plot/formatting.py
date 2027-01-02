@@ -2,11 +2,12 @@
 
 `describe(settings)` lists the look and `change(settings, changes)` takes the same keys:
 
-  page, frame, text, ticks, legend   {key: value}
+  page, frame, text, ticks, legend, color_scale   {key: value}
   axes         {"x": {key: value}, "y2": {...}}         keys of AXIS_KEYS
   series       {position or name: {key: value}}         None instead of the dict removes the series
   all_series   {key: value}                             values for every series, and lists by position
   options      {key: value}                             the options of the graph kind
+  colors       {element key: color}                     the elements of a statistical graph
   annotations  {name or id: {key: value}}               None instead of the dict removes the annotation
   view_3d      {"turn": degrees, "tilt": degrees}       3D kinds
   floor_grid_3d   true or false                         3D kinds
@@ -20,13 +21,13 @@ import math
 
 from PySide6.QtGui import QColor
 
-from xyplane.plot import kinds, scale
+from xyplane.plot import color_scale, kinds, scale
 from xyplane.plot import layout as plot_layout
 from xyplane.plot import settings as st
 
 MARKERS = st.MARKER_ORDER + ("triangle_left", "triangle_right", "pentagon", "hexagon", "star", "plus", "cross",
                              "asterisk", "hline", "vline")
-SECTIONS = ("page", "frame", "text", "ticks", "legend")
+SECTIONS = ("page", "frame", "text", "ticks", "legend", "color_scale")
 AXIS_KEYS = {"range": None, "step": None, "title": None, "labels": True, **st.AXIS_DEFAULTS}
 STYLE_KEYS = {**st.series_style({}, 0, "line+symbol"), "size_by": None, "color_by": None, "display": "points"}
 SERIES_KEYS = {"name": "", "kind": "", "hidden": False, "layer": 0, "masked": [], "x": "", "y": "", "yerr": ""}
@@ -38,10 +39,12 @@ _CHOICES = {
     "label_format": ("decimal", "scientific", "engineering", "thousands"),
     "grid_major_dash": st.DASHES, "grid_minor_dash": st.DASHES, "marker": MARKERS, "marker_fill": st.MARKER_FILLS,
     "marker_pattern": st.FILL_PATTERNS, "fill_pattern": st.FILL_PATTERNS, "bar_dir": st.BAR_DIRECTIONS,
-    "border_color": st.BORDER_COLORS, "drop_to": st.DROP_TARGETS, "err_style": st.ERR_STYLES,
-    "err_dir": st.ERR_DIRECTIONS, "err_color": st.ERR_COLORS, "display": ("points", "density"),
+    "map": tuple(color_scale.LABELS), "drop_to": st.DROP_TARGETS, "err_style": st.ERR_STYLES,
+    "err_dir": st.ERR_DIRECTIONS, "display": ("points", "density"),
     **{key: st.SERIES_DASHES for key in _DASH_KEYS},
 }
+# Colors that also take a word.
+_COLOR_WORDS = {"border_color": st.BORDER_COLORS, "err_color": st.ERR_COLORS}
 # Limits of numbers, as the Properties panel has them. Other numbers go from 0 to 1000.
 _LIMITS = {
     "page.width_mm": (20, 2000), "page.height_mm": (20, 2000), "frame.width_mm": (1, 2000),
@@ -95,6 +98,10 @@ def _checked(key, value, default, section="", choices=None):
         if not _is_number(value) or not low <= value <= high or (key in _WHOLE and value != int(value)):
             raise ValueError(f"{key} must be a {'whole ' if key in _WHOLE else ''}number from {low:g} to {high:g}.")
         return int(value) if key in _WHOLE else value
+    if key in _COLOR_WORDS:
+        if value not in _COLOR_WORDS[key] and not _is_color(value):
+            raise ValueError(f"{key} must be one of: {_listed(_COLOR_WORDS[key])}, or a color such as '#1A6FDF'.")
+        return value if value in _COLOR_WORDS[key] else QColor(value).name()
     if key.endswith("color") or key == "background":
         # An empty axis color follows the text or frame color.
         if not _is_color(value) and not (value == "" and default == ""):
@@ -386,7 +393,8 @@ def _change_annotation(settings, ref, values):
 def change(settings, changes, find_column=None):
     """Apply `changes` (see the module text) to `settings` in place. `find_column(series, name)` gives the Column
     that a series change names."""
-    _known(changes, SECTIONS + ("axes", "series", "all_series", "options", "annotations", "view_3d", "floor_grid_3d"),
+    _known(changes, SECTIONS + ("axes", "series", "all_series", "options", "colors", "annotations", "view_3d",
+                      "floor_grid_3d"),
            "the changes")
     work = copy.deepcopy(settings)
     for section in SECTIONS:
@@ -420,6 +428,14 @@ def change(settings, changes, find_column=None):
         store = _options_store(work)
         for key, value in options.items():
             _put(store, key, _REMOVE if value is None and kind not in kinds.names() else value)
+    if "colors" in changes:
+        if not isinstance(work.get("stat_plot"), dict):
+            raise ValueError("colors works on a statistical graph. Use the color of a series.")
+        if not isinstance(changes["colors"], dict):
+            raise ValueError("colors must be an object of elements and colors.")
+        colors = work["stat_plot"].setdefault("colors", {})
+        for key, value in changes["colors"].items():
+            _put(colors, key, _REMOVE if value is None else _checked("color", value, "#000000"))
     for ref, values in changes.get("annotations", {}).items():
         _change_annotation(work, ref, values)
     for key in ("view_3d", "floor_grid_3d"):

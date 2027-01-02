@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from xyplane import plot
 from xyplane.model import Book, Column, Folder, Graph, Project, Sheet
+from xyplane.plot import settings as st
 from xyplane.plot import kinds
 from xyplane.plot.kinds import three_d
 from xyplane.plot.render import surface_projection
@@ -290,9 +291,15 @@ def test_properties_show_the_kind_section(window, kind):
     editor = window.current_editor()
     editor.select(("frame",))
     names = editor.properties.section_names()
-    assert names[-1] == ("Heatmap" if kind == "heatmap" else {
-        "scatter-3d": "3D Scatter", "bars-3d": "3D Bars", "trajectory-3d": "3D Trajectory",
-        "vector-3d": "3D Vector", "waterfall-3d": "3D Waterfall"}[kind])
+    title = {"heatmap": "Heatmap", "scatter-3d": "3D Scatter", "bars-3d": "3D Bars", "trajectory-3d": "3D Trajectory",
+             "vector-3d": "3D Vector", "waterfall-3d": "3D Waterfall"}[kind]
+    # The color scale shows only while the graph colors by height.
+    assert names[2:] == [title] + (["Color scale"] if kind in ("heatmap", "bars-3d") else [])
+    if kind != "heatmap":
+        key = "color_by_length" if kind == "vector-3d" else "color_by_height"
+        for on in (True, False):
+            editor.set_value(("stat_plot", "options", key), on, "Change Height")
+            assert ("Color scale" in editor.properties.section_names()) == on
 
 
 def test_properties_edit_an_option(window):
@@ -420,7 +427,7 @@ def trajectory_lines(values):
     cols = [Column(n, np.asarray(v, float), role=r) for n, v, r in
             (("a", np.arange(len(values)), "X"), ("b", np.arange(len(values)), "Y"), ("c", values, "Z"))]
     data = kinds.get("trajectory-3d").prepare({"options": {}}, cols)
-    scene = SimpleNamespace(frame=QRectF(0, 0, 400, 300), statistical=data)
+    scene = SimpleNamespace(frame=QRectF(0, 0, 400, 300), statistical=data, eff=st.effective({}))
     rec = Recorder()
     three_d._draw_trajectory(rec.mock, scene, data.geometry)
     return rec.lines()

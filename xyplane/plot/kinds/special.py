@@ -175,8 +175,12 @@ def _runs(px, py):
         yield run
 
 
-def _draw_curve(p, px, py, index, style):
-    color = st.FIRST_LINE_COLOR if index == 0 and style == "line" else st.PALETTE[index % len(st.PALETTE)]
+def _curve_color(data, index, style, column):
+    return data.color(column.id, column.name,
+                      st.FIRST_LINE_COLOR if index == 0 and style == "line" else st.PALETTE[index % len(st.PALETTE)])
+
+
+def _draw_curve(p, px, py, index, style, color):
     px, py = np.clip(px, -1e5, 1e5), np.clip(py, -1e5, 1e5)
     if style in ("line", "line_symbol"):
         p.setPen(make_pen(color, LINE_WIDTH, cap=Qt.RoundCap))
@@ -186,7 +190,6 @@ def _draw_curve(p, px, py, index, style):
                 p.drawPolyline(QPolygonF([QPointF(px[j], py[j]) for j in run]))
     if style in ("symbol", "line_symbol"):
         draw_markers(p, px, py, st.MARKER_ORDER[index % len(st.MARKER_ORDER)], MARKER_SIZE, color)
-    return color
 
 
 def _frame_pen(scene):
@@ -205,7 +208,8 @@ class _Linear:
 
 
 def _unit_scene(scene, ox, oy, k):
-    return SimpleNamespace(frame=scene.frame, axes={"x": _Linear(ox, k), "y": _Linear(oy, -k)})
+    return SimpleNamespace(frame=scene.frame, axes={"x": _Linear(ox, k), "y": _Linear(oy, -k)},
+                           eff=scene.eff)
 
 
 def _triangulate(uv, z):
@@ -319,10 +323,11 @@ def _polar_prepare(spec, columns):
     for c in radii:
         x, y = polar_to_xy(theta[:n], c.values[:n], lo, hi, o["zero"], direction, o["angle_unit"])
         series.append((c.name, x, y))
-    data = PlotData(titles=(angle_name, _title(radii[0])))
+    data = PlotData(titles=(angle_name, _title(radii[0])), picked=spec.get("colors"))
     data.extents = ((0.0, 1.0), (0.0, 1.0))
     data.geometry = SimpleNamespace(series=series, lo=lo, hi=hi, zero=o["zero"], direction=direction,
-                                    style=o["style"])
+                                    style=o["style"],
+                                    colors=[_curve_color(data, i, o["style"], c) for i, c in enumerate(radii)])
     return data
 
 
@@ -366,7 +371,8 @@ def _draw_polar(p, scene, g):
     _draw_polar_frame(p, scene, cx, cy, radius, g)
     p.save()
     p.setClipPath(_disc_path(cx, cy, radius), Qt.IntersectClip)
-    colors = [_draw_curve(p, cx + radius * x, cy - radius * y, i, g.style) for i, (_, x, y) in enumerate(g.series)]
+    for i, (_, x, y) in enumerate(g.series):
+        _draw_curve(p, cx + radius * x, cy - radius * y, i, g.style, g.colors[i])
     p.restore()
     _draw_rim(p, scene, cx, cy, radius)
     _draw_angle_labels(p, scene, cx, cy, radius, g)
@@ -374,7 +380,7 @@ def _draw_polar(p, scene, g):
         return
     f = scene.frame
     _, tick, _, _ = _text(scene)
-    for i, ((name, _, _), color) in enumerate(zip(g.series, colors)):
+    for i, ((name, _, _), color) in enumerate(zip(g.series, g.colors)):
         y = f.top() + 4 + i * tick * 1.4 + tick * 0.7
         p.setPen(make_pen(color, LINE_WIDTH))
         p.drawLine(QPointF(f.left() + 6, y), QPointF(f.left() + 30, y))
@@ -429,9 +435,10 @@ def _smith_prepare(spec, columns):
         x, y = gamma.real, gamma.imag
     else:
         x, y = first, second
-    data = PlotData(titles=(_title(columns[0]), _title(columns[1])))
+    data = PlotData(titles=(_title(columns[0]), _title(columns[1])), picked=spec.get("colors"))
     data.extents = ((0.0, 1.0), (0.0, 1.0))
-    data.geometry = SimpleNamespace(x=x, y=y, style=o["style"])
+    data.geometry = SimpleNamespace(x=x, y=y, style=o["style"], color=data.color(
+        "data", "Data", st.FIRST_LINE_COLOR if o["style"] == "line" else st.PALETTE[0]))
     return data
 
 
@@ -450,7 +457,7 @@ def _draw_smith(p, scene, g):
         for sign in (1, -1):
             (gx, gy), gr = smith_x_circle(sign * x)
             p.drawEllipse(QPointF(cx + radius * gx, cy - radius * gy), radius * gr, radius * gr)
-    _draw_curve(p, cx + radius * g.x, cy - radius * g.y, 0, g.style)
+    _draw_curve(p, cx + radius * g.x, cy - radius * g.y, 0, g.style, g.color)
     p.restore()
     _draw_rim(p, scene, cx, cy, radius)
     for r in SMITH_R:
@@ -506,10 +513,10 @@ def _ternary_prepare(spec, columns):
     x, y = ternary_xy(*(c.values[:min(len(k.values) for k in columns)] for c in columns))
     if not np.isfinite(x).any():
         raise ValueError("No rows with nonnegative components and a positive sum.")
-    data = PlotData(titles=tuple(_title(c) for c in columns[:2]))
+    data = PlotData(titles=tuple(_title(c) for c in columns[:2]), picked=spec.get("colors"))
     data.extents = ((0.0, 1.0), (0.0, 1.0))
     data.geometry = SimpleNamespace(x=x, y=y, names=[_title(c) for c in columns], total=float(o["total"]),
-                                    step=float(o["grid_step"]))
+                                    step=float(o["grid_step"]), color=data.color("data", "Symbols", st.PALETTE[0]))
     return data
 
 
@@ -561,7 +568,7 @@ def _draw_ternary(p, scene, g):
     left, base, s = geometry
     p.save()
     p.setClipPath(_polygon_path(_triangle_polygon(scene)), Qt.IntersectClip)
-    draw_markers(p, left + s * g.x, base - s * g.y, st.MARKER_ORDER[0], MARKER_SIZE, st.PALETTE[0])
+    draw_markers(p, left + s * g.x, base - s * g.y, st.MARKER_ORDER[0], MARKER_SIZE, g.color)
     p.restore()
     _draw_ternary_outline_and_titles(p, scene, g, at, geometry)
 
@@ -626,9 +633,9 @@ def _vector_prepare(spec, columns):
     tx, ty = vector_tips(x, y, angle, length, unit, scale)
     if not (np.isfinite(tx) & np.isfinite(ty)).any():
         raise ValueError("No finite arrows to plot.")
-    data = PlotData(titles=titles)
+    data = PlotData(titles=titles, picked=spec.get("colors"))
     data.extents = (np.concatenate([x, tx]), np.concatenate([y, ty]))
-    data.geometry = SimpleNamespace(x=x, y=y, tx=tx, ty=ty)
+    data.geometry = SimpleNamespace(x=x, y=y, tx=tx, ty=ty, color=data.color("data", "Arrows", st.FIRST_LINE_COLOR))
     return data
 
 
@@ -636,14 +643,13 @@ def _draw_vector(p, scene, g):
     ax, ay = scene.axes["x"], scene.axes["y"]
     x0, y0 = np.clip(ax.pos(g.x), -1e5, 1e5), np.clip(ay.pos(g.y), -1e5, 1e5)
     x1, y1 = np.clip(ax.pos(g.tx), -1e5, 1e5), np.clip(ay.pos(g.ty), -1e5, 1e5)
-    color = st.FIRST_LINE_COLOR
-    pen = make_pen(color, LINE_WIDTH, cap=Qt.RoundCap)
+    pen = make_pen(g.color, LINE_WIDTH, cap=Qt.RoundCap)
     for a, b, c, d in zip(x0, y0, x1, y1):
         if not all(math.isfinite(v) for v in (a, b, c, d)) or (a == c and b == d):
             continue
         p.setPen(pen)
         p.drawLine(QPointF(a, b), QPointF(c, d))
-        draw_arrow_head(p, QPointF(c, d), QPointF(a, b), min(ARROW_HEAD, 0.5 * math.hypot(c - a, d - b)), color)
+        draw_arrow_head(p, QPointF(c, d), QPointF(a, b), min(ARROW_HEAD, 0.5 * math.hypot(c - a, d - b)), g.color)
 
 
 # Registration
@@ -660,7 +666,8 @@ kinds.register(kinds.PlotKind(
     "polar-contour", "Needs numeric X, Y and Z columns.", lambda c: _by_roles(c, ("X", "Y", "Z")),
     _polar_contour_prepare, _draw_polar_contour, axes="none", options=dict(POLAR_CONTOUR_OPTIONS),
     hit=_disc_hit(KEY_STRIP),
-    sections=_section("Polar Contour", POLAR_CONTOUR_OPTIONS, POLAR_CONTOUR_ROWS), rows=POLAR_CONTOUR_ROWS))
+    sections=_section("Polar Contour", POLAR_CONTOUR_OPTIONS, POLAR_CONTOUR_ROWS), rows=POLAR_CONTOUR_ROWS,
+    color_scale=True))
 
 kinds.register(kinds.PlotKind(
     "smith", "Needs two Y columns.", _smith_inputs, _smith_prepare, _draw_smith, axes="none",
@@ -675,7 +682,8 @@ kinds.register(kinds.PlotKind(
 kinds.register(kinds.PlotKind(
     "ternary-contour", "Needs three component columns and a Z column.", _ternary_contour_inputs,
     _ternary_contour_prepare, _draw_ternary_contour, axes="none", options=dict(TERNARY_OPTIONS),
-    hit=_ternary_hit(KEY_STRIP), sections=_section("Ternary Contour", TERNARY_OPTIONS, TERNARY_ROWS), rows=TERNARY_ROWS))
+    hit=_ternary_hit(KEY_STRIP), sections=_section("Ternary Contour", TERNARY_OPTIONS, TERNARY_ROWS), rows=TERNARY_ROWS,
+    color_scale=True))
 
 kinds.register(kinds.PlotKind(
     "vector", "Needs angle and length columns.", _vector_inputs, _vector_prepare, _draw_vector,
