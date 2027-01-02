@@ -9,10 +9,11 @@
 <link rel="alternate" hreflang="ko" href="https://bokchoichalie.github.io/XYplane/ko/">
 <meta property="og:type" content="website">
 <meta property="og:title" content="XYplane">
-<meta property="og:description" content="논문에 바로 쓰는 과학 그래프와 데이터 분석을 위한 Windows 프로그램입니다. 실시간 미리보기 피팅, 실험계획, 신뢰성 분석, AI 연동을 지원합니다.">
+<meta property="og:description" content="논문 그래프와 데이터 분석을 브라우저에서. 설치도 가입도 필요 없는 무료 프로그램입니다.">
 <meta property="og:url" content="https://bokchoichalie.github.io/XYplane/ko/">
 <meta property="og:image" content="https://bokchoichalie.github.io/XYplane/img/workspace.png">
-<meta name="description" content="XYplane은 과학 그래프와 데이터 분석을 위한 Windows 프로그램입니다. 실제 크기로 내보내기, 실시간 미리보기 피팅, 통계, 실험계획, 신뢰성, 여러 그래프를 묶는 보드, AI Assistant와 MCP 서버를 갖췄습니다.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="description" content="논문 그래프를 그리고 데이터를 분석하는 무료 오픈 소스 프로그램입니다. 브라우저에서 바로 열리고, Windows에 설치해서 쓸 수도 있습니다.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap">
@@ -23,242 +24,96 @@
   --surface: #FFFFFF;
   --ink: #0B2242;
   --muted: #3B5578;
-  --subtle: #5D7896;
   --rule: #CBD8E6;
-  --rule-soft: #DDE6F0;
   --accent: #0992AA;
+  --accent-deep: #087A8F;
   --accent-soft: #E3F4F6;
-  --on-accent: #FFFFFF;
-  --orange: #FF6D1A;
-  --orange-soft: #FFF1E8;
-  --ok: #1E7A4C;
   --display: "Barlow Condensed", "Arial Narrow", "Roboto Condensed", sans-serif;
   --body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
   --mono: "IBM Plex Mono", Consolas, "Courier New", monospace;
 }
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; }
-body { margin: 0; background: var(--ground); color: var(--ink); font: 16px/1.62 var(--body); overflow-wrap: break-word; }
-.wrap { max-width: 1120px; margin: 0 auto; padding-inline: 20px; }
-a { color: var(--accent); text-underline-offset: 3px; }
-a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-h1, h2, h3 { font-family: var(--display); font-weight: 700; line-height: 1.02; text-wrap: balance; margin: 0; }
-h2 { font-size: clamp(2rem, 4.2vw, 2.9rem); letter-spacing: .005em; }
-h3 { font-size: 1.45rem; font-weight: 600; letter-spacing: .01em; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 16px/1.6 var(--body); overflow-wrap: break-word; }
+.wrap { max-width: 1160px; margin: 0 auto; padding-inline: 20px; }
+a { color: var(--accent-deep); text-underline-offset: 3px; }
+a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+h1, h2, h3 { font-family: var(--display); font-weight: 700; line-height: 1.05; text-wrap: balance; margin: 0; }
+h1 { font-size: clamp(2.7rem, 6.4vw, 4.6rem); line-height: .98; }
+h2 { font-size: clamp(2rem, 4.2vw, 2.9rem); }
+h3 { font-size: 1.5rem; font-weight: 600; }
 p { margin: 0; }
-.mono { font-family: var(--mono); }
-.muted { color: var(--muted); }
-.label { font-family: var(--mono); font-size: .72rem; letter-spacing: .09em; text-transform: uppercase; color: var(--subtle); }
-code { font-family: var(--mono); font-size: .88em; background: var(--accent-soft); color: var(--ink); padding: 1px 5px; border-radius: 2px; }
+img { display: block; width: 100%; height: auto; }
+code { font-family: var(--mono); font-size: .88em; background: var(--accent-soft); padding: 1px 5px; border-radius: 2px; }
+section { padding-top: 88px; scroll-margin-top: 0; }
+.sub { margin-top: 12px; max-width: 42em; color: var(--muted); font-size: 1.05rem; }
 
-/* top bar */
 .top { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--panel); border-bottom: 1px solid var(--rule); }
 .top .wrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 10px; }
-.brand { display: flex; align-items: center; gap: 10px; color: var(--ink); text-decoration: none; font-family: var(--display); font-size: 1.45rem; font-weight: 700; letter-spacing: .03em; }
-.brand img { width: 30px; height: 30px; flex: none; display: block; }
-.top nav { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: .92rem; }
+.brand { display: flex; align-items: center; gap: 10px; color: var(--ink); text-decoration: none; font: 700 1.45rem "Barlow Condensed", "Arial Narrow", sans-serif; letter-spacing: .03em; }
+.brand img { width: 30px; height: 30px; flex: none; }
+.top nav { display: flex; gap: 4px 20px; font-size: .92rem; white-space: nowrap; }
 .top nav a { color: var(--muted); text-decoration: none; }
 .top nav a:hover { color: var(--ink); }
-@media (max-width: 720px) { .top nav .opt { display: none; } }
 .lang { display: flex; flex: none; border: 1px solid var(--rule); border-radius: 3px; overflow: hidden; background: var(--surface); font: 500 .84rem var(--body); }
 .lang > * { padding: 4px 10px; white-space: nowrap; }
 .lang a { color: var(--muted); text-decoration: none; }
 .lang a:hover { color: var(--ink); background: var(--accent-soft); }
-.lang [aria-current] { background: var(--accent); color: var(--on-accent); }
-@media (max-width: 900px) {
+.lang [aria-current] { background: var(--accent-deep); color: #fff; }
+@media (max-width: 760px) {
   .top .wrap { flex-wrap: wrap; gap: 8px 16px; }
-  .top nav { order: 3; flex-basis: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
-  section { scroll-margin-top: 32px; }
+  .top nav { order: 3; flex-basis: 100%; overflow-x: auto; scrollbar-width: none; }
 }
 
-/* hero */
-.hero { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); gap: 48px; align-items: center; padding-block: 52px 36px; }
-@media (max-width: 860px) { .hero { grid-template-columns: minmax(0, 1fr); gap: 32px; padding-block: 36px 24px; } }
-.hero h1 { font-size: clamp(3.6rem, 10vw, 6.4rem); letter-spacing: .01em; line-height: .9; }
-.hero .lead { margin-top: 20px; font-size: 1.22rem; line-height: 1.5; max-width: 34em; }
-.hero .sub { margin-top: 12px; color: var(--muted); max-width: 38em; }
+.hero { padding-top: 60px; }
+.hero .lead { margin-top: 18px; max-width: 36em; font-size: 1.2rem; line-height: 1.5; color: var(--muted); }
 .cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
-.btn { display: inline-flex; align-items: center; gap: 8px; padding: 11px 18px; border-radius: 3px; font: 600 .98rem var(--body); text-decoration: none; border: 1px solid var(--accent); cursor: pointer; }
-.btn.primary { background: var(--accent); color: var(--on-accent); }
-.btn.primary:hover { filter: brightness(1.06); }
+.btn { display: inline-flex; align-items: center; padding: 12px 20px; border-radius: 3px; font: 600 1rem var(--body); text-decoration: none; border: 1px solid var(--accent-deep); background: var(--accent-deep); color: #fff; }
+.btn:hover { background: var(--ink); border-color: var(--ink); }
 .btn.ghost { background: var(--surface); color: var(--ink); border-color: var(--rule); }
 .btn.ghost:hover { border-color: var(--muted); }
-.btn[aria-disabled="true"] { background: transparent; color: var(--subtle); border-style: dashed; border-color: var(--rule); cursor: default; filter: none; }
+.small { margin-top: 12px; font-size: .9rem; color: var(--muted); }
+.window { border: 1px solid var(--rule); border-radius: 4px; background: var(--surface); box-shadow: 0 18px 44px -26px rgba(11, 34, 66, .45); }
+.hero .window { margin-top: 40px; }
 
-/* spec strip */
-.titleblock { margin-top: 32px; display: flex; flex-wrap: wrap; gap: 1px; border: 1px solid var(--ink); background: var(--ink); width: fit-content; max-width: 100%; }
-.titleblock > div { flex: 1 1 auto; padding: 6px 12px 7px; background: var(--surface); display: grid; gap: 2px; }
-.titleblock .v { font-family: var(--mono); font-size: .92rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gallery { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-top: 32px; }
+@media (max-width: 900px) { .gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } }
+.gallery figure { margin: 0; background: var(--surface); border: 1px solid var(--rule); border-radius: 3px; overflow: hidden; }
+.gallery figcaption { padding: 6px 12px 10px; font-size: .88rem; color: var(--muted); }
 
-
-.hero-fig { margin: 0; }
-.hero-fig canvas { display: block; width: 100%; max-width: 520px; aspect-ratio: 1 / 1; margin-inline: auto; background: var(--surface); border: 1px solid var(--rule); }
-.hero-fig figcaption { max-width: 520px; margin: 10px auto 0; font-size: .86rem; color: var(--muted); }
-
-/* 3-col cards */
-.ways { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin-top: 36px; border-top: 2px solid var(--ink); }
-@media (max-width: 900px) { .ways { grid-template-columns: minmax(0, 1fr); } }
-.ways > div { padding: 18px 24px 22px 0; display: grid; gap: 10px; align-content: start; border-bottom: 1px solid var(--rule); }
-@media (min-width: 901px) { .ways > div + div { padding-left: 24px; border-left: 1px solid var(--rule); } }
-.ways .big { font-family: var(--display); font-size: 2.3rem; font-weight: 700; line-height: 1; color: var(--accent); }
-.ways .for { font-size: .86rem; color: var(--subtle); }
-.ways p { font-size: .95rem; }
-
-/* sections */
-section { padding-block: 64px 8px; }
-.intro { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 40px; align-items: start; }
-.intro p { max-width: 36em; }
-@media (max-width: 860px) { .intro { grid-template-columns: minmax(0, 1fr); gap: 20px; } }
-.intro .body { display: grid; gap: 14px; color: var(--ink); }
-
-#analysis .quant { margin-top: 36px; }
-.quant { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 28px; border-top: 1px solid var(--rule); }
-.quant > div { padding: 18px 18px 18px 0; border-bottom: 1px solid var(--rule); display: grid; gap: 6px; align-content: start; }
-.quant .sym { font-family: var(--display); font-size: 1.95rem; font-weight: 700; color: var(--accent); line-height: 1; }
-.quant .unit { font-family: var(--mono); font-size: .8rem; color: var(--orange); }
-.quant p { font-size: .94rem; }
-
-.steps { list-style: none; padding: 0; margin: 32px 0 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 28px 24px; counter-reset: s; }
-@media (max-width: 900px) { .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 520px) { .steps { grid-template-columns: minmax(0, 1fr); } }
-.steps li { counter-increment: s; display: grid; gap: 4px; align-content: start; border-top: 2px solid var(--ink); padding-top: 10px; }
-.steps li::before { content: counter(s); font-family: var(--mono); font-size: .8rem; color: var(--accent); font-weight: 500; }
-.steps p { font-size: .94rem; color: var(--muted); }
-
-figure.shot { margin: 40px 0 0; }
-figure.shot img { display: block; width: 100%; height: auto; border: 1px solid var(--rule); background: var(--surface); }
-figure.shot figcaption { margin-top: 10px; font-size: .88rem; color: var(--muted); max-width: 60em; }
-
-.feats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px 36px; margin-top: 40px; }
-@media (max-width: 900px) { .feats { grid-template-columns: minmax(0, 1fr); } }
-.feats > div { display: grid; gap: 10px; align-content: start; }
-.feats ul { margin: 0; padding-left: 1.1em; display: grid; gap: 6px; font-size: .95rem; }
-.feats li::marker { color: var(--accent); }
-
-.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px 40px; margin-top: 28px; }
-.stats div { display: grid; }
-.stats b { font-family: var(--display); font-size: 3rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; color: var(--ink); }
-.stats span { font-size: .88rem; color: var(--muted); }
-.note { margin-top: 14px; font-size: .9rem; color: var(--muted); max-width: 60em; }
-
-/* Assistant & MCP pair */
-.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px; margin-top: 36px; align-items: start; }
-@media (max-width: 900px) { .pair { grid-template-columns: minmax(0, 1fr); } }
-.chat { margin: 0; }
-.chat .panel { border: 1px solid var(--ink); background: var(--surface); }
-.chat .head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; padding: 8px 14px; border-bottom: 1px solid var(--ink); background: var(--panel); }
-.chat .head .mono { font-size: .76rem; color: var(--muted); overflow-wrap: anywhere; }
-.chat .body { padding: 16px 14px 14px; display: grid; gap: 12px; font-size: .9rem; line-height: 1.5; }
-.chat .you { justify-self: end; max-width: 86%; background: var(--accent-soft); border: 1px solid var(--rule); border-radius: 3px; padding: 7px 12px; }
-.chat .call { font-family: var(--mono); font-size: .76rem; line-height: 1.5; color: var(--muted); border-left: 2px solid var(--accent); padding: 2px 0 2px 10px; overflow-wrap: anywhere; }
-.chat .call .fn { color: var(--ink); font-weight: 500; }
-.chat .call .ok { color: var(--ok); font-weight: 500; }
-.chat .approval { border: 1px solid var(--orange); background: var(--orange-soft); border-radius: 3px; padding: 10px 12px; display: grid; gap: 6px; font-size: .84rem; }
-.chat .approval .title { font-family: var(--mono); font-size: .74rem; text-transform: uppercase; letter-spacing: .06em; color: var(--orange); font-weight: 500; }
-.chat .approval .actions { display: flex; gap: 8px; margin-top: 2px; }
-.chat .approval .tag { font-family: var(--mono); font-size: .74rem; padding: 2px 8px; border-radius: 2px; border: 1px solid var(--rule); background: var(--surface); color: var(--ink); }
-.chat .approval .tag.allow { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
-.chat .usage { font-family: var(--mono); font-size: .74rem; color: var(--subtle); border-top: 1px solid var(--rule-soft); padding-top: 8px; }
-.chat figcaption { margin-top: 10px; font-size: .84rem; color: var(--muted); }
-@media (prefers-reduced-motion: no-preference) {
-  .chat .body > * { animation: rise .45s ease-out both; }
-  .chat .body > :nth-child(2) { animation-delay: .45s; }
-  .chat .body > :nth-child(3) { animation-delay: .95s; }
-  .chat .body > :nth-child(4) { animation-delay: 1.5s; }
-  .chat .body > :nth-child(5) { animation-delay: 2.0s; }
-  .chat .body > :nth-child(6) { animation-delay: 2.45s; }
+.feature { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 40px; align-items: center; margin-top: 88px; }
+.feature.flip { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+.feature.flip > div { order: 2; }
+@media (max-width: 900px) {
+  .feature, .feature.flip { grid-template-columns: minmax(0, 1fr); gap: 20px; margin-top: 64px; }
+  .feature.flip > div { order: 0; }
 }
-@keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
-.cfg { margin-top: 0; border: 1px solid var(--ink); background: var(--surface); }
-.cfg .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 14px 0; border-bottom: 1px solid var(--rule); background: var(--panel); }
-.cfg [role="tablist"] { display: flex; flex-wrap: wrap; gap: 2px; }
-.cfg [role="tab"] { font: 500 .86rem var(--body); color: var(--muted); background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 6px 10px 8px; cursor: pointer; }
-.cfg [role="tab"][aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
-.cfg .pane { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: start; padding: 14px; }
-.cfg .pane[hidden] { display: none; }
-.cfg pre { margin: 0; font: .83rem/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.cfg .where { grid-column: 1 / -1; font-size: .86rem; color: var(--muted); }
+.cols { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 28px 32px; margin-top: 40px; }
+.cols.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 900px) { .cols { grid-template-columns: repeat(2, minmax(0, 1fr)); } .cols.three { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 520px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+.cols > div { border-top: 2px solid var(--ink); padding-top: 12px; }
+.cols p { margin-top: 8px; font-size: .96rem; color: var(--muted); }
 
-.rails { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 40px; margin: 22px 0 0; padding: 0; list-style: none; }
-@media (max-width: 760px) { .rails { grid-template-columns: minmax(0, 1fr); } }
-.rails li { padding: 12px 0; border-bottom: 1px solid var(--rule); font-size: .95rem; }
-.rails b { font-weight: 600; }
-.sub-h { margin-top: 48px; font-size: 1.6rem; }
+details { margin-top: 32px; border: 1px solid var(--rule); border-radius: 3px; background: var(--surface); }
+summary { padding: 14px 18px; font-weight: 600; cursor: pointer; }
+details > div { padding: 0 18px 18px; }
+details ol { margin: 0 0 18px; padding-left: 1.3em; display: grid; gap: 8px; }
 
-/* install & download */
-.get { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 48px; margin-top: 32px; }
-@media (max-width: 860px) { .get { grid-template-columns: minmax(0, 1fr); gap: 36px; } }
-.install { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 16px; counter-reset: i; }
-.install li { counter-increment: i; display: grid; grid-template-columns: 2.2em minmax(0, 1fr); gap: 2px 8px; }
-.install li::before { content: counter(i); grid-row: span 2; font-family: var(--display); font-size: 1.9rem; font-weight: 700; color: var(--accent); line-height: 1; }
-.install b { font-weight: 600; }
-.install span { color: var(--muted); font-size: .94rem; }
-dl.req { margin: 14px 0 0; display: grid; grid-template-columns: minmax(0, 9em) minmax(0, 1fr); gap: 10px 16px; font-size: .95rem; }
-dl.req dt { color: var(--subtle); }
-dl.req dd { margin: 0; }
-
-.dl { margin-top: 40px; border: 1px solid var(--ink); background: var(--surface); }
-.dl header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; padding: 18px 20px; border-bottom: 1px solid var(--ink); background: var(--panel); }
-.dl header h3 { font-size: 1.7rem; }
-.dl .rows { display: grid; }
-.dl .row { display: grid; grid-template-columns: minmax(0, 9.5em) minmax(0, 1fr) auto; gap: 8px 16px; align-items: center; padding: 12px 20px; border-bottom: 1px solid var(--rule-soft); }
-.dl .row:last-child { border-bottom: 0; }
-.dl .row .val { font-family: var(--mono); font-size: .9rem; overflow-wrap: anywhere; }
-@media (max-width: 620px) { .dl .row { grid-template-columns: minmax(0, 1fr) auto; } .dl .row .label { grid-column: 1 / -1; } }
-.copy { font: 500 .8rem var(--body); padding: 5px 10px; border: 1px solid var(--rule); border-radius: 3px; background: var(--surface); color: var(--ink); cursor: pointer; white-space: nowrap; }
-.copy:hover { border-color: var(--muted); }
-
-/* releases */
-.rel { display: grid; gap: 22px; margin-top: 28px; }
-.rel article { display: grid; grid-template-columns: minmax(0, 9em) minmax(0, 1fr); gap: 4px 24px; border-top: 1px solid var(--rule); padding-top: 14px; }
-@media (max-width: 620px) { .rel article { grid-template-columns: minmax(0, 1fr); } }
-.rel .ver { font-family: var(--display); font-size: 1.6rem; font-weight: 700; line-height: 1; }
-.rel .date { font-family: var(--mono); font-size: .8rem; color: var(--subtle); }
-.rel ul { margin: 0; padding-left: 1.1em; display: grid; gap: 4px; font-size: .95rem; }
-
-footer { margin-top: 72px; border-top: 2px solid var(--ink); padding-block: 28px 48px; }
-footer .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px 48px; font-size: .88rem; color: var(--muted); }
-@media (max-width: 760px) { footer .cols { grid-template-columns: minmax(0, 1fr); } }
-footer .cols div { display: grid; gap: 8px; align-content: start; }
-footer h3 { font-size: 1.15rem; color: var(--ink); }
-.walkthrough { margin-top: 34px; border: 1px solid var(--ink); background: var(--surface); }
-.walkthrough .wt-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 14px 0; border-bottom: 1px solid var(--rule); background: var(--panel); }
-.walkthrough .wt-tabs { display: flex; flex-wrap: wrap; gap: 2px; }
-.walkthrough .wt-tab { font: 600 .92rem var(--body); color: var(--muted); background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 6px 12px 9px; cursor: pointer; }
-.walkthrough .wt-tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
-.walkthrough .wt-actions { display: flex; align-items: center; gap: 6px; padding-bottom: 6px; }
-.walkthrough .wt-btn { font: 500 .8rem var(--body); padding: 4px 10px; border: 1px solid var(--rule); border-radius: 3px; background: var(--surface); color: var(--ink); cursor: pointer; }
-.walkthrough .wt-btn:hover { border-color: var(--muted); }
-.walkthrough .wt-stage { position: relative; background: var(--ground); border-bottom: 1px solid var(--rule); overflow: hidden; }
-.walkthrough .wt-stage img { display: block; width: 100%; height: auto; aspect-ratio: 1200 / 740; object-fit: contain; background: var(--surface); }
-.walkthrough .wt-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--rule-soft); }
-.walkthrough .wt-progress > span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .12s linear; }
-.walkthrough .wt-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid var(--rule); background: var(--panel); }
-@media (max-width: 760px) { .walkthrough .wt-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.walkthrough .wt-step { font: 500 .85rem/1.3 var(--body); color: var(--muted); background: transparent; border: 0; border-left: 1px solid var(--rule); padding: 10px 12px; text-align: left; cursor: pointer; }
-.walkthrough .wt-step:first-child { border-left: 0; }
-.walkthrough .wt-step[aria-current="step"] { background: var(--accent-soft); color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--accent); }
-.walkthrough .wt-info { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 18px; padding: 14px 16px; }
-.walkthrough .wt-menu { font-family: var(--mono); font-size: .8rem; color: var(--accent); font-weight: 500; }
-.walkthrough .wt-summary { font-size: .94rem; color: var(--ink); flex: 1 1 360px; }
-.walkthrough .wt-count { font-family: var(--mono); font-size: .78rem; color: var(--subtle); white-space: nowrap; }
-@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+footer { margin-top: 96px; border-top: 1px solid var(--rule); padding-block: 28px 48px; font-size: .84rem; color: var(--muted); }
+footer .wrap { display: grid; gap: 10px; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 
 /* Korean: the condensed face has no Hangul, and Hangul needs more line height at a smaller size. */
 html[lang="ko"] {
   --display: "IBM Plex Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
   --body: "IBM Plex Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
-  --mono: "IBM Plex Mono", "IBM Plex Sans KR", Consolas, "Malgun Gothic", monospace;
   word-break: keep-all;
 }
-html[lang="ko"] .brand, html[lang="ko"] .hero h1 { font-family: "Barlow Condensed", "Arial Narrow", sans-serif; }
+html[lang="ko"] h1 { font-size: clamp(2rem, 4.6vw, 3.3rem); line-height: 1.25; letter-spacing: -.03em; }
 html[lang="ko"] h2 { font-size: clamp(1.6rem, 3.3vw, 2.2rem); line-height: 1.3; letter-spacing: -.02em; }
-html[lang="ko"] h3 { font-size: 1.2rem; line-height: 1.35; letter-spacing: -.01em; }
-html[lang="ko"] .sub-h, html[lang="ko"] .dl header h3 { font-size: 1.35rem; }
-html[lang="ko"] .ways .big { font-size: 1.55rem; line-height: 1.3; letter-spacing: -.02em; }
-html[lang="ko"] .quant .sym { font-size: 1.45rem; line-height: 1.3; }
-html[lang="ko"] .label { letter-spacing: .02em; }
+html[lang="ko"] h3 { font-size: 1.2rem; line-height: 1.35; }
 </style>
 </head>
 <body>
@@ -271,11 +126,9 @@ html[lang="ko"] .label { letter-spacing: .02em; }
     <nav aria-label="페이지 구역">
       <a href="#graphing">그래프</a>
       <a href="#analysis">분석</a>
-      <a href="#llm">Assistant와 MCP</a>
-      <a href="#claude-skill">Claude 스킬</a>
-      <a class="opt" href="#workspace">작업 공간</a>
-      <a href="#get">설치</a>
-      <a class="opt" href="#releases">릴리스</a>
+      <a href="#llm">AI</a>
+      <a href="#get">내려받기</a>
+      <a href="#feedback">의견 보내기</a>
       <a href="https://github.com/bokchoichalie/XYplane">GitHub</a>
     </nav>
     <div class="lang" role="group" aria-label="언어"><a lang="en" hreflang="en" href="../">English</a><span lang="ko" aria-current="true">한국어</span></div>
@@ -284,822 +137,136 @@ html[lang="ko"] .label { letter-spacing: .02em; }
 
 <main class="wrap" id="top">
   <div class="hero">
-    <div>
-      <h1>XYplane</h1>
-      <p class="lead">논문에 바로 쓰는 과학 그래프를 그리고 데이터를 분석하는 Windows 프로그램입니다. 피팅 결과를 바로 미리 보고, AI로도 조작할 수 있습니다.</p>
-      <p class="sub">실험 데이터나 스프레드시트를 불러오세요. Properties 패널에서 그래프를 실제 mm와 pt 단위로 꾸밉니다. 피팅과 통계 분석은 적용하기 전에 미리 봅니다. Overview 보드에는 여러 그래프를 나란히 놓습니다. 모든 명령은 직접, Assistant 패널에서, 또는 외부 MCP 클라이언트에서 실행할 수 있습니다.</p>
-      <div class="cta">
-        <a class="btn primary" href="#get">XYplane 0.5.3 받기</a>
-        <a class="btn ghost" href="../app/">브라우저에서 열기</a>
-        <a class="btn ghost" href="#graphing">그래프 기능 보기</a>
-      </div>
-      <div class="titleblock" aria-label="릴리스 요약">
-        <div><div class="label">버전</div><div class="v">0.5.3</div></div>
-        <div><div class="label">운영체제</div><div class="v">Windows 10 / 11, x64</div></div>
-        <div><div class="label">테스트</div><div class="v">2,000개 이상 통과</div></div>
-        <div><div class="label">설치 파일</div><div class="v">Setup.exe + ZIP</div></div>
-        <div><div class="label">라이선스</div><div class="v">GPL-3.0</div></div>
-      </div>
+    <h1>논문 그래프부터 데이터 분석까지, 브라우저 하나로.</h1>
+    <p class="lead">엑셀이나 CSV 파일을 열어 그래프를 그리고, 피팅과 통계까지 이어서 하세요.</p>
+    <div class="cta">
+      <a class="btn" href="../app/">브라우저에서 바로 열기</a>
+      <a class="btn ghost" href="#get">Windows용 내려받기</a>
     </div>
-    <figure class="hero-fig">
-      <canvas id="hero-plot" width="520" height="520" role="img" aria-label="XYplane 그래프가 그려지는 애니메이션. 안쪽 눈금이 있는 좌표축, 오차 막대가 있는 측정점, 지수 감쇠 피팅 곡선, 범례가 보인다."></canvas>
-      <figcaption>그래프 탭, Overview 카드, 300 dpi 이미지, 벡터 PDF를 모두 같은 렌더링 엔진이 그립니다. 그래서 mm와 pt 치수가 어디서나 같습니다.</figcaption>
-    </figure>
+    <p class="small">무료 · 설치 없음 · 회원가입 없음</p>
+    <p class="small">파일은 내 컴퓨터에만 남습니다. 처음 열 때 약 40 MB를 받습니다.</p>
+    <img class="window" src="../img/workspace.png" width="2040" height="1230" alt="XYplane 창. 오차 막대가 있는 감쇠 곡선과 지수 피팅이 있고, 왼쪽에 프로젝트 트리, 오른쪽에 그래프 설정이 있다.">
   </div>
 
   <section id="graphing" aria-labelledby="graphing-h">
-    <div class="intro">
-      <h2 id="graphing-h">논문용 그래프를 바로 꾸밉니다</h2>
-      <div class="body">
-        <p>XYplane은 페이지 크기, 축 상자 크기, 여백, 눈금 길이, 선 굵기를 실제 단위(mm와 pt)로 저장합니다. 화면에서 본 그대로 300 dpi 이미지나 벡터 PDF로 나와 학술지에 제출할 수 있습니다.</p>
-        <p>서식 대화상자가 따로 뜨지 않습니다. 축, 계열, 프레임, 범례, 주석을 클릭하면 오른쪽 Properties 패널에 설정이 바로 열립니다. 여러 그래프의 모양을 맞출 때는 Copy Graph Format으로 스타일만, 또는 배치까지 한 번에 옮깁니다.</p>
-      </div>
+    <h2 id="graphing-h">논문에 쓰는 그래프 53종</h2>
+    <p class="sub">축이든 범례든 고치고 싶은 곳을 클릭하면 됩니다. 크기는 학술지 규정에 맞춰 mm로 정하고 PDF, SVG, TIF, PNG, JPG로 저장합니다.</p>
+    <div class="gallery">
+      <figure><img src="../img/gallery/surface.png" width="965" height="739" loading="lazy" alt=""><figcaption>3D 표면</figcaption></figure>
+      <figure><img src="../img/gallery/xrd.png" width="965" height="739" loading="lazy" alt=""><figcaption>XRD 패턴</figcaption></figure>
+      <figure><img src="../img/gallery/violin.png" width="965" height="739" loading="lazy" alt=""><figcaption>바이올린 플롯</figcaption></figure>
+      <figure><img src="../img/gallery/contour.png" width="965" height="739" loading="lazy" alt=""><figcaption>등고선</figcaption></figure>
+      <figure><img src="../img/gallery/fit.png" width="965" height="739" loading="lazy" alt=""><figcaption>산점도와 피팅 곡선</figcaption></figure>
+      <figure><img src="../img/gallery/ternary.png" width="965" height="739" loading="lazy" alt=""><figcaption>삼각 등고선</figcaption></figure>
+      <figure><img src="../img/gallery/matrix.png" width="965" height="739" loading="lazy" alt=""><figcaption>산점도 행렬</figcaption></figure>
+      <figure><img src="../img/gallery/tensile.png" width="965" height="739" loading="lazy" alt=""><figcaption>응력-변형률 곡선</figcaption></figure>
     </div>
-    <div class="ways">
+
+    <div class="feature flip" id="workspace">
       <div>
-        <span class="big">실제 mm와 pt 크기</span>
-        <span class="for">기본 페이지 272.29 × 208.45 mm, 300 dpi</span>
-        <p>PNG, LZW 압축 TIF, JPG, 벡터 PDF로 바로 내보내거나 클립보드에 복사합니다. 눈금 숫자와 축 제목이 페이지 밖으로 나가지 않게 여백이 자동으로 맞춰집니다.</p>
+        <h3>그래프 여러 개를 한 화면에서 비교</h3>
+        <p class="sub">Overview를 켜면 프로젝트의 그래프가 한 화면에 모입니다. 배치를 저장해 두거나, 그대로 그림 한 장으로 뽑을 수 있습니다.</p>
       </div>
-      <div>
-        <span class="big">바로 고치는 Properties</span>
-        <span class="for">대화상자 없이 즉시 편집, Undo 지원</span>
-        <p>그래프 비율, 네 방향 축, 기호, 오차 막대, 글자와 도형 주석을 바로 고칩니다. 여러 개를 고르면 공통 값을 한꺼번에 바꿉니다. 그래프 서식을 복사해 붙이면 그림들의 모양이 빠르게 통일됩니다.</p>
-      </div>
-      <div>
-        <span class="big">그래프 53종</span>
-        <span class="for">검색과 미리보기가 되는 그래프 목록</span>
-        <p>선, 산점도, 선+기호, 영역, 막대, 범주형 및 효과 파레토, 와이블 확률, 등고선, 3D 표면과 반응 표면, PCA(점수, 적재, 바이플롯, 스크리), 덴드로그램, 산점도 행렬, 주효과도, 교호작용도 등을 그립니다.</p>
-      </div>
+      <img class="window" src="../img/overview.png" width="2040" height="1230" loading="lazy" alt="그래프 아홉 개를 격자로 배치한 XYplane의 Overview.">
     </div>
-    <figure class="shot">
-      <img src="../img/workspace.png" width="1440" height="860" alt="XYplane 주 창. 오차 막대가 있는 Decay Kinetics 산점도와 빨간 ExpDec1 피팅 곡선이 있고, 왼쪽에 Project 트리, 위쪽에 내보내기 막대, 오른쪽에 Properties 패널이 있다." loading="lazy">
-      <figcaption>XYplane의 그래프 탭. 왼쪽은 Project 트리와 접힌 Assistant, 위쪽은 페이지 크기와 300 dpi 내보내기 막대, 오른쪽은 바로 고치는 Properties 패널입니다.</figcaption>
-    </figure>
   </section>
 
   <section id="analysis" aria-labelledby="analysis-h">
-    <div class="intro">
-      <h2 id="analysis-h">미리 보며 하는 분석, 통계, 실험계획, 신뢰성</h2>
-      <div class="body">
-        <p>분석 명령을 고르면 기본값으로 바로 계산하고, 그래프 위에 빨간 미리보기 곡선을 보여 줍니다. 원래 데이터는 바뀌지 않습니다. Analysis 패널에서 값을 바꾸면 곡선도 바로 바뀝니다. Apply를 누르면 결과 시트와 연결된 그래프가 생기고, Revert를 누르면 마지막으로 적용한 상태로 돌아갑니다.</p>
-        <p>원본 시트의 값을 고치면 연결된 결과도 자동으로 다시 계산하고, Undo 한 번으로 함께 되돌립니다. 결과 탭 위의 띠를 누르면 원본 그래프와 시트로 갑니다.</p>
+    <h2 id="analysis-h">분석 기능 86가지</h2>
+    <div class="feature" style="margin-top:32px">
+      <div>
+        <h3>그래프를 보면서 하는 피팅</h3>
+        <p class="sub">설정을 바꿀 때마다 그래프 위의 곡선이 바로 달라집니다. 나중에 데이터를 고치면 결과도 다시 계산되니, 처음부터 할 필요가 없습니다.</p>
       </div>
+      <img class="window" src="../img/analysis.png" width="2040" height="1230" loading="lazy" alt="XYplane의 비선형 피팅. 측정점 위에 빨간 미리보기 곡선이 있고 오른쪽에 피팅 설정이 있다.">
     </div>
-    <div class="quant">
-      <div>
-        <span class="sym">분석</span>
-        <span class="unit">피팅 · 신호 · 미적분 · 피크 · 곡선</span>
-        <p>선형, 다항식, 비선형(ExpDec1, Gaussian 등), 다중, 전역 피팅. Savitzky–Golay 평활화, FFT/IFFT, 필터, 기준선, 포락선. 적분, 미분, 피크 찾기, 데이터 줄이기.</p>
-      </div>
-      <div>
-        <span class="sym">통계</span>
-        <span class="unit">기술통계 · 검정 · ANOVA · 다변량</span>
-        <p>기술통계와 행 통계, 도수 분포, 가설 검정, 정규성 검정, 이상치 검정(Grubbs, Q 검정), 일원 및 이원 ANOVA. PCA, 계층적 군집, K-평균, LDA, PLS 회귀, 상관 행렬.</p>
-      </div>
-      <div>
-        <span class="sym">실험계획(DOE)</span>
-        <span class="unit">요인배치 · 다구치 · 반응표면 · 최적화</span>
-        <p>완전 및 부분 요인배치, 다구치 직교배열 L4–L27(L16의 6–8인자는 Ross 열 배치가 기본값), 중심합성 계획과 Box–Behnken 계획, 랜덤화, S/N비 분석, 반응표면, 만족도 함수 최적화.</p>
-      </div>
-      <div>
-        <span class="sym">신뢰성</span>
-        <span class="unit">와이블 · 가속수명 · 피로 · 열화</span>
-        <p>관측중단 데이터의 와이블 모수 추정과 B10 수명, 분포 비교, 신뢰한계가 있는 확률도, 고장률 그림, 아레니우스 및 역거듭제곱 가속수명시험, Basquin S–N 피로, 열화, 신뢰성 성장, 시스템 신뢰도.</p>
-      </div>
-    </div>
-    <p class="note">네 메뉴에 80개가 넘는 분석이 있습니다. 계산은 기준 데이터와 교재 예제로 자동 검증합니다.</p>
-
-    <div class="walkthrough" id="guides" aria-label="실험계획과 신뢰성 따라 하기">
-      <div class="wt-bar">
-        <div class="wt-tabs" role="tablist" aria-label="따라 하기 주제">
-          <button class="wt-tab" type="button" role="tab" aria-selected="true" data-topic="doe">실험계획 · 완전 요인배치</button>
-          <button class="wt-tab" type="button" role="tab" aria-selected="false" data-topic="reliability">신뢰성 · 와이블 수명</button>
-        </div>
-        <div class="wt-actions">
-          <button class="wt-btn" type="button" id="wt-prev">이전</button>
-          <button class="wt-btn" type="button" id="wt-next">다음</button>
-          <button class="wt-btn" type="button" id="wt-play" aria-pressed="true">멈춤</button>
-        </div>
-      </div>
-      <div class="wt-stage">
-        <img id="wt-img" src="../img/guides/doe-step1.png" width="1200" height="740" alt="XYplane 실험계획 1단계 화면. Analysis 패널에서 완전 요인배치의 인자를 정한다." loading="lazy">
-        <div class="wt-progress" aria-hidden="true"><span id="wt-fill"></span></div>
-      </div>
-      <div class="wt-steps" id="wt-steps" aria-label="따라 하기 단계"></div>
-      <div class="wt-info">
-        <span class="wt-menu" id="wt-menu">DOE ▸ Create Design ▸ Full Factorial…</span>
-        <span class="wt-summary" id="wt-summary">Analysis 패널에서 인자 수(3), 인자 이름(Temp, Press, Time), 낮은 수준과 높은 수준을 정합니다. 그다음 실험표를 만듭니다.</span>
-        <span class="wt-count" id="wt-count">단계 1 / 4</span>
-      </div>
+    <div class="cols">
+      <div><h3>피팅과 신호</h3><p>선형, 비선형, 전역 피팅, 평활화, FFT, 기준선, 피크, 적분</p></div>
+      <div><h3>통계</h3><p>가설 검정, ANOVA, 이상치, PCA, 군집, 회귀</p></div>
+      <div><h3>실험계획</h3><p>요인배치, 다구치, 반응표면 계획, 최적화</p></div>
+      <div><h3>신뢰성</h3><p>와이블, 가속수명시험, 피로, 열화</p></div>
     </div>
   </section>
 
   <section id="llm" aria-labelledby="llm-h">
-    <div class="intro">
-      <h2 id="llm-h">나, Assistant, MCP가 같은 명령을 씁니다</h2>
-      <div class="body">
-        <p>메뉴, <code>Ctrl+K</code> 명령 검색, 내장 Assistant 패널, 로컬 MCP 서버가 모두 같은 XYplane 명령을 실행합니다. 등록되지 않은 임의의 코드는 실행하지 않습니다.</p>
-        <p>축 범위, 서식, 변환처럼 되돌릴 수 있는 편집은 바로 실행하고 Undo 한 번으로 되돌립니다. 항목 삭제, 저장과 덮어쓰기, 내보내기, 프로젝트 닫기는 승인 카드에서 허락해야 실행합니다.</p>
-      </div>
+    <h2 id="llm-h">AI가 그린 그래프도 직접 수정</h2>
+    <p class="sub">AI가 만든 그래프를 프로젝트 파일로 받아 색과 눈금까지 직접 고칠 수 있습니다. 물론 AI 없이 써도 됩니다.</p>
+    <div class="cols three">
+      <div><h3>Claude와 대화하면서</h3><p>XYplane 스킬을 추가하고, 데이터 파일을 올려 그려 달라고 하면 됩니다. 그림과 프로젝트 파일을 함께 받습니다.</p></div>
+      <div><h3>평소 쓰던 AI 도구로</h3><p>Windows 프로그램에 MCP 서버가 들어 있어 Claude Code나 Codex에 연결할 수 있습니다.</p></div>
+      <div><h3>Windows 프로그램 안에서</h3><p>내장된 Assistant에게 말로 시키면 됩니다. Claude, Gemini, OpenAI 호환 서비스, 로컬 모델을 지원합니다. 지우거나 저장할 때는 먼저 물어봅니다.</p></div>
     </div>
-    <div class="ways">
+    <details id="claude-skill">
+      <summary>Claude 스킬 추가하는 방법</summary>
       <div>
-        <span class="big">내장 Assistant</span>
-        <span class="for">Claude, Gemini, OpenAI 호환, 로컬 모델</span>
-        <p>Project 트리 바로 아래에서 대화합니다. Anthropic, Google, OpenAI 호환 서비스(NVIDIA API, OpenRouter 등), 로컬 Ollama나 llama.cpp 서버를 씁니다. API 키는 Windows 자격 증명 관리자에 저장합니다. <em>Remember key</em>를 끄면 실행 중인 동안 메모리에만 둡니다. 토큰 사용량은 요청마다 보여 줍니다.</p>
-      </div>
-      <div>
-        <span class="big">외부 MCP 서버</span>
-        <span class="for">Streamable HTTP, 실행할 때마다 새 Bearer 토큰</span>
-        <p><code>Settings ▸ Assistant ▸ External MCP…</code>에서 로컬 서버를 켜고 Claude Desktop, Claude Code, Codex, MCP Inspector를 연결합니다. <code>run_commands</code>로 보낸 명령 묶음은 탭, 분리한 창, Overview 어디서나 Undo 한 번으로 되돌립니다.</p>
-      </div>
-      <div>
-        <span class="big">인터넷 없이도 작동</span>
-        <span class="for">AI 설정 없이 모든 기능 사용</span>
-        <p>그래프, 분석, 보드 기능은 모두 키나 인터넷 없이 작동합니다. 직접 허용하지 않으면 시트의 데이터 값을 클라우드 모델이나 MCP 클라이언트에 보내지 않습니다.</p>
-      </div>
-    </div>
-
-    <div class="pair">
-      <figure class="chat" aria-labelledby="chat-cap">
-        <div class="panel">
-          <div class="head"><span class="label">Assistant</span><span class="mono">claude-opus-5-5 · session key</span></div>
-          <div class="body">
-            <p class="you">X축을 0부터 25까지로 하고 Y축은 데이터에 맞춰 줘.</p>
-            <p class="call">→ <span class="fn">graph.set_range</span>({"axis": "x", "min": 0, "max": 25}) <span class="ok">✓</span><br>→ <span class="fn">graph.rescale_y</span>() <span class="ok">✓</span></p>
-            <p class="you">임시로 만든 Graph 2를 지워 줘.</p>
-            <div class="approval">
-              <div class="title">승인 필요 · 항목 삭제</div>
-              <div>프로젝트 트리에서 <code>Graph 2</code>를 지울까요? 승인한 뒤에도 Undo로 되돌릴 수 있습니다.</div>
-              <div class="actions"><span class="tag allow">Approve</span><span class="tag">Cancel</span></div>
-            </div>
-            <p class="call">→ <span class="fn">project.delete_node</span>({"name": "Graph 2"}) <span class="ok">✓ 승인됨</span></p>
-            <div class="usage">토큰: 입력 533 + 출력 139 = 672 · Undo 한 번으로 되돌리기</div>
-          </div>
-        </div>
-        <figcaption id="chat-cap">Assistant의 작업 방식. 되돌릴 수 있는 변경은 바로 적용하고, 삭제 같은 작업은 승인 카드를 누를 때까지 기다립니다.</figcaption>
-      </figure>
-
-      <div>
-        <div class="cfg" id="connect">
-          <div class="bar">
-            <span class="label">외부 MCP 설정</span>
-            <div role="tablist" aria-label="MCP 안내">
-              <button type="button" role="tab" id="tab-url" aria-controls="pane-url" aria-selected="true">서버 켜기</button>
-              <button type="button" role="tab" id="tab-hdr" aria-controls="pane-hdr" aria-selected="false" tabindex="-1">인증 헤더</button>
-              <button type="button" role="tab" id="tab-tools" aria-controls="pane-tools" aria-selected="false" tabindex="-1">MCP 도구</button>
-            </div>
-          </div>
-          <div class="pane" role="tabpanel" id="pane-url" aria-labelledby="tab-url">
-            <pre id="code-url">Settings ▸ Assistant ▸ External MCP…
-1. Start local MCP server를 누릅니다
-2. Streamable HTTP URL과 Bearer 토큰을 복사합니다
-3. 필요하면 "Share data values with MCP clients"를 켭니다</pre>
-            <button class="copy" type="button" data-copy="code-url">복사</button>
-            <p class="where">서버를 다시 켜면 localhost 주소의 포트와 Bearer 토큰이 모두 바뀝니다.</p>
-          </div>
-          <div class="pane" role="tabpanel" id="pane-hdr" aria-labelledby="tab-hdr" hidden>
-            <pre id="code-hdr">Authorization: Bearer &lt;session-token&gt;
-Content-Type: application/json</pre>
-            <button class="copy" type="button" data-copy="code-hdr">복사</button>
-            <p class="where">localhost에서만 연결을 받고 Origin도 검사합니다. 그래서 외부 웹사이트가 실행 중인 앱을 부를 수 없습니다.</p>
-          </div>
-          <div class="pane" role="tabpanel" id="pane-tools" aria-labelledby="tab-tools" hidden>
-            <pre id="code-tools">list_commands      # 등록된 명령과 입력 형식 보기
-project_summary    # Book, 열, 그래프, 현재 선택 읽기
-run_commands       # 명령 묶음을 Undo 한 번 단위로 실행(또는 승인 요청)
-approval_status    # 승인 요청의 결과 확인</pre>
-            <button class="copy" type="button" data-copy="code-tools">복사</button>
-            <p class="where">MCP Inspector CLI와 Codex CLI로 실행 중인 XYplane 창에 연결해 처음부터 끝까지 확인했습니다.</p>
-          </div>
-        </div>
-        <p class="note">외부 MCP에서 한 편집도 Assistant 패널의 같은 승인 대기열을 거치고, Overview와 프로젝트의 Undo 기록을 구분해 따릅니다.</p>
-      </div>
-    </div>
-
-    <h3 class="sub-h">기본으로 갖춘 안전장치</h3>
-    <ul class="rails">
-      <li><b>키 보호.</b> API 키는 Windows 자격 증명 관리자에 저장합니다. <em>Remember key</em>를 끄면 실행 중인 동안에만 둡니다. <code>.xyp</code> 프로젝트 파일에는 절대 쓰지 않습니다.</li>
-      <li><b>데이터는 허용할 때만 전송.</b> 요청에는 기본으로 구조 요약(Book, 열, 그래프 이름)만 들어갑니다. 셀 값은 직접 켜야 보냅니다.</li>
-      <li><b>명시적인 승인.</b> 삭제, 저장과 덮어쓰기, 내보내기, 프로젝트 닫기는 Approve를 누를 때까지 멈춥니다.</li>
-      <li><b>한 번에 되돌리기와 반복 차단.</b> 여러 명령을 묶어 실행해도 Undo 한 번으로 되돌립니다. 같은 도구가 세 번 실패하면 자동으로 멈춥니다.</li>
-    </ul>
-  </section>
-
-  <section id="claude-skill" aria-labelledby="skill-h">
-    <div class="intro">
-      <h2 id="skill-h">Claude에게 XYplane 그래프를 부탁하세요</h2>
-      <div class="body">
-        <p>Claude 계정에 XYplane 스킬을 추가하세요. 그다음 대화에 데이터 파일을 붙이고 그래프를 부탁하면 됩니다. Claude가 창 없이 XYplane을 실행해 그림과 고칠 수 있는 <code>.xyp</code> 프로젝트를 줍니다. 컴퓨터에 XYplane을 설치하지 않아도 됩니다.</p>
-        <p>직접 고치려면 받은 프로젝트를 <a href="../app/">브라우저 버전</a>이나 Windows 프로그램에서 여세요.</p>
-      </div>
-    </div>
-    <div class="get">
-      <div>
-        <h3>처음 한 번만 설정</h3>
-        <ol class="install">
-          <li><b>스킬을 내려받으세요.</b><span><code>xyplane-skill.zip</code>을 그대로 두세요. 압축을 풀지 마세요.</span></li>
-          <li><b>Claude가 파일을 만들 수 있게 하세요.</b><span>claude.ai에서 <code>Settings ▸ Capabilities</code>를 열고 <em>Create and edit files</em>를 켜세요. <em>Code execution and file creation</em>이라고 나올 수도 있습니다. 스킬이 PyPI에서 Qt를 내려받으므로 그 아래의 인터넷 접속 설정도 켜세요.</span></li>
-          <li><b>파일을 올리세요.</b><span>사이드바에서 <code>플러그인(Plugins)</code>을 열고 <code>추가(Add) ▸ Upload plugin</code>을 누르세요. 사이드바에 <code>Customize</code>가 보이면 <code>Customize ▸ Skills ▸ + ▸ Create skill ▸ Upload a skill</code>을 여세요.</span></li>
-          <li><b>스킬이 켜져 있는지 확인하세요.</b><span>목록에 <code>xyplane</code>으로 나옵니다.</span></li>
+        <ol>
+          <li>스킬을 내려받아 압축을 풀지 말고 그대로 두세요.</li>
+          <li>claude.ai의 <code>Settings ▸ Capabilities</code>에서 파일 만들기와 그 아래 인터넷 접속 설정을 켜세요.</li>
+          <li><code>Plugins ▸ Add ▸ Upload plugin</code> 또는 <code>Customize ▸ Skills ▸ + ▸ Create skill ▸ Upload a skill</code>에서 내려받은 파일을 올리세요.</li>
+          <li>대화창에 데이터 파일을 올리고 “XYplane으로 응력-변형률 그래프 그려 줘”라고 쓰면 됩니다.</li>
         </ol>
+        <a class="btn" href="../skill/xyplane-skill.zip" download>스킬 내려받기</a>
+        <p class="small">이때 데이터 파일은 다른 첨부 파일처럼 Claude로 전송됩니다.</p>
       </div>
-      <div>
-        <h3>대화에서 쓰기</h3>
-        <dl class="req">
-          <dt>새 그래프</dt><dd>CSV나 Excel 파일을 붙이고 “XYplane으로 응력-변형률 그래프를 그려 줘. Y축은 0부터 400 MPa까지로 해 줘.”</dd>
-          <dt>그래프 고치기</dt><dd><code>.xyp</code> 파일을 붙이고 “XYplane 스킬로 Y축을 로그로 바꾸고 PDF로 줘.”</dd>
-          <dt>받는 것</dt><dd>PNG, JPG, TIF, SVG, PDF 그림과 <code>.xyp</code> 프로젝트</dd>
-          <dt>피팅과 검정</dt><dd>“XYplane으로 이 데이터에 직선을 맞추고 기울기를 보여 줘.” “이 두 집단을 t 검정으로 비교해 줘.”</dd>
-          <dt>그래프 종류</dt><dd>모두 됩니다. 2D, 이중 Y축과 패널, 등고선, 히트맵, 3D, 박스 플롯, 히스토그램, 극좌표, 삼각도 등</dd>
-          <dt>그 밖에</dt><dd>곡선 피팅, 통계, 피크, 실험계획, 신뢰성, 여러 그래프를 한 그림으로 묶기</dd>
-          <dt>첫 그래프</dt><dd>대화에서 처음 그릴 때는 Claude가 XYplane을 준비하므로 시간이 더 걸립니다</dd>
-          <dt>내 데이터</dt><dd>다른 첨부 파일처럼 Claude로 전송됩니다. 비공개 데이터는 Windows 프로그램에서 AI 없이 쓰세요.</dd>
-        </dl>
-      </div>
-    </div>
-    <div class="dl">
-      <header>
-        <div>
-          <div class="label">내려받기 · 초기 버전</div>
-          <h3>Claude용 XYplane 스킬</h3>
-        </div>
-        <a class="btn primary" href="../skill/xyplane-skill.zip" download>스킬 내려받기</a>
-      </header>
-    </div>
-    <p class="note">스킬은 모든 그래프를 그리고, 모든 분석을 실행하고, 그림을 내보냅니다. 마우스 도구, 확대, 설정은 브라우저 버전과 Windows 프로그램에 있습니다.</p>
-  </section>
-
-  <section id="workspace" aria-labelledby="workspace-h">
-    <h2 id="workspace-h">원본 데이터에서 여러 그래프 보드까지</h2>
-    <p class="muted" style="margin-top:12px;max-width:46em">창 하나에서 깔끔하게 작업합니다. 탭은 2×2까지 나누고, 모니터가 여러 개면 창으로 떼어 냅니다. Overview 보드의 그래프는 데이터가 바뀌면 함께 바뀝니다.</p>
-    <ol class="steps">
-      <li><h3>불러오기와 시트</h3><p>CSV, Excel, <code>.opju</code> 파일을 엽니다. 고정된 머리글 4줄을 고치고, 단위를 그 자리에서 바꾸고, <code>F(x)=</code> 수식으로 열을 계산합니다.</p></li>
-      <li><h3>그리기와 꾸미기</h3><p>Plot 목록에서 그래프 종류를 고릅니다. 그다음 Properties 패널에서 축, 눈금, 프레임, 범례를 다듬습니다.</p></li>
-      <li><h3>분석</h3><p>피팅, 평활화, 통계, 실험계획, 신뢰성 분석을 빨간 미리보기로 확인합니다. 결과 탭은 원본과 연결됩니다.</p></li>
-      <li><h3>Overview와 내보내기</h3><p>Overview를 켜서 그래프를 Fit, Grid, Free 배치로 비교합니다. 보드로 저장해 다시 쓰고, 전체 화면으로 발표하고, 그림으로 내보냅니다.</p></li>
-    </ol>
-    <figure class="shot">
-      <img src="../img/overview.png" width="1440" height="860" alt="XYplane의 Overview 화면. 번호가 붙은 그래프 네 개(Decay Kinetics, Wear Loss, Damped Response, Defect Pareto)가 2×2 Fit 배치로 있고, 오른쪽에 Layout 패널과 Properties가 있다." loading="lazy">
-      <figcaption>그래프 네 개를 2×2 Fit으로 배치한 Overview 화면. 번호는 Project 트리의 번호와 같습니다. 그래프를 클릭하면 Properties가 바로 바뀝니다.</figcaption>
-    </figure>
-
-    <div class="feats">
-      <div>
-        <h3>데이터와 파일 형식</h3>
-        <ul>
-          <li>파일 하나에 모두 담는 <code>.xyp</code> 프로젝트(zip + JSON 정보 + pickle을 쓰지 않는 NumPy <code>.npy</code> 배열)</li>
-          <li>CSV, TSV, Excel(<code>.xlsx</code>), 기존 <code>.opju</code> 데이터 파일 불러오기</li>
-          <li>큰 시트를 스크롤해도 고정되는 Long name, Unit, Comments, <code>F(x)=</code> 머리글</li>
-          <li>그 자리에서 바꾸는 물리 단위와 상태 표시줄의 선택 영역 통계(개수, 평균, 표준편차)</li>
-        </ul>
-      </div>
-      <div>
-        <h3>작업 공간과 보드</h3>
-        <ul>
-          <li>Fit, Grid(1–8 × 1–8), Free 배치를 쓰는 Overview와 저장하는 보드</li>
-          <li>행과 열에 맞춰 정렬되는 그래프 상자, 읽기 전용 전체 화면 발표</li>
-          <li>탭을 끌어 2×2까지 나누거나 독립된 창으로 떼어 내기</li>
-          <li>화면 배율 100%, 125%, 150%와 너비 1024 px 이상에서 시험한 반응형 배치</li>
-        </ul>
-      </div>
-      <div>
-        <h3>개발과 검증</h3>
-        <ul>
-          <li>계산, 렌더링, Undo/Redo, <code>.xyp</code> 저장과 열기, 복구 백업, 화면 배율을 검사하는 자동 테스트 2,000개 이상</li>
-          <li>창이 좁으면 아이콘 줄로 저절로 접히는 옆 패널</li>
-          <li><code>xyplane/calc/</code>, <code>xyplane/plot/</code>, <code>xyplane/ui/</code>로 뚜렷하게 나눈 모듈</li>
-          <li>GPL-3.0 오픈 소스, 외부 구성 요소의 라이선스 모두 표기</li>
-        </ul>
-      </div>
-    </div>
+    </details>
   </section>
 
   <section id="get" aria-labelledby="get-h">
-    <h2 id="get-h">네 단계로 설치하기</h2>
-    <div class="get">
+    <h2 id="get-h">XYplane 시작하기</h2>
+    <div class="cols three">
       <div>
-        <ol class="install">
-          <li><b>Windows 설치 파일을 실행하거나(권장) 무설치 압축 파일을 푸세요.</b><span><code>XYplane-0.5.3-Setup.exe</code>는 설치 폴더를 고르고, 바로가기를 만들고, <code>.xyp</code> 파일을 연결합니다. <code>XYplane-0.5.3-win64.zip</code>은 아무 폴더에서나 설치 없이 실행됩니다.</span></li>
-          <li><b><code>XYplane.exe</code>를 실행하거나 <code>.xyp</code> 파일을 더블클릭하세요.</b><span>아직 서명하지 않은 오픈 소스 프로그램이라 Windows SmartScreen 경고가 나올 수 있습니다. 그때는 <em>추가 정보</em>를 누르고 <em>실행</em>을 누르세요.</span></li>
-          <li><b>데이터를 불러오거나 프로젝트를 여세요.</b><span><code>.xyp</code>, CSV, Excel, <code>.opju</code> 파일을 창에 끌어다 놓거나, 기본으로 열린 Book에 바로 입력하세요.</span></li>
-          <li><b>기본값과 복구 설정을 고르세요.</b><span><code>File ▸ Settings</code>에서 기본 글꼴, 내보내기 DPI, 자동 복구 백업, Assistant와 External MCP를 설정합니다.</span></li>
-        </ol>
+        <h3>브라우저</h3>
+        <p>설치 없이 바로 열립니다. 휴대폰보다는 컴퓨터에서, Chrome이나 Edge로 여는 것이 좋습니다.</p>
+        <div class="cta"><a class="btn" href="../app/">XYplane 열기</a></div>
       </div>
       <div>
-        <h3>필요한 환경</h3>
-        <dl class="req">
-          <dt>운영체제</dt><dd>Windows 10 또는 11, 64비트</dd>
-          <dt>디스크</dt><dd>압축을 풀면 약 232 MB</dd>
-          <dt>포함된 것</dt><dd>Python 3.13 실행 환경, PySide6(Qt), NumPy, SciPy, openpyxl, Anthropic SDK, 로컬 MCP 서버. Python을 따로 설치하지 않아도 됩니다.</dd>
-          <dt>AI (선택)</dt><dd>Anthropic, Google, OpenAI 호환 서비스의 API 키, 로컬 Ollama/llama.cpp 서버, 또는 Streamable HTTP MCP 클라이언트</dd>
-          <dt>소스에서 실행</dt><dd><code>py -3.13 -m venv .venv</code>를 실행하고 <code>requirements.txt</code>를 설치한 뒤 <code>.venv\Scripts\python.exe -m xyplane</code>을 실행합니다</dd>
-        </dl>
+        <h3>Windows 10과 11</h3>
+        <p>인터넷이 안 되는 실험실 컴퓨터에서도 쓸 수 있습니다. 버전 0.5.3, 64비트.</p>
+        <div class="cta"><a class="btn" href="https://github.com/bokchoichalie/XYplane/releases/download/v0.5.3/XYplane-0.5.3-Setup.exe">설치 파일 내려받기</a></div>
+        <p class="small"><a href="https://github.com/bokchoichalie/XYplane/releases/download/v0.5.3/XYplane-0.5.3-win64.zip">무설치 ZIP</a> · <a href="https://github.com/bokchoichalie/XYplane/releases/download/v0.5.3/SHA256SUMS.txt">체크섬</a></p>
+      </div>
+      <div>
+        <h3>소스 코드</h3>
+        <p>Python과 Qt로 만든 오픈 소스(GPL-3.0)입니다. 회사에서 써도 무료입니다.</p>
+        <div class="cta"><a class="btn ghost" href="https://github.com/bokchoichalie/XYplane">GitHub에서 보기</a></div>
+        <p class="small" id="releases"><a href="https://github.com/bokchoichalie/XYplane/releases">이전 버전과 변경 내용</a></p>
       </div>
     </div>
-
-    <div class="dl" id="download">
-      <header>
-        <div>
-          <div class="label">내려받기</div>
-          <h3>Windows용 XYplane 0.5.3</h3>
-        </div>
-        <div id="dl-action" style="display:flex;gap:10px;flex-wrap:wrap"></div>
-      </header>
-      <div class="rows">
-        <div class="row"><span class="label">설치 파일</span><span class="val">XYplane-0.5.3-Setup.exe (설치 폴더 선택, 바로가기, .xyp 연결, 제거 프로그램)</span><span></span></div>
-        <div class="row"><span class="label">무설치</span><span class="val">XYplane-0.5.3-win64.zip (설치 없이 실행)</span><span></span></div>
-        <div class="row"><span class="label">체크섬</span><span class="val" id="sha">GitHub Releases에 있는 SHA256SUMS.txt</span><a class="copy" href="https://github.com/bokchoichalie/XYplane/releases" target="_blank" rel="noopener">릴리스</a></div>
-        <div class="row"><span class="label">파일 확인</span><span class="val" id="verify">(Get-FileHash .\XYplane-0.5.3-Setup.exe -Algorithm SHA256).Hash</span><button class="copy" type="button" data-copy="verify">복사</button></div>
-      </div>
-    </div>
-    <p class="note">출력된 SHA-256 값을 각 GitHub Release에 있는 <code>SHA256SUMS.txt</code>와 비교하세요. <code>LICENSE.txt</code>와 <code>THIRD_PARTY_NOTICES.txt</code>는 <code>XYplane.exe</code>와 같은 폴더에 있습니다.</p>
+    <p class="small" style="margin-top:28px">설치 파일에 아직 서명이 없어 Windows 경고가 뜰 수 있습니다. <em>추가 정보</em>를 누른 다음 <em>실행</em>을 누르면 됩니다.</p>
   </section>
 
-  <section id="releases" aria-labelledby="rel-h">
-    <h2 id="rel-h">릴리스</h2>
-    <div class="rel">
-      <article>
-        <div><div class="ver">0.5.3</div><div class="date">2026-12-22</div></div>
-        <ul>
-          <li>계산이나 Assistant 요청을 실행하는 동안 드물게 일어날 수 있던 비정상 종료를 고쳤습니다.</li>
-          <li>떼어 낸 창을 닫은 뒤 다른 탭을 새 창으로 옮기지 못하던 문제를 고쳤습니다.</li>
-          <li>탭, Plot 창, 안내, 오른쪽 클릭 메뉴를 열고 닫아도 메모리가 더 늘지 않습니다.</li>
-          <li>stdio MCP 서버가 연 프로젝트마다 숨은 창을 남겨 두던 문제를 고쳤습니다.</li>
-        </ul>
-      </article>
-      <article>
-        <div><div class="ver">0.5.2</div><div class="date">2026-12-21</div></div>
-        <ul>
-          <li>그래프의 계열 목록에서 체크를 켜거나 끌 때 드물게 일어나던 비정상 종료를 고쳤습니다.</li>
-        </ul>
-      </article>      <article>
-        <div><div class="ver">0.5.1</div><div class="date">2026-12-21</div></div>
-        <ul>
-          <li>Windows가 문서 폴더를 클라우드 동기화 폴더에 두어도 MCP 서버가 상대 경로를 실제 문서 폴더에 저장합니다.</li>
-        </ul>
-      </article>      <article>
-        <div><div class="ver">0.5.0</div><div class="date">2026-12-21</div></div>
-        <ul>
-          <li>AI 채팅(Claude, Antigravity 등 MCP 클라이언트)이 창 없이 데이터, 그래프, .xyp 프로젝트를 만들고 그래프를 그림으로 확인합니다.</li>
-          <li>백그라운드 모드가 명령줄에서 프로젝트에 스크립트를 실행하고 결과를 저장하거나 내보냅니다.</li>
-          <li>스크립트와 MCP 서버용 콘솔 프로그램 xyplane-cli.exe가 설치 파일에 들어 있습니다.</li>
-        </ul>
-      </article>      <article>
-        <div><div class="ver">0.4.0</div><div class="date">2026-12-17</div></div>
-        <ul>
-          <li>Assistant가 Anthropic 모델로 요청 하나에 여러 단계를 실행하고, 무언가를 바꾸기 전에 물어봅니다.</li>
-          <li>Browse Analyses가 모든 분석을 예시 그림과 짧은 설명으로 보여 줍니다. 새 Data reader 도구는 곡선에서 값을 읽습니다.</li>
-          <li>더 안전한 저장: 이전 파일 백업, 두 창에서 동시에 여는 것 방지, 덮어쓰기 전 확인, 손상된 파일 복구.</li>
-          <li>X 값이 크고 범위가 좁을 때 선형 및 다항식 피팅의 표준 오차가 틀리던 문제를 고쳤습니다.</li>
-        </ul>
-      </article>
-      <article>
-        <div><div class="ver">0.3.1</div><div class="date">2026-12-15</div></div>
-        <ul>
-          <li>그래프를 분석하면 프로젝트 트리의 그 그래프 아래에 결과 그래프가 생기고, 원래 그래프는 바뀌지 않습니다.</li>
-          <li>Analysis &amp; Statistics 패널에서 분석을 상자 하나로 고릅니다. Toughness는 기본으로 면적을 칠합니다.</li>
-          <li>프로젝트 트리, 탭, 메뉴, 도구 모음을 더 깔끔하게 정리했습니다.</li>
-        </ul>
-      </article>
-      <article>
-        <div><div class="ver">0.3.0</div><div class="date">2026-12-15</div></div>
-        <ul>
-          <li>Double Y, Multiple Y Axes, 패널, Offset Lines, Waterfall을 그릴 때 Plot 창에서 축, 패널, 곡선마다 시트와 X, Y를 고릅니다. 어느 Book의 데이터든 쓸 수 있습니다.</li>
-          <li>프로젝트 트리에서 Book, 그래프 같은 항목을 폴더로 끌어 옮깁니다.</li>
-          <li>Toughness가 면적을 칠할 수 있습니다. 값이 필요한 분석 입력칸은 주황색으로 표시됩니다.</li>
-          <li>점이 많은 곡선도 빠르게 그립니다. 비정상으로 끝난 작업은 <code>Documents\XYplane\Recovered</code>에 남깁니다.</li>
-        </ul>
-      </article>
-      <article>
-        <div><div class="ver">0.2.0</div><div class="date">2026-12-14</div></div>
-        <ul>
-          <li>분석 결과를 보고서로 봅니다. 모수, 통계, ANOVA 표가 차례로 나오고 <code>Report | Data</code>로 전환합니다.</li>
-          <li>재료 분석(Elastic Modulus, Offset Yield, Tensile Strength, Toughness)과 Rotate 3D 도구를 넣었습니다. 목록의 모든 그래프를 그립니다.</li>
-          <li>계열을 지우지 않고 숨길 수 있습니다. Properties의 계열 목록, 그래프 요소의 오른쪽 클릭 메뉴, 끌어서 옮기는 범례를 넣었습니다.</li>
-          <li>화면을 공통 부품으로 다시 만들었습니다. 창 하나에 프로젝트 하나를 두고 항목은 폴더로 정리합니다. <code>File ▸ New Project</code>는 새 창을 엽니다.</li>
-        </ul>
-      </article>
-      <article>
-        <div><div class="ver">0.1.1</div><div class="date">2026-12-11</div></div>
-        <ul>
-          <li>Windows 설치 파일(<code>Setup.exe</code>)을 냈습니다. 설치 폴더 선택, <code>.xyp</code> 파일 연결, 제거 프로그램이 있습니다. 무설치 ZIP과 GitHub Actions 자동 빌드도 함께 갖췄습니다.</li>
-          <li>설정을 <code>File ▸ Settings</code> 하나로 모았습니다(General, Autosave, Assistant). <code>File ▸ Open Recent</code>, 창과 패널 상태 기억, 주기적인 복구 백업, <code>Help ▸ Open Logs Folder</code>를 넣었습니다.</li>
-          <li>명령줄에서 <code>.xyp</code>나 데이터 파일을 바로 엽니다. 새 버전 확인(<code>Help ▸ Check for Updates</code>)을 넣고 앱 아이콘과 브랜드 아이콘을 새로 만들었습니다.</li>
-          <li>그래프 도구를 늘렸습니다(<code>Zoom</code>, <code>Data reader</code>, <code>Mask/Unmask points</code>). 점마다 꾸미기(<code>Points</code>), 범례 바로 편집, <code>All series</code>의 두 단계 서식 상속, 속이 빈 기호, 채우기 무늬 7종, 끌어서 옮기는 프레임 미니맵을 넣었습니다.</li>
-        </ul>
-      </article>
-      <article>
-        <div><div class="ver">0.1.0</div><div class="date">2026-12-10</div></div>
-        <ul>
-          <li>논문 수준의 2D, 통계, 등고선, 표면, 다변량 그래프와 300 dpi 이미지 및 벡터 PDF 내보내기.</li>
-          <li>실시간 미리보기 분석: 곡선 피팅, 신호 처리, 미적분, 피크, 통계, 실험계획(다구치 L16의 Ross 기본값 포함), 신뢰성.</li>
-          <li>Overview, 저장하는 보드, 전체 화면 발표, 2×2 분할 탭, 떼어 내는 창, 단위 변환, <code>.xyp</code> 프로젝트 파일.</li>
-          <li>내장 Assistant 패널과 로컬 Streamable HTTP MCP 서버. 같은 명령을 쓰고 Undo와 승인 규칙도 같습니다. GPL-3.0으로 배포합니다.</li>
-        </ul>
-      </article>
+  <section id="feedback" aria-labelledby="feedback-h">
+    <h2 id="feedback-h">의견 보내기</h2>
+    <p class="sub">이제 막 나온 프로그램이라 부족한 점이 있을 겁니다. 불편했던 점이나 필요한 그래프를 알려 주시면 다음 버전에 참고하겠습니다. 글을 남기려면 GitHub 계정(무료)이 필요합니다.</p>
+    <div class="cta">
+      <a class="btn" href="https://github.com/bokchoichalie/XYplane/issues/new?template=feature_request.md">필요한 기능 말하기</a>
+      <a class="btn ghost" href="https://github.com/bokchoichalie/XYplane/issues/new?template=bug_report.md">오류 알리기</a>
     </div>
   </section>
 </main>
 
 <footer>
-  <div class="wrap cols">
-    <div>
-      <h3>라이선스</h3>
-      <p>Copyright (C) 2026 bokchoichalie. XYplane은 GNU General Public License v3.0 이상(<code>GPL-3.0-or-later</code>)을 따르는 자유 소프트웨어입니다. 소스 저장소는 <a href="https://github.com/bokchoichalie/XYplane">github.com/bokchoichalie/XYplane</a>입니다. 함께 넣은 Python, PySide6/Qt, NumPy, SciPy 등은 각자의 라이선스를 따르며, 배포 파일 안의 <code>THIRD_PARTY_NOTICES.txt</code>에 적혀 있습니다.</p>
-    </div>
-    <div>
-      <h3>상표</h3>
-      <p>Microsoft와 Windows는 Microsoft Corporation의 상표입니다. Qt와 PySide는 The Qt Company Ltd.의 상표입니다. Anthropic과 Claude는 Anthropic, PBC의 상표입니다. Google과 Gemini는 Google LLC의 상표입니다. OpenAI와 Codex는 OpenAI의 상표입니다. NVIDIA와 Nemotron은 NVIDIA Corporation의 상표입니다. 이 이름들은 파일 형식, 실행 환경, API 호환을 설명할 때만 씁니다. XYplane은 이 회사들과 제휴하거나 보증을 받은 관계가 아닙니다.</p>
-    </div>
+  <div class="wrap">
+    <p>Copyright (C) 2026 bokchoichalie. XYplane은 GNU General Public License 버전 3 이상을 따르는 자유 소프트웨어입니다.</p>
+    <p>그림 속 데이터는 예시로 만든 것입니다. 제품 이름은 각 소유자의 상표이며, XYplane은 해당 회사들과 제휴하거나 보증을 받은 관계가 아닙니다.</p>
   </div>
 </footer>
 
 <script>
-(function () {
-  // Direct download URLs for the published Windows release assets.
-  var INSTALLER_URL = 'https://github.com/bokchoichalie/XYplane/releases/download/v0.5.3/XYplane-0.5.3-Setup.exe';
-  var ZIP_URL = 'https://github.com/bokchoichalie/XYplane/releases/download/v0.5.3/XYplane-0.5.3-win64.zip';
-
-  var act = document.getElementById('dl-action');
-  if (INSTALLER_URL || ZIP_URL) {
-    if (INSTALLER_URL) {
-      var inst = document.createElement('a');
-      inst.className = 'btn primary'; inst.href = INSTALLER_URL; inst.rel = 'noopener';
-      inst.textContent = 'Setup.exe 내려받기 (권장)';
-      act.appendChild(inst);
-    }
-    if (ZIP_URL) {
-      var zip = document.createElement('a');
-      zip.className = 'btn ghost'; zip.href = ZIP_URL; zip.rel = 'noopener';
-      zip.textContent = '무설치 ZIP';
-      act.appendChild(zip);
-    }
-  } else {
-    var s = document.createElement('span');
-    s.className = 'btn'; s.setAttribute('aria-disabled', 'true');
-    s.textContent = '내려받기 링크 준비 중';
-    act.appendChild(s);
-  }
-
-  document.querySelectorAll('button.copy').forEach(function (b) {
-    b.addEventListener('click', function () {
-      var el = document.getElementById(b.getAttribute('data-copy'));
-      var text = el.textContent.trim();
-      function selectIt() {
-        var r = document.createRange(); r.selectNodeContents(el);
-        var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
-        b.textContent = '선택됨: Ctrl+C를 누르세요';
-      }
-      try {
-        navigator.clipboard.writeText(text).then(function () {
-          b.textContent = '복사됨';
-          setTimeout(function () { b.textContent = '복사'; }, 1600);
-        }, selectIt);
-      } catch (e) { selectIt(); }
-    });
+// The other language opens at the section in view.
+document.querySelector('.lang a').addEventListener('click', function () {
+  var seen = Array.prototype.filter.call(document.querySelectorAll('section[id]'), function (s) {
+    return s.getBoundingClientRect().top < window.innerHeight / 2;
   });
-
-  // The other language opens at the section in view.
-  document.querySelector('.lang a').addEventListener('click', function () {
-    var seen = Array.prototype.filter.call(document.querySelectorAll('section[id]'), function (s) {
-      return s.getBoundingClientRect().top < window.innerHeight / 2;
-    });
-    this.hash = seen.length ? seen[seen.length - 1].id : '';
-  });
-
-  // MCP setup tabs with arrow-key navigation
-  var tabs = Array.prototype.slice.call(document.querySelectorAll('.cfg [role="tab"]'));
-  function pick(t, focus) {
-    tabs.forEach(function (o) {
-      var on = o === t;
-      o.setAttribute('aria-selected', on ? 'true' : 'false');
-      o.tabIndex = on ? 0 : -1;
-      document.getElementById(o.getAttribute('aria-controls')).hidden = !on;
-    });
-    if (focus) t.focus();
-  }
-  tabs.forEach(function (t, i) {
-    t.addEventListener('click', function () { pick(t, false); });
-    t.addEventListener('keydown', function (e) {
-      var j = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : null;
-      if (j === null) return;
-      e.preventDefault();
-      pick(tabs[(j + tabs.length) % tabs.length], true);
-    });
-  });
-
-  // Hero plot animation: draws frame + inward ticks -> data points + error bars -> ExpDec1 curve -> legend
-  var cv = document.getElementById('hero-plot');
-  var ctx = cv.getContext('2d');
-  var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  var prog = 0;
-
-  function tok(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
-  function clamp(v) { return Math.max(0, Math.min(1, v)); }
-
-  var pts = [
-    [0, 104.2], [1, 87.6], [2, 77.4], [3, 66.8], [4, 54.5], [5, 47.9], [6, 43.2],
-    [7, 37.8], [8, 33.4], [9, 29.6], [10, 28.4], [11, 25.9], [12, 23.1], [13, 22.6],
-    [14, 19.8], [15, 17.5], [16, 17.9], [17, 15.6], [18, 17.1], [19, 15.2], [20, 14.6]
-  ];
-
-  function draw() {
-    var S = cv.clientWidth || 520;
-    var dpr = window.devicePixelRatio || 1;
-    if (cv.width !== Math.round(S * dpr)) { cv.width = Math.round(S * dpr); cv.height = Math.round(S * dpr); }
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-    var ink = tok('--ink'), muted = tok('--muted'), accent = tok('--accent'),
-        orange = tok('--orange'), rule = tok('--rule-soft'), surface = tok('--surface');
-
-    ctx.clearRect(0, 0, S, S);
-    ctx.fillStyle = surface;
-    ctx.fillRect(0, 0, S, S);
-
-    var ml = S * 0.16, mr = S * 0.08, mt = S * 0.10, mb = S * 0.16;
-    var pw = S - ml - mr, ph = S - mt - mb;
-    function px(x) { return ml + (x / 20) * pw; }
-    function py(y) { return mt + (1 - y / 120) * ph; }
-
-    // Subtle background grid
-    ctx.strokeStyle = rule;
-    ctx.lineWidth = 1;
-    ctx.globalAlpha = 0.65 * clamp(prog / 0.5);
-    [5, 10, 15].forEach(function (xv) {
-      ctx.beginPath(); ctx.moveTo(px(xv), mt); ctx.lineTo(px(xv), mt + ph); ctx.stroke();
-    });
-    [20, 40, 60, 80, 100].forEach(function (yv) {
-      ctx.beginPath(); ctx.moveTo(ml, py(yv)); ctx.lineTo(ml + pw, py(yv)); ctx.stroke();
-    });
-
-    // Plot frame + inward ticks + labels
-    var boxAlpha = clamp(prog / 0.7);
-    ctx.globalAlpha = boxAlpha;
-    ctx.strokeStyle = ink;
-    ctx.lineWidth = 1.6;
-    ctx.strokeRect(ml, mt, pw, ph);
-
-    ctx.font = '500 ' + Math.round(S * 0.024) + 'px "IBM Plex Mono", monospace';
-    ctx.fillStyle = ink;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    [0, 5, 10, 15, 20].forEach(function (xv) {
-      var x = px(xv);
-      ctx.beginPath(); ctx.moveTo(x, mt + ph); ctx.lineTo(x, mt + ph - 6); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(x, mt); ctx.lineTo(x, mt + 6); ctx.stroke();
-      ctx.fillText(String(xv), x, mt + ph + 8);
-    });
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'middle';
-    [0, 20, 40, 60, 80, 100, 120].forEach(function (yv) {
-      var y = py(yv);
-      ctx.beginPath(); ctx.moveTo(ml, y); ctx.lineTo(ml + 6, y); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(ml + pw, y); ctx.lineTo(ml + pw - 6, y); ctx.stroke();
-      ctx.fillText(String(yv), ml - 8, y);
-    });
-
-    ctx.font = '600 ' + Math.round(S * 0.028) + 'px "IBM Plex Sans", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    ctx.fillText('Time (min)', ml + pw / 2, mt + ph + S * 0.068);
-
-    ctx.save();
-    ctx.translate(S * 0.042, mt + ph / 2);
-    ctx.rotate(-Math.PI / 2);
-    ctx.textBaseline = 'middle';
-    ctx.fillText('Concentration (mmol/L)', 0, 0);
-    ctx.restore();
-
-    // Scatter points + error bars
-    if (prog > 0.7) {
-      var nShow = Math.floor(clamp((prog - 0.7) / 1.1) * pts.length);
-      for (var i = 0; i < nShow; i++) {
-        var cx = px(pts[i][0]), cy = py(pts[i][1]), err = (2.6 / 120) * ph;
-        ctx.strokeStyle = muted;
-        ctx.lineWidth = 1.1;
-        ctx.beginPath();
-        ctx.moveTo(cx, cy - err); ctx.lineTo(cx, cy + err);
-        ctx.moveTo(cx - 3, cy - err); ctx.lineTo(cx + 3, cy - err);
-        ctx.moveTo(cx - 3, cy + err); ctx.lineTo(cx + 3, cy + err);
-        ctx.stroke();
-
-        ctx.fillStyle = '#515151';
-        ctx.fillRect(cx - 3.5, cy - 3.5, 7, 7);
-      }
-    }
-
-    // ExpDec1 fitted curve
-    if (prog > 1.8) {
-      var f = clamp((prog - 1.8) / 1.1);
-      var steps = 120, maxStep = Math.max(1, Math.floor(f * steps));
-      ctx.strokeStyle = orange;
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      for (var k = 0; k <= maxStep; k++) {
-        var xv = (k / steps) * 20;
-        var yv = 92 * Math.exp(-0.18 * xv) + 12;
-        if (k === 0) ctx.moveTo(px(xv), py(yv));
-        else ctx.lineTo(px(xv), py(yv));
-      }
-      ctx.stroke();
-    }
-
-    // Legend box + fit tag
-    if (prog > 2.9) {
-      var la = clamp((prog - 2.9) / 0.7);
-      ctx.globalAlpha = la;
-      var lx = ml + pw * 0.44, ly = mt + ph * 0.08, lw = pw * 0.50, lh = ph * 0.19;
-      ctx.fillStyle = surface;
-      ctx.fillRect(lx, ly, lw, lh);
-      ctx.strokeStyle = ink;
-      ctx.lineWidth = 1;
-      ctx.strokeRect(lx, ly, lw, lh);
-
-      var r1 = ly + lh * 0.34, r2 = ly + lh * 0.70;
-      ctx.fillStyle = '#515151';
-      ctx.fillRect(lx + 14, r1 - 4, 8, 8);
-      ctx.strokeStyle = orange;
-      ctx.lineWidth = 2.2;
-      ctx.beginPath(); ctx.moveTo(lx + 10, r2); ctx.lineTo(lx + 26, r2); ctx.stroke();
-
-      ctx.fillStyle = ink;
-      ctx.font = '500 ' + Math.round(S * 0.025) + 'px "IBM Plex Sans", sans-serif';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('Measured data', lx + 34, r1);
-      ctx.fillText('ExpDec1 fit', lx + 34, r2);
-
-      // Selected accent corner handles matching XYplane's Plot frame selection
-      ctx.fillStyle = surface;
-      ctx.strokeStyle = accent;
-      ctx.lineWidth = 1.4;
-      [[ml, mt], [ml + pw / 2, mt], [ml + pw, mt], [ml, mt + ph / 2],
-       [ml + pw, mt + ph / 2], [ml, mt + ph], [ml + pw / 2, mt + ph], [ml + pw, mt + ph]].forEach(function (h) {
-        ctx.fillRect(h[0] - 3, h[1] - 3, 6, 6);
-        ctx.strokeRect(h[0] - 3, h[1] - 3, 6, 6);
-      });
-    }
-    ctx.globalAlpha = 1;
-  }
-
-  function run() {
-    if (reduce) { prog = 4; draw(); return; }
-    var t0 = null;
-    function frame(ts) {
-      if (t0 === null) t0 = ts;
-      prog = Math.min(4, (ts - t0) / 850);
-      draw();
-      if (prog < 4) requestAnimationFrame(frame);
-    }
-    requestAnimationFrame(frame);
-  }
-  window.addEventListener('resize', draw);
-  function start() {
-    prog = reduce ? 4 : 0;
-    draw();
-    if (!('IntersectionObserver' in window)) { run(); return; }
-    var io = new IntersectionObserver(function (es) {
-      if (es.some(function (e) { return e.isIntersecting; })) { io.disconnect(); setTimeout(run, 300); }
-    }, { threshold: 0.35 });
-    io.observe(cv);
-  }
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(start); else start();
-
-  // Interactive DOE & Reliability step-by-step walkthrough
-  var GUIDE_DATA = {
-    doe: [
-      {
-        title: '1. 인자 정하기',
-        menu: 'DOE ▸ Create Design ▸ Full Factorial…',
-        summary: 'Analysis 패널에서 인자 수(3), 인자 이름(Temp, Press, Time), 낮은 수준과 높은 수준을 정합니다. 그다음 실험표를 만듭니다.',
-        img: '../img/guides/doe-step1.png'
-      },
-      {
-        title: '2. 반응값 적기',
-        menu: 'Apply ▸ Fill Response Column',
-        summary: 'Apply를 누르면 새 Book에 8회짜리 완전 요인배치 표가 생깁니다. 실험마다 측정한 Response 값을 넣습니다.',
-        img: '../img/guides/doe-step2.png'
-      },
-      {
-        title: '3. 요인배치 ANOVA',
-        menu: 'DOE ▸ Analyze ▸ Factorial…',
-        summary: 'Response에 Factorial 분석을 실행합니다. 인자 효과, 계수, p값, ANOVA 제곱합, R-Square를 계산합니다.',
-        img: '../img/guides/doe-step3.png'
-      },
-      {
-        title: '4. 효과 파레토',
-        menu: 'DOE ▸ Plots ▸ Effects Pareto…',
-        summary: '표준화한 인자 효과와 교호작용을 유의 기준선과 비교합니다. Properties에서 바로 꾸미고 내보낼 수 있습니다.',
-        img: '../img/guides/doe-step4.png'
-      }
-    ],
-    reliability: [
-      {
-        title: '1. 수명 데이터 준비',
-        menu: 'Book ▸ Time + Censor Columns',
-        summary: '고장 또는 관측중단 시간(Hours)을 넣습니다. 필요하면 관측중단 표시 열도 넣습니다(0이나 빈칸은 고장, 1은 우측 관측중단).',
-        img: '../img/guides/rel-step1.png'
-      },
-      {
-        title: '2. 와이블 설정',
-        menu: 'Reliability ▸ Life Data ▸ Weibull Analysis…',
-        summary: 'Time 열과 Censor 열, 추정 방법(MLE 또는 순위 회귀), 신뢰수준, B 수명 백분위(예: B10)를 고릅니다.',
-        img: '../img/guides/rel-step2.png'
-      },
-      {
-        title: '3. 수명 모수',
-        menu: 'Apply ▸ Parameter & B-Life Table',
-        summary: 'Apply를 누르면 결과 시트가 생깁니다. 형상모수(beta), 척도모수(eta), 로그우도, AIC/BIC, MTTF, 95% 신뢰한계가 들어 있습니다.',
-        img: '../img/guides/rel-step3.png'
-      },
-      {
-        title: '4. 확률도',
-        menu: 'Reliability ▸ Plots ▸ Probability Plot…',
-        summary: '그래프 탭에서 와이블 확률선, 고장 시간, 위아래 신뢰한계를 논문용 크기로 확인합니다.',
-        img: '../img/guides/rel-step4.png'
-      }
-    ]
-  };
-  var wtImg = document.getElementById('wt-img');
-  var wtSteps = document.getElementById('wt-steps');
-  var wtMenu = document.getElementById('wt-menu');
-  var wtSummary = document.getElementById('wt-summary');
-  var wtCount = document.getElementById('wt-count');
-  var wtFill = document.getElementById('wt-fill');
-  var wtPlayBtn = document.getElementById('wt-play');
-  var wtPrevBtn = document.getElementById('wt-prev');
-  var wtNextBtn = document.getElementById('wt-next');
-  var wtTabs = Array.prototype.slice.call(document.querySelectorAll('.walkthrough .wt-tab'));
-  if (wtImg && wtSteps) {
-    var wtTopic = 'doe', wtIdx = 0, wtPlaying = !reduce, wtTick = null, wtStart = Date.now(), WT_MS = 3500;
-    function renderWt() {
-      var list = GUIDE_DATA[wtTopic];
-      var s = list[wtIdx];
-      wtTabs.forEach(function (b) { b.setAttribute('aria-selected', b.getAttribute('data-topic') === wtTopic ? 'true' : 'false'); });
-      wtSteps.innerHTML = '';
-      list.forEach(function (item, i) {
-        var b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'wt-step';
-        b.textContent = item.title;
-        if (i === wtIdx) b.setAttribute('aria-current', 'step');
-        b.addEventListener('click', function () { wtIdx = i; wtStart = Date.now(); renderWt(); });
-        wtSteps.appendChild(b);
-      });
-      wtImg.src = s.img;
-      wtImg.alt = 'XYplane ' + wtTopic.toUpperCase() + ' 따라 하기: ' + s.title + ' — ' + s.summary;
-      wtMenu.textContent = s.menu;
-      wtSummary.textContent = s.summary;
-      wtCount.textContent = '단계 ' + (wtIdx + 1) + ' / ' + list.length;
-      wtPlayBtn.textContent = wtPlaying ? '멈춤' : '재생';
-      wtPlayBtn.setAttribute('aria-pressed', wtPlaying ? 'true' : 'false');
-      wtFill.style.width = wtPlaying ? '0%' : (((wtIdx + 1) / list.length) * 100) + '%';
-    }
-    function stopWt() { if (wtTick) { clearInterval(wtTick); wtTick = null; } }
-    function startWt() {
-      stopWt();
-      if (!wtPlaying) return;
-      wtStart = Date.now();
-      wtTick = setInterval(function () {
-        var elapsed = Date.now() - wtStart;
-        wtFill.style.width = Math.min(100, (elapsed / WT_MS) * 100) + '%';
-        if (elapsed >= WT_MS) {
-          wtIdx = (wtIdx + 1) % GUIDE_DATA[wtTopic].length;
-          wtStart = Date.now();
-          renderWt();
-        }
-      }, 100);
-    }
-    wtTabs.forEach(function (b) {
-      b.addEventListener('click', function () {
-        wtTopic = b.getAttribute('data-topic');
-        wtIdx = 0;
-        wtStart = Date.now();
-        renderWt();
-      });
-    });
-    wtPrevBtn.addEventListener('click', function () {
-      var n = GUIDE_DATA[wtTopic].length;
-      wtIdx = (wtIdx - 1 + n) % n;
-      wtStart = Date.now();
-      renderWt();
-    });
-    wtNextBtn.addEventListener('click', function () {
-      wtIdx = (wtIdx + 1) % GUIDE_DATA[wtTopic].length;
-      wtStart = Date.now();
-      renderWt();
-    });
-    wtPlayBtn.addEventListener('click', function () {
-      wtPlaying = !wtPlaying;
-      if (wtPlaying) startWt(); else stopWt();
-      renderWt();
-    });
-    renderWt();
-    if (wtPlaying) startWt();
-  }
-})();
+  this.hash = seen.length ? seen[seen.length - 1].id : '';
+});
+// A link to the skill opens its steps.
+function openLinked() {
+  var target = document.getElementById(location.hash.slice(1));
+  if (target && target.tagName === 'DETAILS') target.open = true;
+}
+window.addEventListener('hashchange', openLinked);
+openLinked();
 </script>
 </body>
 </html>

@@ -68,7 +68,7 @@ def test_guides_dialog_topic_steps_and_autoplay(qapp):
         dlg.close()
 
 
-def test_help_guides_command_menu_web_and_spec(qapp):
+def test_help_guides_command_menu_pictures_and_spec(qapp):
     w = MainWindow(Project(Folder("Project", [Book("Book1", [Sheet("Sheet1", [Column("A", role="X"), Column("B")])])])))
     try:
         action = w.commands.action("help.guides")
@@ -80,10 +80,9 @@ def test_help_guides_command_menu_web_and_spec(qapp):
         w.setWindowModified(False)
         w.close()
 
-    html = (ROOT / "docs" / "index.html").read_text(encoding="utf-8")
     for spec in GUIDES.values():
         for step in spec["steps"]:
-            assert f"img/guides/{step['file']}" in html
+            assert (ROOT / "docs" / "img" / "guides" / step["file"]).is_file()
 
     spec_text = (ROOT / "packaging" / "xyplane.spec").read_text(encoding="utf-8")
     assert '"docs"' in spec_text and '"guides"' in spec_text

@@ -27,7 +27,7 @@ def test_new_english_text_needs_korean(site):
     with pytest.raises(SystemExit, match="A new sentence"):
         site.korean(english.replace("</main>", "<p>A new sentence.</p></main>"))
     with pytest.raises(SystemExit, match="not on the English page"):
-        site.korean(english.replace("Explore graphing", "See the graphs"))
+        site.korean(english.replace("53 graph types", "Many graph types"))
 
 
 def test_every_file_on_the_korean_homepage_exists(site):

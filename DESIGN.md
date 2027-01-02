@@ -608,8 +608,8 @@
    - (정함) 3D 글자 크기: 3D Surface를 따라 기본 서식(18/22 pt)보다 작게 둔다. 눈금 줄이 셋이라 크게 하면 겹친다.
    - (정함) Free 스냅: 붙을 변이 없을 때 8 px 격자에 맞추는 동작을 남긴다(Alt로 끔). 작업 공간은 보이는 영역이다.
 4. 웹 버전:
-   - (정함) 공개: 사용자의 GitHub Pages, `docs/app/`. 첫 방문에 Pyodide CDN에서 약 40 MB를 받는다. 소개 페이지(`docs/index.html`)의 Open in the browser 단추가 `app/`을 연다.
-   - (정함) 소개 페이지는 영어(`docs/index.html`)와 한국어(`docs/ko/index.html`) 두 벌이다. 상단 단추로 바꾸며, 보던 구역이 그대로 열린다. 영어 페이지만 손으로 고친다. 한국어 글은 `tools/site_ko.py`에 두고 `python tools/build_site.py`로 한국어 페이지를 만든다. 한쪽에만 있는 글이 있으면 만들기가 멈추고 테스트도 실패한다. 프로그램 화면이 영어이므로 메뉴와 단추 이름은 영어로 둔다.
+   - (정함) 공개: 사용자의 GitHub Pages, `docs/app/`. 첫 방문에 Pyodide CDN에서 약 40 MB를 받는다. 소개 페이지(`docs/index.html`)의 Try it in the browser 단추가 `app/`을 연다.
+   - (정함) 소개 페이지는 영어(`docs/index.html`)와 한국어(`docs/ko/index.html`) 두 벌이다. 상단 단추로 바꾸며, 보던 구역이 그대로 열린다. 영어 페이지만 손으로 고친다. 한국어 글은 `tools/site_ko.py`에 두고 `python tools/build_site.py`로 한국어 페이지를 만든다. 한쪽에만 있는 글이 있으면 만들기가 멈추고 테스트도 실패한다. 프로그램 화면이 영어이므로 메뉴와 단추 이름은 영어로 둔다. 페이지는 웹 버전을 첫 단추로 내세우고 글을 짧게 둔다. 자세한 설명은 README에, 릴리스 목록은 GitHub Releases에 둔다. 그림은 `python tools/site_images.py`가 지금 프로그램으로 다시 만든다. 화면이 바뀌면 다시 실행한다.
    - Assistant의 네트워크 호출. 브라우저에서는 지금 동작하지 않는다. API 키를 브라우저에 둘지도 같이 정한다.
    - (정함) 복구 백업은 방문 사이에 남긴다. 남은 것은 최근 파일 목록이다. 브라우저에서는 파일 경로를 다시 열 수 없어서 지금은 남기지 않는다.
    - 확인할 범위. 지금까지 Windows의 Chromium 계열 브라우저에서만 확인했다. 실제 한글 입력기, 다른 브라우저, Windows 밖의 글꼴은 확인하지 않았다.
