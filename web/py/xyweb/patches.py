@@ -181,6 +181,32 @@ def add_homepage_item():
     MainWindow._build_menus = build_menus_with_homepage
 
 
+def use_browser_eyedropper():
+    """A page sees only itself. The browser's own eyedropper also reaches what is outside the page. Without one
+    the color panel has no eyedropper button."""
+    from PySide6._widget import GUI
+    from xyplane.ui import eyedropper
+
+    found = []
+
+    def available():
+        if not found:
+            found.append(bool(GUI.request("pick-color", probe=True)))
+        return found[0]
+
+    def start(slot):
+        from PySide6.QtWidgets import QApplication
+        popup = QApplication.activePopupWidget()
+        if popup is not None:
+            popup.close()
+        color = GUI.request("pick-color")
+        if color:
+            slot(color)
+
+    eyedropper.available = available
+    eyedropper.start = start
+
+
 def install(force=False):
     """`force` replaces the modules even where they exist: a test under CPython then takes the browser's path."""
     if force or sys.platform == "emscripten":

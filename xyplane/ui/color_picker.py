@@ -1,4 +1,4 @@
-"""Color choosing parts for Properties: the current color with a hex field, rows of preset colors, a honeycomb of
+"""Color choosing parts for Properties: the current color with a hex field and the eyedropper, rows of preset colors, a honeycomb of
 fine steps, and the free picker (a saturation and brightness square and a hue bar).
 
 ColorPalette holds all of them for one color and is used inline in the Color sections. ColorButton opens
@@ -12,8 +12,8 @@ from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QToolTip, QVBoxLayout, QWidget
 
 from xyplane.plot import settings as st
-from xyplane.ui import theme
-from xyplane.ui.kit import Lbl, TextField
+from xyplane.ui import eyedropper, theme
+from xyplane.ui.kit import KitButton, Lbl, Look, TextField
 
 PRESET_SIZE = 12
 HEX_RE = re.compile(r"^#?([0-9a-fA-F]{6})$")
@@ -478,6 +478,14 @@ class ColorPalette(QWidget):
         top.setSpacing(8)
         top.addWidget(self.chip)
         top.addWidget(self.hex, 1)
+        self.eyedropper = None
+        if eyedropper.available():
+            size = self.hex.sizeHint().height()
+            self.eyedropper = KitButton("", "Eyedropper", look=Look(border=theme.LINE2, icon=18), height=size, width=size)
+            self.eyedropper.set_tip("Eyedropper\nPick a color anywhere on the screen. Esc cancels")
+            self.eyedropper.setAccessibleName("Eyedropper")
+            self.eyedropper.clicked.connect(lambda: eyedropper.start(self._from_hex))
+            top.addWidget(self.eyedropper)
         layout.addLayout(top)
         self.rows = {}
         for name in PALETTE_PRESETS:

@@ -83,6 +83,7 @@ Format,Greek Symbol,그리스 문자,Greek_Symbol.svg
 Format,Text Color,글자 색,Text_Color.svg
 Format,Line Color,선 색,Line_Color.svg
 Format,Fill Color,채우기 색,Fill_Color.svg
+Format,Eyedropper,스포이트,Eyedropper.svg
 Format,Line Width,선 굵기,Line_Width.svg
 Format,Line Style,선 모양,Line_Style.svg
 Layout & View,Split Right,오른쪽으로 나누기,Split_Right.svg

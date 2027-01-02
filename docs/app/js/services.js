@@ -188,6 +188,8 @@ export class Services {
           return await this.writeHandle(req);
         case "clipboard-text":
           return await this.clipboardText();
+        case "pick-color":
+          return await this.pickColor(req);
         case "fonts":
           return this.fonts(req.candidates || []);
         case "encode-ops":
@@ -342,6 +344,17 @@ export class Services {
       return true;
     } catch (err) {
       return String(err && err.message ? err.message : err);
+    }
+  }
+
+  async pickColor(req) {
+    if (req.probe) return "EyeDropper" in window;
+    try {
+      const hex = (await new EyeDropper().open()).sRGBHex;
+      return /^#[0-9a-f]{6}$/i.test(hex) ? hex.toUpperCase() : "";
+    } catch (err) {
+      if (!err || err.name !== "AbortError") this.log("warn", "the eyedropper failed: " + err);
+      return "";
     }
   }
 

@@ -115,6 +115,8 @@ Python waits for the answer; reply with the event `{e:"reply", rid, result}`.
   gives `{w, h, b64}` with the RGBA bytes, `svg` gives `{text}`, `pdf` gives `{b64}`: a
   vector page of `pw` by `ph` points (`js/pdf.js`). null when it fails, or when a drawing has no vector form.
 - `clipboard-text` -> the clipboard text ("" when it cannot be read).
+- `pick-color` -> the color the user clicked with the browser's eyedropper (`"#RRGGBB"`), "" when cancelled.
+  `{probe:true}` -> whether the browser has an eyedropper (Chromium has).
 - `fonts` `{candidates:[...]}` -> the font families of the list that the page can show
   (`document.fonts.check("12px <name>")`).
 

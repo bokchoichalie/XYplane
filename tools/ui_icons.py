@@ -175,6 +175,8 @@ ICONS = [
     ("Format", "Text Color", "글자 색", [("ink", "M6.5 16L12 4l5.5 12M8.7 11.5h6.6"), BAR("#FF6D1A")]),
     ("Format", "Line Color", "선 색", [("ink", "M6 16v-3l8.5-8.5 3 3L9 16z"), BAR("#0992AA")]),
     ("Format", "Fill Color", "채우기 색", [("ink", "M4.5 9.5l6-6 7 7-6 6z"), ("data", "M19.5 12c0 0 1.5 2 1.5 3a1.5 1.5 0 0 1-3 0c0-1 1.5-3 1.5-3z"), BAR("#0B2242")]),
+    ("Format", "Eyedropper", "스포이트", [("ink", "M14 7l3.2-3.2a2.1 2.1 0 0 1 3 3L17 10M12 5l7 7"),
+                                       ("ink", "M13.5 6.5L5 15v4h4l8.5-8.5"), ("accent", "M5 19l-2 2")]),
     # Butt caps so the three widths end at the same x with square corners.
     ("Format", "Line Width", "선 굵기", [("ink", "M4 6h16", 'stroke-width="1" stroke-linecap="butt"'),
                                        ("ink", "M4 11.5h16", 'stroke-width="2" stroke-linecap="butt"'),

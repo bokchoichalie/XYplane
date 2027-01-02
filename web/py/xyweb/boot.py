@@ -106,6 +106,7 @@ def main(settings_json, width, height, dpr, kept_json="[]"):
 
     from . import patches
     patches.add_homepage_item()
+    patches.use_browser_eyedropper()
     code = app.main()
     host.post({"t": "fatal", "text": CLOSED_TEXT, "details": CLOSED_DETAILS})
     return code
